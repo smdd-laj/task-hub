@@ -4,11 +4,15 @@
 <meta charset="utf-8" />
 <style>
   :root {
-    --line: var(--border, rgba(128, 128, 128, 0.22));
-    --hint: var(--muted-foreground, rgba(128, 128, 128, 0.9));
+    /* 宿主注入的变量是 --surface-x 与 --oc-x，不是 --background 或 --border。
+       写成不存在的名字会退回白底，深色主题下就是浅灰字压在纯白上（2026-11-26 用户实拍）。 */
+    --line: var(--interactive-border, var(--border, rgba(128, 128, 128, 0.28)));
+    --hint: var(--surface-muted-foreground, var(--muted-foreground, rgba(150, 150, 150, 0.95)));
     --accent: var(--primary, #4b8bf5);
     --accent-fg: var(--primary-foreground, #ffffff);
-    --soft: var(--muted, rgba(128, 128, 128, 0.12));
+    --soft: var(--surface-muted, var(--muted, rgba(128, 128, 128, 0.16)));
+    --surface: var(--surface-elevated, var(--oc-elevated, rgba(128, 128, 128, 0.16)));
+    --surface-fg: var(--surface-foreground, var(--oc-fg, inherit));
   }
   html, body { margin: 0; height: 100%; background: transparent; color: inherit; }
   body {
@@ -62,7 +66,7 @@
   .group-name .tag { margin-inline-start: 6px; }
   .caret { color: var(--hint); font-size: 11px; width: 10px; }
   .group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .group-count { color: var(--hint); font-size: 11px; border-radius: 999px; padding: 0 6px; background: var(--background, transparent); }
+  .group-count { color: var(--hint); font-size: 11px; border-radius: 999px; padding: 0 6px; background: var(--soft); }
   .row { display: flex; align-items: center; gap: 6px;
     padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px;
     background: transparent; min-width: 0;
@@ -79,6 +83,9 @@
   }
   .tab.on { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
   .phasebar { display: flex; gap: 6px; margin: 0 0 8px; }
+  /* 列表顶部过滤开关：和 自动/排序 同一套按钮外观，只占一行。 */
+  .listbar { display: flex; gap: 6px; margin: 0 0 6px; }
+  .listbar .btn { font-size: 11px; padding: 2px 8px; }
   #detail { flex: 1; overflow: auto; min-width: 0; }
   .item {
     width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 6px;
@@ -92,6 +99,8 @@
   .item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .item-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .item-id { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; color: var(--hint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* HEAD「## 卡在哪」第一条：任务卡上直接看到堵点，比只显示 id 有用。 */
+  .item-blocked { font-size: 11px; color: var(--warning-text, #b26a00); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .item-name.link { cursor: pointer; }
   .item-name.link:hover { text-decoration: underline; text-underline-offset: 2px; }
   .tag.id { font-family: var(--font-mono, ui-monospace, monospace); letter-spacing: .2px; }
@@ -102,6 +111,8 @@
   .dot.idle { background: var(--line); }
   .item.mine { box-shadow: inset 3px 0 0 var(--accent); }
   .tag.wait { background: #d97706; color: #fff; }
+  /* 「等你定 N」：巡检写的待你拍板计数，用警示色，和「待回答」的橙色标签区分开。 */
+  .tag.needs { color: var(--warning-text, #b26a00); border: 1px solid var(--warning-text, #b26a00); background: color-mix(in srgb, var(--warning-text, #b26a00) 12%, transparent); font-weight: 600; }
   @keyframes statusPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
   .head { display: flex; align-items: center; gap: 6px; padding: 2px 0 6px; }
   .head-name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -143,7 +154,7 @@
   #branch-tip {
     position: fixed; z-index: 40; max-width: 280px; padding: 6px 8px;
     border: 1px solid var(--line); border-radius: 8px;
-    background: var(--background, #fff); color: inherit;
+    background: var(--surface); color: var(--surface-fg);
     font-size: 12px; line-height: 1.45;
     box-shadow: 0 6px 16px rgba(0, 0, 0, .12);
   }
@@ -186,8 +197,12 @@
   .progress-label { color: var(--hint); font-size: 11px; }
   .progress-path { flex: 1; min-width: 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .files { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 8px; border-bottom: 1px solid var(--line); }
-  .file { font-size: 11px; color: var(--hint); background: var(--soft); border-radius: 6px; padding: 1px 6px; }
+  .file { font-size: 11px; color: var(--surface-fg); background: var(--soft); border-radius: 6px; padding: 1px 6px; }
   .file.missing { opacity: 0.55; }
+  /* 账本行：单独一条抬高面的条，和上面那排文件芯片区分开，不再重复列同一批文件。 */
+  .ledger { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; margin: 2px 0 6px; }
+  .ledger .dirs-label { color: var(--surface-fg); font-weight: 600; }
+  .ledger .file { background: transparent; border: 1px solid var(--line); }
   .file.click { cursor: pointer; }
   .file.click:hover { color: var(--accent); }
   .file.dir {
@@ -211,7 +226,7 @@
   .alert.bad { color: var(--error-text, #c0392b); }
   .alert-text { flex: 1; min-width: 0; }
   .reader-mask { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 60; }
-  .reader { width: min(760px, 94vw); max-height: 82vh; display: flex; flex-direction: column; background: var(--background, #fff); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .reader { width: min(760px, 94vw); max-height: 82vh; display: flex; flex-direction: column; background: var(--surface); color: var(--surface-fg); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: 0 12px 30px rgba(0,0,0,.28); }
   .reader-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
   .reader-name { flex: 1; font-weight: 600; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .reader-body { margin: 0; padding: 10px; overflow: auto; font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono, monospace); }
@@ -225,7 +240,7 @@
   .toast.error { color: var(--error-text, #c0392b); }
   .sheet { position: fixed; inset: 0; display: none; background: rgba(0,0,0,.28); align-items: center; justify-content: center; padding: 12px; box-sizing: border-box; z-index: 10; }
   .sheet.show { display: flex; }
-  .card { width: 100%; max-width: 480px; max-height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 12px; box-sizing: border-box; border-radius: 10px; border: 1px solid var(--line); background: var(--background, #fff); color: inherit; box-shadow: 0 12px 30px rgba(0,0,0,.18); }
+  .card { width: 100%; max-width: 480px; max-height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 12px; box-sizing: border-box; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--surface-fg); box-shadow: 0 12px 30px rgba(0,0,0,.18); }
   .card-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .card-head span { flex: 1; }
   .card-foot { display: flex; justify-content: flex-end; gap: 6px; }
@@ -290,6 +305,7 @@
   <div class="split">
     <div class="listcol">
       <div id="tabs"></div>
+      <div class="listbar"><button id="needsonly" class="btn" type="button" title="">Only waiting on you</button></div>
       <div id="list"></div>
     </div>
     <div id="detail"></div>

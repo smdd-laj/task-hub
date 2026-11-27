@@ -12,13 +12,14 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
+import { runBoardGen } from "../scripts/board-gen.mjs"
 
 const HOME = process.env.USERPROFILE || os.homedir()
 const TASKS_ROOT = path.join(HOME, ".task-hub", "tasks")
 const TASKS_FILE = path.join(HOME, ".task-hub", "tasks.json")
 const REPOS_FILE = path.join(HOME, ".task-hub", "repos.json")
 const SETTINGS_FILE = path.join(HOME, ".config", "openchamber", "settings.json")
-const AGENTS = new Set(["信箱调度", "分档开发主代理", "流式开发主代理", "值班调度"])
+const AGENTS = new Set(["信箱调度", "分档开发主代理", "值班调度"])
 
 const argv = process.argv.slice(2)
 const cmd = argv[0] || "help"
@@ -556,6 +557,21 @@ function cmdTaskShow() {
   ok({ task })
 }
 
+function cmdBoardGen() {
+  const opts = {
+    task: String(flags.task || "").trim(),
+    all: Boolean(flags.all),
+    site: flags.site ? String(flags.site) : "",
+    dryRun: Boolean(flags["dry-run"])
+  }
+  if (!opts.task && !opts.all) fail("missing-fields", "board-gen 需要 --task <id> 或 --all")
+  try {
+    ok(runBoardGen(opts))
+  } catch (e) {
+    fail("board-gen-failed", String((e && e.message) || e))
+  }
+}
+
 function help() {
   const lines = [
     "taskhub — 任务协作板受控命令（给协调会话用）",
@@ -566,9 +582,10 @@ function help() {
     "  taskhub worktree-create --task <id> --repo <alias> --branch feature/<slug> [--base master] [--no-record] [--dry-run]",
     "  taskhub worktree-create --repo <alias> --branch test|develop|release --long-lived [--dry-run]   # 长期 worktree，不绑任务",
     "  taskhub repo-record --task <id> --repo <alias> --path <abs> --branch feature/<slug> [--base master] [--dry-run]",
-    "  taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度|流式开发主代理]",
+    "  taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]",
     "  taskhub member-add --task <id> --session <ses_x> --title <t> [--role main|helper] [--dir <abs>]",
     "  taskhub task-show --task <id>",
+    "  taskhub board-gen --task <id> | --all [--dry-run] [--site DIR]   # 从账本(tasks.json + HEAD/SUMMARY + buckets.json)生成看板 status.js 与 panel-data 行",
     "",
     "worktree 落点：D:\\work\\<repo>--worktrees\\<名字>。board-add 只写目录，不建 worktree。"
   ]
@@ -584,6 +601,7 @@ const table = {
   "session-create": cmdSessionCreate,
   "member-add": cmdMemberAdd,
   "task-show": cmdTaskShow,
+  "board-gen": cmdBoardGen,
 }
 
 if (cmd === "help" || cmd === "--help" || cmd === "-h") help()

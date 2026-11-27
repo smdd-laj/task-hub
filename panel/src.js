@@ -11,6 +11,12 @@ const FILE_REPOS = "~/.task-hub/repos.json"
 const KEY_SELECTED = "taskhub.selected"
 const AUTO_KEY = "taskhub.auto"
 const AUTO_MS = 1500
+const NEEDS_KEY = "taskhub.needsonly"
+// 每件任务在站点上的固定地址是 <站点根>/task-<id>/，面板只拼这一处前缀，别散落各按钮。
+const BOARD_SITE = "http://www.liaojieagentwork.com:11239"
+// 巡检桶文件与 HEAD 卡点行都是「任务目录里的产物」，列表刷新很勤（1.5s），
+// 每件任务 10 秒内只读一次，避免每帧发 IO。
+const BUCKET_MS = 10000
 // 与 rules/task-collab.md 第八节同一套预算，面板只负责把它可视化。
 const FILE_BUDGET = {
   "HEAD.md": 8 * 1024,
@@ -27,8 +33,9 @@ const DICT = {
     none: "No tasks yet", noMatch: "No matching tasks", pick: "Pick a task on the left",
     you: "You", edit: "Edit", addSession: "Add session", delete: "Delete", confirm: "Click again",
     progress: "Progress folder", copyPath: "Copy path", copyDone: "Path copied",
+    webBoard: "Web board", webBoardHint: "Open this task's page on the board site", urlCopied: "URL copied",
     external: "external", unreadable: "External folder: the panel records and copies the path but does not read its files.",
-    readFail: "Cannot read folder",
+    readFail: "Cannot read folder", noFile: "not found",
     running: "running", runningChild: "subagent", waiting: "waiting for answer", idle: "idle", statusWaiting: "waiting", statusRunning: "running", failed: "failed", unknown: "—",
     lastTurn: "last", done: "done", noFolder: "no folder",
     roleMain: "main", roleHelper: "helper", roleNone: "unset", actions: "Actions",
@@ -38,6 +45,11 @@ const DICT = {
     hintAdd: "Create a session in this group's worktree and add it to the roster",
     hintSettle: "Overwrite HEAD, archive over-budget files, lift knowledge into RUNBOOK, sort deliverables",
     hintPatrol: "One patrol round: who runs, who can advance, who waits on you",
+    needsBadge: (n) => "Waiting on you " + n,
+    needsFilter: "Only waiting on you",
+    needsFilterHint: "Show only tasks whose last patrol reported something waiting on you",
+    needsEmpty: "Nothing is waiting on you",
+    needsBadgeHint: (list) => "Waiting on you:\n" + list,
     hintSummary: "Ask the coordinator to read everything and answer in six parts",
     hintTidyTitles: "Rename members to project - what it is doing now",
     hintEdit: "Edit name, goal, acceptance and progress folder",
@@ -111,7 +123,7 @@ const DICT = {
     phaseEmpty: "Nothing on this tab",
     phaseMoved: "Moved",
     patrolPrompt: (title, dir) =>
-      "Run one patrol round for task \"" + title + "\" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and " + dir + ", then HEAD.md, SUMMARY.md, RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with 【回话】 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ before you report. Report every member as \"name + full session id\".",
+      "Run one patrol round for task \"" + title + "\" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and " + dir + ", then HEAD.md, SUMMARY.md, RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with 【回话】 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ before you report. Report every member as \"name + full session id\". At the end of this round overwrite " + dir + "/buckets.json with {\"version\":1,\"updatedAt\":<ms>,\"counts\":{\"running\":n,\"canAdvance\":n,\"needsUser\":n,\"done\":n},\"needsUser\":[{\"title\":\"one line on what waits on me\"}]} so the panel can show it without opening the task; needsUser must list exactly what you are asking me.",
     summarize: "Ask coordinator", summaryQueued: "Switched to the coordinator, prompt is in its chat box",
     summaryPrompt: (title, dir) =>
       "Summarize task \"" + title + "\" now. Read " + dir + "/SUMMARY.md and every progress-*.md, then answer in six parts: 1) one-line status, 2) done, 3) in progress, 4) blocked / waiting on whom, 5) pitfalls hit so far with where they live, 6) next three actions. Append settled conclusions to SUMMARY.md with their source; leave open items in the progress files.",
@@ -138,7 +150,8 @@ const DICT = {
     none: "还没有任务", noMatch: "没有匹配的任务", pick: "左边选一件任务",
     you: "你在里面", edit: "编辑", addSession: "加会话", delete: "删除", confirm: "再点删除",
     progress: "进度目录", copyPath: "复制路径", copyDone: "路径已复制",
-    external: "外部", unreadable: "外部目录：面板只记录和复制路径，不读取里面的文件。", readFail: "读不到目录",
+    webBoard: "网页看板", webBoardHint: "在浏览器打开这件任务的看板页", urlCopied: "网址已复制",
+    external: "外部", unreadable: "外部目录：面板只记录和复制路径，不读取里面的文件。", readFail: "读不到目录", noFile: "文件不存在",
     running: "运行中", runningChild: "子代理", waiting: "待回答", idle: "空闲", statusWaiting: "待回答", statusRunning: "运行中", failed: "失败", unknown: "—",
     lastTurn: "上轮", done: "完成", noFolder: "无目录",
     roleMain: "主线", roleHelper: "辅助", roleNone: "未标", actions: "操作",
@@ -148,6 +161,11 @@ const DICT = {
     hintAdd: "在这个项目组的 worktree 里新建会话，并写入名册",
     hintSettle: "让协调覆盖 HEAD、归档超限文件、把操作知识提到 RUNBOOK、整理成品",
     hintPatrol: "跑一轮巡检：谁在跑、谁可推进、谁在等你",
+    needsBadge: (n) => "等你定 " + n,
+    needsFilter: "只看等你定",
+    needsFilterHint: "只显示上一轮巡检报了「等你定」的任务",
+    needsEmpty: "没有等你定的任务",
+    needsBadgeHint: (list) => "等你定：\n" + list,
     hintSummary: "让协调读完汇总，按六段回答并更新 SUMMARY",
     hintTidyTitles: "把成员显示名改成「项目简称 - 正在做的事」",
     hintEdit: "改任务名、目标、验收和进度目录",
@@ -222,7 +240,7 @@ const DICT = {
     phaseEmpty: "这个页签里还没有任务",
     phaseMoved: "已归到这个页签",
     patrolPrompt: (title, dir) =>
-      "现在按信箱调度跑一轮巡检任务「" + title + "」。先读 C:\\Users\\HUAWEI\\.task-hub\\tasks.json 和 " + dir + "，再读 HEAD.md / SUMMARY.md / RUNBOOK.md / DECISIONS.md，以及本轮有变化的 progress 的最后三段。对每个成员分在跑 / 可推进 / 等你定 / 已完成；只给可推进的发一条四段式消息（新信息 / 一个可验收动作 / 停止条件 / 写回路径，带【回话】和 returnResult）；有出处的结论写进 SUMMARY.md；命中硬边界（生产改动、删数据、合并 master 或 release、对外发消息）才问我，口径与实现选择按记录自己定并写明依据。顺手把散落在目录里的成品移进 deliverables/。成员一律报「名称 + 完整 session id」。",
+      "现在按信箱调度跑一轮巡检任务「" + title + "」。先读 C:\\Users\\HUAWEI\\.task-hub\\tasks.json 和 " + dir + "，再读 HEAD.md / SUMMARY.md / RUNBOOK.md / DECISIONS.md，以及本轮有变化的 progress 的最后三段。对每个成员分在跑 / 可推进 / 等你定 / 已完成；只给可推进的发一条四段式消息（新信息 / 一个可验收动作 / 停止条件 / 写回路径，带【回话】和 returnResult）；有出处的结论写进 SUMMARY.md；命中硬边界（生产改动、删数据、合并 master 或 release、对外发消息）才问我，口径与实现选择按记录自己定并写明依据。顺手把散落在目录里的成品移进 deliverables/。成员一律报「名称 + 完整 session id」。本轮收尾把四桶计数与等你定清单覆盖写到 " + dir + "/buckets.json，形如 {\"version\":1,\"updatedAt\":<毫秒>,\"counts\":{\"running\":0,\"canAdvance\":0,\"needsUser\":0,\"done\":0},\"needsUser\":[{\"title\":\"一句话卡点\"}]}，面板靠它不用点开就能看到；needsUser 只列你确实在问我的事。",
     summarize: "让协调总结", summaryQueued: "已切到协调会话，提示词在它的输入框里",
     summaryPrompt: (title, dir) =>
       "现在总结任务「" + title + "」。先读 " + dir + "/SUMMARY.md 和所有 progress-*.md，然后按六段回答：1) 一句话现状 2) 已完成 3) 进行中 4) 卡住的地方与在等谁 5) 已经踩过的坑及各自位置 6) 接下来三步。把已定的结论带出处追加进 SUMMARY.md，未定的留在各 progress 文件里。",
@@ -252,7 +270,8 @@ const S = {
   newFor: null, newTitle: "", newText: "", newDir: "", newRole: "helper", newBusy: false, newCreated: "", saveBusy: false, coordBusy: false, filesOpen: false,
   schedules: new Map(), scheduleFor: null, scheduleForm: null,
   deleting: null, deleteTimer: 0, dragId: null, dragTaskId: null,
-  labels: {}, catalog: [], repoPick: false, repoChosen: new Set(), phase: "active"
+  labels: {}, catalog: [], repoPick: false, repoChosen: new Set(), phase: "active",
+  buckets: new Map(), heads: new Map(), needsOnly: false, bucketSig: "", bucketAt: 0, sideSig: ""
 }
 
 const t = (key) => (DICT[S.loc] && DICT[S.loc][key]) || DICT.en[key] || key
@@ -325,6 +344,114 @@ async function readJson(path, fallback) {
 
 async function writeJson(path, value) {
   await host.writeFile(path, JSON.stringify(value, null, 2) + "\n")
+}
+
+/* ---------------- patrol buckets + head blocker ---------------- */
+
+// 巡检会话每轮收尾覆盖写 <progressDir>/buckets.json；面板只读，不自己判四桶。
+// 文件不存在、字段缺、类型不对都当没有：卡片不显示徽章，不报错。
+function parseBuckets(value) {
+  if (!value || typeof value !== "object") return null
+  const raw = value.counts && typeof value.counts === "object" ? value.counts : {}
+  const num = (v) => {
+    const n = Number(v)
+    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0
+  }
+  const items = (Array.isArray(value.needsUser) ? value.needsUser : [])
+    .map((row) => (row && typeof row === "object" ? String(row.title || "") : String(row || "")))
+    .map((text) => text.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+  // 计数和清单任一有值都要显示；两边不一致时取大的，免得清单有项、徽章却是 0。
+  const needsUser = Math.max(num(raw.needsUser), items.length)
+  return {
+    updatedAt: num(value.updatedAt),
+    counts: {
+      running: num(raw.running),
+      canAdvance: num(raw.canAdvance),
+      needsUser,
+      done: num(raw.done)
+    },
+    needsUser: items
+  }
+}
+
+function needsCount(task) {
+  const info = task ? S.buckets.get(task.id) : null
+  return info ? info.counts.needsUser : 0
+}
+
+// 去掉行内的 markdown 记号，列表副行只留能读的字。
+function plainLine(line) {
+  let text = String(line || "").trim()
+  text = text.replace(/^>\s*/, "")
+  text = text.replace(/^#{1,6}\s*/, "")
+  text = text.replace(/^([-*+]|\d+[.)])\s+/, "")
+  // 修复(2026-11-27)：任务清单记号「- [ ] / - [x]」不剥掉，占位行会带着「[ ] 无阻塞」混进卡点。
+  text = text.replace(/^\[[ xX]\]\s*/, "")
+  text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+  text = text.replace(/[*_`~]/g, "")
+  return text.replace(/\s+/g, " ").trim()
+}
+
+// 整行只有一个占位词才算「没写卡点」。
+const HEAD_EMPTY = /^([-—–]|无|暂无|没有|none|n\/a|n\/a\.|tbd)$/i
+// 修复(2026-11-27)：HEAD 里常写「没有阻塞。 有两件遗留不是阻塞…」，整行不等于占位词，
+// 于是整行被当成卡点渲染。行首是否定口径（无阻塞／没有卡点／暂无阻碍／no blocker）且后面紧跟
+// 标点、空格或行尾，也按占位跳过。否定词后必须直接跟阻塞类名词，「无法登录后台」这类真实卡点不受影响。
+const HEAD_NONE = /^(?:没有|暂无|无)\s*(?:任何)?\s*(?:阻塞|卡点|阻碍|阻塞项)(?=$|[\s。．.，,、；;：:！!？?（(）)])/i
+const HEAD_NONE_EN = /^(?:none|no\s+blockers?|no\s+blocking\s+issues?|no\s+blockages?)(?!\s+of\b)(?=$|[\s.,;:!?（()）\-—–])/i
+
+function headPlaceholder(text) {
+  return HEAD_EMPTY.test(text) || HEAD_NONE.test(text) || HEAD_NONE_EN.test(text)
+}
+
+// HEAD.md「## 卡在哪」小节第一条非空行，截 60 字。没有该节、为空、读不到都返回空串。
+function headBlocked(content) {
+  const lines = String(content || "").split(/\r?\n/)
+  let inside = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (/^#{2,6}\s/.test(trimmed)) {
+      inside = /^#{2,6}\s*卡在哪/.test(trimmed)
+      continue
+    }
+    if (!inside) continue
+    const text = plainLine(trimmed)
+    // 修复(2026-11-27)：占位口径从「整行等于词」放宽到 headPlaceholder，见 HEAD_NONE 注释。
+    if (!text || headPlaceholder(text)) continue
+    return text.length > 60 ? text.slice(0, 60) + "\u2026" : text
+  }
+  return ""
+}
+
+// 每件可读任务读两个小文件；10 秒内同一批不重复读，自动刷新（1.5s）不会打满 IO。
+async function loadSide(force) {
+  if (!force && S.bucketAt && Date.now() - S.bucketAt < BUCKET_MS) return false
+  const tasks = S.ids.map((id) => S.tasks.get(id)).filter((task) => task && readable(task))
+  const buckets = new Map()
+  const heads = new Map()
+  await Promise.all(tasks.map(async (task) => {
+    // 修复(2026-11-27)：取路径统一成正斜杠，反斜杠路径会让 host.readFile 报 BAD_PATH。
+    const dir = String(task.progressDir || "").replace(/\\/g, "/").replace(/\/+$/, "")
+    const found = await Promise.all([
+      readJson(dir + "/buckets.json", null),
+      host.readFile(dir + "/HEAD.md").then((file) => String((file && file.content) || "")).catch(() => "")
+    ])
+    const parsed = parseBuckets(found[0])
+    if (parsed) buckets.set(task.id, parsed)
+    const line = headBlocked(found[1])
+    if (line) heads.set(task.id, line)
+  }))
+  S.buckets = buckets
+  S.heads = heads
+  S.bucketAt = Date.now()
+  const sig = JSON.stringify([
+    tasks.map((task) => [task.id, needsCount({ id: task.id }), buckets.get(task.id) ? buckets.get(task.id).needsUser : null]),
+    [...heads]
+  ])
+  if (sig === S.sideSig) return false
+  S.sideSig = sig
+  return true
 }
 
 async function readRepoLabels() {
@@ -923,7 +1050,8 @@ async function loadAll(force = false) {
     S.tasks = new Map(list.map((task) => [task.id, task]))
     const hadLive = S.live && S.live.size > 0
     const key = JSON.stringify({ labels: S.labels, tasks: list.map((task) => [task.id, task.title, task.status || "active", task.progressDir, task.coordinator, task.board || null, (task.members || []).map((m) => [m.sessionId, m.title])]) })
-    if (key !== S.lastKey) {
+    const side = await loadSide(force)
+    if (key !== S.lastKey || side) {
       S.lastKey = key
       render()
     }
@@ -1065,6 +1193,8 @@ function visibleTasks() {
   const text = S.query.trim().toLowerCase()
   let list = S.ids.map((id) => S.tasks.get(id)).filter(Boolean)
   list = list.filter((task) => taskPhase(task) === (S.phase || "active"))
+  // 「只看等你定」按上一轮巡检的 buckets.json 过滤，没过巡检的任务一律隐藏。
+  if (S.needsOnly) list = list.filter((task) => needsCount(task) > 0)
   if (text) list = list.filter((task) => String(task.title || "").toLowerCase().includes(text))
   if (S.sort === "name") list.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")))
   if (S.sort === "members") list.sort((a, b) => (b.members || []).length - (a.members || []).length)
@@ -1147,7 +1277,7 @@ function renderList() {
   if (!list.length) {
     const empty = document.createElement("div")
     empty.className = "empty"
-    empty.textContent = S.query ? t("noMatch") : t("phaseEmpty")
+    empty.textContent = S.needsOnly ? t("needsEmpty") : S.query ? t("noMatch") : t("phaseEmpty")
     box.appendChild(empty)
     return
   }
@@ -1199,7 +1329,17 @@ function renderList() {
     const idTag = document.createElement("span")
     idTag.className = "item-id"
     idTag.textContent = task.id
-    col.append(name, idTag)
+    col.append(name)
+    // HEAD「## 卡在哪」第一条：不点开任务就知道现在堵在哪。
+    const blocked = S.heads.get(task.id)
+    if (blocked) {
+      const line = document.createElement("span")
+      line.className = "item-blocked"
+      line.textContent = blocked
+      line.title = blocked
+      col.appendChild(line)
+    }
+    col.appendChild(idTag)
     const meta = document.createElement("span")
     meta.className = "item-meta"
     meta.textContent = String((task.members || []).length)
@@ -1209,7 +1349,18 @@ function renderList() {
       waitTag.textContent = t("statusWaiting")
       item.appendChild(waitTag)
     }
+    // 巡检的「等你定」徽章：需要你拍板，和会话在等回答是两回事，单独一个标签。
+    const needs = needsCount(task)
     item.appendChild(col)
+    if (needs > 0) {
+      const info = S.buckets.get(task.id)
+      const badge = document.createElement("span")
+      badge.className = "tag needs"
+      badge.textContent = t("needsBadge")(needs)
+      const rows = (info && info.needsUser) || []
+      if (rows.length) badge.title = t("needsBadgeHint")(rows.map((row) => "\u00b7 " + row).join("\n"))
+      item.appendChild(badge)
+    }
     // 2026-11-05：跳协调会话改为点标题，列表项不再放「协」按钮。
     item.appendChild(meta)
     item.onclick = () => {
@@ -2227,7 +2378,75 @@ async function addChosenRepos(task) {
   render()
 }
 
+// 账本行：看板树最上面一排固定入口，始终展开，不受「协调」折叠影响。
+// 目的：不展开树也能直接点开四个账本文件；有协调会话且 lead brief 真存在时再补一个 brief。
+const LEDGER_FILES = ["HEAD.md", "SUMMARY.md", "DECISIONS.md", "RUNBOOK.md"]
+
+function ledgerDir(task) {
+  // 面板里的路径只走 ~/ 或正斜杠，反斜杠会变成 host 的 BAD_PATH。
+  return String(task.progressDir || "").replace(/\\/g, "/").replace(/\/+$/, "")
+}
+
+async function openLedger(name, path) {
+  const info = await statPath(path)
+  if (!info) {
+    toast(name + " \u00b7 " + t("noFile"), "error")
+    return
+  }
+  await openReader(name, path)
+}
+
+function renderLedger(task, box) {
+  const dir = ledgerDir(task)
+  if (!dir) return
+  const stale = box.querySelector(".ledger")
+  if (stale) stale.remove()
+  const row = document.createElement("div")
+  row.className = "files ledger"
+  const label = document.createElement("span")
+  label.className = "dirs-label"
+  label.textContent = "账本"
+  row.appendChild(label)
+  for (const name of LEDGER_FILES) {
+    const path = dir + "/" + name
+    const chip = document.createElement("span")
+    chip.className = "file click"
+    chip.textContent = name
+    chip.title = path
+    chip.onclick = () => void openLedger(name, path)
+    row.appendChild(chip)
+    // 体积后补：先出名字，stat 回来再填，避免整棵树等 IO。超预算标红，替代详情页原来那颗收拢按钮的位置。
+    void statPath(path).then((info) => {
+      if (!info) {
+        chip.textContent = name + " \u00b7 \u2014"
+        chip.classList.add("missing")
+        return
+      }
+      chip.textContent = name + " \u00b7 " + humanSize(info.size)
+      const budget = FILE_BUDGET[name] || 0
+      if (budget && info.size >= budget) chip.classList.add("bad")
+    })
+  }
+  box.appendChild(row)
+
+  const coord = task.coordinator
+  // .entry.md 是 lead 的入口记录，不是 brief。
+  if (!coord || String(coord).endsWith(".entry")) return
+  const briefPath = "~/.config/openchamber/leads/" + coord + ".md"
+  // stat 是异步的：先画四个账本，命中文件再补按钮，不让整棵树等它；重绘换的是新节点，不会叠。
+  void statPath(briefPath).then((info) => {
+    if (!info || row.querySelector(".file.brief")) return
+    const chip = document.createElement("span")
+    chip.className = "file click brief"
+    chip.textContent = "brief"
+    chip.title = briefPath
+    chip.onclick = () => void openLedger("brief", briefPath)
+    row.appendChild(chip)
+  })
+}
+
 function renderBoard(task, box) {
+  renderLedger(task, box)
   const laid = arrangeBoard(task)
   const repos = orderedRepos(task, laid)
   if (laid.top.length) {
@@ -2432,6 +2651,8 @@ async function renderDetail() {
     tag.textContent = t("external")
     prow.appendChild(tag)
   }
+  // 每件任务在站点上有固定页；host.openUrl 不可用或被拒时退回复制网址。
+  const boardUrl = BOARD_SITE + "/" + encodeURIComponent(task.id) + "/"
   prow.append(
     button(t("copyPath"), "", async () => {
       try {
@@ -2440,7 +2661,23 @@ async function renderDetail() {
       } catch (error) {
         toast(String((error && error.code) || "ERR"), "error")
       }
-    })
+    }),
+    button(t("webBoard"), "", async () => {
+      if (typeof host.openUrl === "function") {
+        try {
+          await host.openUrl(boardUrl)
+          return
+        } catch (error) {
+          // 旧宿主不认 open-url：退回复制网址，别让按钮点了没反应。
+        }
+      }
+      try {
+        await host.writeClipboard(boardUrl)
+        toast(t("urlCopied"), "success")
+      } catch (error) {
+        toast(String((error && error.code) || "ERR"), "error")
+      }
+    }, t("webBoardHint"))
   )
   box.appendChild(prow)
 
@@ -2626,7 +2863,9 @@ async function renderFiles(task, box) {
     return el
   }
 
-  for (const row of rows.filter((r) => r.group === "core")) {
+  // 有看板仓库的任务，四份核心文件由看板树顶部的「账本」行负责；这里再列一遍就是同一批文件两个入口，没有区分度（2026-11-26 用户实拍）。
+  const coreRows = boardRepos(task) ? [] : rows.filter((r) => r.group === "core")
+  for (const row of coreRows) {
     const el = makeChip(row, row.info ? humanSize(row.size) : "\u2014")
     if (row.info) {
       el.classList.add("click")
@@ -3264,6 +3503,14 @@ function toggleAuto() {
   host.storage.set(AUTO_KEY, next).catch(() => {})
 }
 
+/* 「只看等你定」的按下态：和 自动 一样靠 active 类，不另做样式。 */
+function paintNeeds() {
+  const btn = el("needsonly")
+  if (!btn) return
+  if (S.needsOnly) btn.classList.add("active")
+  else btn.classList.remove("active")
+}
+
 host.onReady((ctx) => {
   applyHostReady(ctx, document.documentElement)
   document.documentElement.dataset.theme = ctx.theme.mode
@@ -3277,6 +3524,8 @@ host.onReady((ctx) => {
   el("new").textContent = t("newTask")
   el("refresh").textContent = t("refresh")
   el("auto").textContent = t("auto")
+  el("needsonly").textContent = t("needsFilter")
+  el("needsonly").title = t("needsFilterHint")
   el("search").placeholder = t("search")
   el("sort-label").textContent = t("sort")
   el("sort").options[0].textContent = t("manual")
@@ -3318,6 +3567,12 @@ host.onReady((ctx) => {
     S.sort = event.target.value
     render()
   }
+  el("needsonly").onclick = () => {
+    S.needsOnly = !S.needsOnly
+    paintNeeds()
+    render()
+    host.storage.set(NEEDS_KEY, S.needsOnly).catch(() => {})
+  }
   void loadAll()
   void host.storage
     .get(AUTO_KEY)
@@ -3325,4 +3580,12 @@ host.onReady((ctx) => {
       if (value === undefined || value === true) setAuto(true)
     })
     .catch(() => setAuto(true))
+  void host.storage
+    .get(NEEDS_KEY)
+    .then((value) => {
+      S.needsOnly = value === true
+      paintNeeds()
+      if (S.needsOnly) render()
+    })
+    .catch(() => {})
 })

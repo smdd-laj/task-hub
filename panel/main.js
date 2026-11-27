@@ -1,9 +1,9 @@
 (() => {
-  // ../task-roster/node_modules/@openchamber/sdk/dist/api-version.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/api-version.js
   var OPENCHAMBER_SDK_CHANNEL = "openchamber.sdk";
   var OPENCHAMBER_SDK_API_VERSION = 1;
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/scrollbar-style.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/scrollbar-style.js
   var GUEST_SCROLLING_ATTRIBUTE = "data-oc-scrolling";
   var GUEST_SCROLLBAR_CSS = `
 :root {
@@ -63,15 +63,15 @@
   }
   var GUEST_SCROLLBAR_SCRIPT = `(${installGuestScrollbarActivity.toString()})(document);`;
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/workspace.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/workspace.js
   var GUEST_STORAGE_KEY_MAX = 128;
   var GUEST_STORAGE_VALUE_BYTES = 65536;
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/shells.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/shells.js
   var GUEST_SHELL_ID_MAX = 128;
   var GUEST_SHELL_OUTPUT_TAIL_MAX = 65536;
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/status-controls.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/status-controls.js
   var GUEST_STATUS_CONTROLS_MAX = 4;
   var GUEST_STATUS_CONTROL_ID = /^[a-z][a-z0-9-]{0,39}$/;
   var GUEST_STATUS_CONTROL_LABEL_MAX = 60;
@@ -114,7 +114,7 @@
     return true;
   };
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/file-editor.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/file-editor.js
   var GUEST_FILE_EDITOR_CONTENT_MAX = 2e7;
   var GUEST_FILE_EDITOR_VERSION_MAX = 256;
   var fileEditorPayloadSize = (value) => "bytes" in value ? value.bytes.byteLength : value.content.length;
@@ -133,7 +133,7 @@
     return true;
   };
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/popover.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/popover.js
   var GUEST_POPOVER_ID = /^[A-Za-z0-9_-]{1,80}$/;
   var GUEST_POPOVER_COORDINATE_MAX = 1e5;
   var GUEST_POPOVER_WIDTH_MIN = 160;
@@ -176,7 +176,7 @@
     }
   };
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/contract.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/contract.js
   var GUEST_FILE_STAT_KINDS = ["file", "directory", "other", "missing"];
   var isStartSessionResult = (value) => Boolean(value && "sessionId" in value);
   var isPromptResult = (value) => Boolean(value && "sent" in value && !("sessionId" in value));
@@ -391,7 +391,7 @@
     return wire;
   };
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/host.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/host.js
   var isKeyEvent = (event) => "key" in event && "metaKey" in event && "ctrlKey" in event;
   var isSaveShortcut = (event) => (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s";
   var HostRequestError = class extends Error {
@@ -1352,7 +1352,7 @@
     };
   };
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/service-providers.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/service-providers.js
   var BROWSER_CONTROL_ACTIONS = [
     "browser.open",
     "browser.snapshot",
@@ -1371,11 +1371,11 @@
   var CONTROL_ACTIONS = new Set(BROWSER_CONTROL_ACTIONS);
   var SOURCE_CONTROL_PROVIDER_IDLE_MS = 10 * 6e4;
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/service-surface.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/service-surface.js
   var SURFACE_CONTROLLERS = ["none", "agent", "user"];
   var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/ui/theme.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/ui/theme.js
   var TOKEN_VARS = [
     ["--oc-bg", "background"],
     ["--oc-elevated", "elevated"],
@@ -1465,7 +1465,7 @@
     }
   };
 
-  // ../task-roster/node_modules/@openchamber/sdk/dist/ui/style.js
+  // ../commandcode-usage/node_modules/@openchamber/sdk/dist/ui/style.js
   var OC_ALIAS = {
     "surface-background": "bg",
     "surface-elevated": "elevated",
@@ -1767,6 +1767,9 @@ ${GUEST_UI_LOOK_CSS}`;
   var FILE_REPOS = "~/.task-hub/repos.json";
   var AUTO_KEY = "taskhub.auto";
   var AUTO_MS = 1500;
+  var NEEDS_KEY = "taskhub.needsonly";
+  var BOARD_SITE = "http://www.liaojieagentwork.com:11239";
+  var BUCKET_MS = 1e4;
   var FILE_BUDGET = {
     "HEAD.md": 8 * 1024,
     "SUMMARY.md": 40 * 1024,
@@ -1780,7 +1783,7 @@ ${GUEST_UI_LOOK_CSS}`;
       on: "On",
       newTask: "New",
       refresh: "Refresh",
-    refreshSizes: "Re-read file sizes",
+      refreshSizes: "Re-read file sizes",
       search: "Search tasks",
       sort: "Sort",
       manual: "Manual",
@@ -1797,9 +1800,13 @@ ${GUEST_UI_LOOK_CSS}`;
       progress: "Progress folder",
       copyPath: "Copy path",
       copyDone: "Path copied",
+      webBoard: "Web board",
+      webBoardHint: "Open this task's page on the board site",
+      urlCopied: "URL copied",
       external: "external",
       unreadable: "External folder: the panel records and copies the path but does not read its files.",
       readFail: "Cannot read folder",
+      noFile: "not found",
       running: "running",
       runningChild: "subagent",
       waiting: "waiting for answer",
@@ -1807,7 +1814,7 @@ ${GUEST_UI_LOOK_CSS}`;
       statusWaiting: "waiting",
       statusRunning: "running",
       failed: "failed",
-      unknown: "—",
+      unknown: "\u2014",
       lastTurn: "last",
       done: "done",
       noFolder: "no folder",
@@ -1822,7 +1829,6 @@ ${GUEST_UI_LOOK_CSS}`;
       noCoord: "No coordinator set",
       copyId: "Copy id",
       copyShort: "Double-click to copy the full session id",
-      copyShort: "Double-click to copy the full session id",
       alias: "Display name",
       setAlias: "Rename",
       tidyTitles: "Tidy titles",
@@ -1835,6 +1841,11 @@ ${GUEST_UI_LOOK_CSS}`;
       hintAdd: "Create a session in this group's worktree and add it to the roster",
       hintSettle: "Overwrite HEAD, archive over-budget files, lift knowledge into RUNBOOK, sort deliverables",
       hintPatrol: "One patrol round: who runs, who can advance, who waits on you",
+      needsBadge: (n) => "Waiting on you " + n,
+      needsFilter: "Only waiting on you",
+      needsFilterHint: "Show only tasks whose last patrol reported something waiting on you",
+      needsEmpty: "Nothing is waiting on you",
+      needsBadgeHint: (list) => "Waiting on you:\n" + list,
       hintSummary: "Ask the coordinator to read everything and answer in six parts",
       hintTidyTitles: "Rename members to project - what it is doing now",
       hintEdit: "Edit name, goal, acceptance and progress folder",
@@ -1903,16 +1914,17 @@ ${GUEST_UI_LOOK_CSS}`;
       phase_dropped: "Dropped",
       phaseEmpty: "Nothing on this tab",
       phaseMoved: "Moved",
-      patrolPrompt: (title, dir) => 'Run one patrol round for task "' + title + '" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and ' + dir + ', then HEAD.md, SUMMARY.md, RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with 【回话】 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ before you report. Report every member as "name + full session id".',
+      patrolPrompt: (title, dir) => 'Run one patrol round for task "' + title + '" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and ' + dir + ', then HEAD.md, SUMMARY.md, RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with \u3010\u56DE\u8BDD\u3011 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ before you report. Report every member as "name + full session id". At the end of this round overwrite ' + dir + '/buckets.json with {"version":1,"updatedAt":<ms>,"counts":{"running":n,"canAdvance":n,"needsUser":n,"done":n},"needsUser":[{"title":"one line on what waits on me"}]} so the panel can show it without opening the task; needsUser must list exactly what you are asking me.',
       summarize: "Ask coordinator",
       summaryQueued: "Switched to the coordinator, prompt is in its chat box",
       summaryPrompt: (title, dir) => 'Summarize task "' + title + '" now. Read ' + dir + "/SUMMARY.md and every progress-*.md, then answer in six parts: 1) one-line status, 2) done, 3) in progress, 4) blocked / waiting on whom, 5) pitfalls hit so far with where they live, 6) next three actions. Append settled conclusions to SUMMARY.md with their source; leave open items in the progress files.",
-      titlePrompt: (title, dir) => 'Tidy the session names for task "' + title + '". Read tasks.json and ' + dir + ', then for every member set alias to "<short project> - <what it is doing now>": take the short project name from its worktree or directory (for example 微服务, 收银后端, goframe, cashier, H5), and describe the current concrete job from the newest progress file rather than the opening greeting. Rename the session itself with session_rename when you are sure; skip when the evidence is thin and list those instead. Write the result back to tasks.json and report each change as old -> new with the reason.',
+      titlePrompt: (title, dir) => 'Tidy the session names for task "' + title + '". Read tasks.json and ' + dir + ', then for every member set alias to "<short project> - <what it is doing now>": take the short project name from its worktree or directory (for example \u5FAE\u670D\u52A1, \u6536\u94F6\u540E\u7AEF, goframe, cashier, H5), and describe the current concrete job from the newest progress file rather than the opening greeting. Rename the session itself with session_rename when you are sure; skip when the evidence is thin and list those instead. Write the result back to tasks.json and report each change as old -> new with the reason.',
       coord: "coordinator",
       coordGroup: "coordinator here",
       coordShort: "C",
       setCoord: "Make coordinator",
       clearCoord: "Unset coordinator",
+      execCoord: "A session under an execution branch cannot be the coordinator",
       compose: "To chat box",
       composed: "Added to the chat box, send it yourself",
       remove: "Remove",
@@ -1930,7 +1942,7 @@ ${GUEST_UI_LOOK_CSS}`;
       updated: "Saved",
       added: "Session added",
       already: "Already in this task",
-      coordPrefix: "Coordinator · ",
+      coordPrefix: "Coordinator \xB7 ",
       coordCreated: "coordinator session created",
       coordFailed: "coordinator session failed:",
       addTo: "Add to",
@@ -1943,173 +1955,181 @@ ${GUEST_UI_LOOK_CSS}`;
       thisSession: "this session"
     },
     zh: {
-      tasks: "任务",
-      auto: "自动",
-      on: "开",
-      newTask: "新建",
-      refresh: "刷新",
-    refreshSizes: "重读文件体积",
-      search: "搜索任务",
-      sort: "排序",
-      manual: "手动",
-      name: "名称",
-      members: "会话数",
-      none: "还没有任务",
-      noMatch: "没有匹配的任务",
-      pick: "左边选一件任务",
-      you: "你在里面",
-      edit: "编辑",
-      addSession: "加会话",
-      delete: "删除",
-      confirm: "再点删除",
-      progress: "进度目录",
-      copyPath: "复制路径",
-      copyDone: "路径已复制",
-      external: "外部",
-      unreadable: "外部目录：面板只记录和复制路径，不读取里面的文件。",
-      readFail: "读不到目录",
-      running: "运行中",
-      runningChild: "子代理",
-      waiting: "待回答",
-      idle: "空闲",
-      statusWaiting: "待回答",
-      statusRunning: "运行中",
-      failed: "失败",
-      unknown: "—",
-      lastTurn: "上轮",
-      done: "完成",
-      noFolder: "无目录",
-      roleMain: "主线",
-      roleHelper: "辅助",
-      roleNone: "未标",
-      actions: "操作",
-      setMain: "设为主线",
-      setHelper: "设为辅助",
-      fillHelpers: "补充看板会话",
-      overCap: "超过三个",
-      noCoord: "这件任务还没设协调会话",
-      copyId: "复制会话 id",
-      copyShort: "双击复制完整会话 id",
-      copyShort: "双击复制完整会话 id",
-      alias: "显示名",
-      setAlias: "改标题",
-      tidyTitles: "让协调整理标题",
-      saving: "保存中…",
-      makeCoord: "建协调会话",
-      hintMakeCoord: "把目录注册成项目并建一个协调会话",
-      coordRetry: "打开任务点「建协调会话」可重试",
-      coordRetrying: "协调会话正在后台补建，稍等",
-      hintJump: "切到这件任务设定的协调会话，不带提示词",
-      hintAdd: "在这个项目组的 worktree 里新建会话，并写入名册",
-      hintSettle: "让协调覆盖 HEAD、归档超限文件、把操作知识提到 RUNBOOK、整理成品",
-      hintPatrol: "跑一轮巡检：谁在跑、谁可推进、谁在等你",
-      hintSummary: "让协调读完汇总，按六段回答并更新 SUMMARY",
-      hintTidyTitles: "把成员显示名改成「项目简称 - 正在做的事」",
-      hintEdit: "改任务名、目标、验收和进度目录",
-      hintDelete: "从名册删除这件任务；磁盘上的文件不动",
-      overBudget: "超预算",
-      foldFiles: "收起",
-      unfoldFiles: (n) => "展开 " + n,
-      readerTruncated: "只显示前 200 行",
-      readerCopy: "复制全文",
-      readerClose: "关闭",
-      dirEmpty: "空目录",
-      schedule: "定时巡检",
-      hintSchedule: "按间隔把巡检指令发进协调会话，可设次数与截止时间",
-      scheduleOn: "开",
-      scheduleOff: "关",
-      interval: "间隔（分钟）",
-      maxRuns: "最多几次（0 不限）",
-      until: "截止时间",
-      scheduleSaved: "定时巡检已保存",
-      scheduleRemoved: "定时巡检已删除",
-      scheduleStopped: "已停",
-      nextRun: (time) => "下次 " + time,
+      tasks: "\u4EFB\u52A1",
+      auto: "\u81EA\u52A8",
+      on: "\u5F00",
+      newTask: "\u65B0\u5EFA",
+      refresh: "\u5237\u65B0",
+      refreshSizes: "\u91CD\u8BFB\u6587\u4EF6\u4F53\u79EF",
+      search: "\u641C\u7D22\u4EFB\u52A1",
+      sort: "\u6392\u5E8F",
+      manual: "\u624B\u52A8",
+      name: "\u540D\u79F0",
+      members: "\u4F1A\u8BDD\u6570",
+      none: "\u8FD8\u6CA1\u6709\u4EFB\u52A1",
+      noMatch: "\u6CA1\u6709\u5339\u914D\u7684\u4EFB\u52A1",
+      pick: "\u5DE6\u8FB9\u9009\u4E00\u4EF6\u4EFB\u52A1",
+      you: "\u4F60\u5728\u91CC\u9762",
+      edit: "\u7F16\u8F91",
+      addSession: "\u52A0\u4F1A\u8BDD",
+      delete: "\u5220\u9664",
+      confirm: "\u518D\u70B9\u5220\u9664",
+      progress: "\u8FDB\u5EA6\u76EE\u5F55",
+      copyPath: "\u590D\u5236\u8DEF\u5F84",
+      copyDone: "\u8DEF\u5F84\u5DF2\u590D\u5236",
+      webBoard: "\u7F51\u9875\u770B\u677F",
+      webBoardHint: "\u5728\u6D4F\u89C8\u5668\u6253\u5F00\u8FD9\u4EF6\u4EFB\u52A1\u7684\u770B\u677F\u9875",
+      urlCopied: "\u7F51\u5740\u5DF2\u590D\u5236",
+      external: "\u5916\u90E8",
+      unreadable: "\u5916\u90E8\u76EE\u5F55\uFF1A\u9762\u677F\u53EA\u8BB0\u5F55\u548C\u590D\u5236\u8DEF\u5F84\uFF0C\u4E0D\u8BFB\u53D6\u91CC\u9762\u7684\u6587\u4EF6\u3002",
+      readFail: "\u8BFB\u4E0D\u5230\u76EE\u5F55",
+      noFile: "\u6587\u4EF6\u4E0D\u5B58\u5728",
+      running: "\u8FD0\u884C\u4E2D",
+      runningChild: "\u5B50\u4EE3\u7406",
+      waiting: "\u5F85\u56DE\u7B54",
+      idle: "\u7A7A\u95F2",
+      statusWaiting: "\u5F85\u56DE\u7B54",
+      statusRunning: "\u8FD0\u884C\u4E2D",
+      failed: "\u5931\u8D25",
+      unknown: "\u2014",
+      lastTurn: "\u4E0A\u8F6E",
+      done: "\u5B8C\u6210",
+      noFolder: "\u65E0\u76EE\u5F55",
+      roleMain: "\u4E3B\u7EBF",
+      roleHelper: "\u8F85\u52A9",
+      roleNone: "\u672A\u6807",
+      actions: "\u64CD\u4F5C",
+      setMain: "\u8BBE\u4E3A\u4E3B\u7EBF",
+      setHelper: "\u8BBE\u4E3A\u8F85\u52A9",
+      fillHelpers: "\u8865\u5145\u770B\u677F\u4F1A\u8BDD",
+      overCap: "\u8D85\u8FC7\u4E09\u4E2A",
+      noCoord: "\u8FD9\u4EF6\u4EFB\u52A1\u8FD8\u6CA1\u8BBE\u534F\u8C03\u4F1A\u8BDD",
+      copyId: "\u590D\u5236\u4F1A\u8BDD id",
+      copyShort: "\u53CC\u51FB\u590D\u5236\u5B8C\u6574\u4F1A\u8BDD id",
+      alias: "\u663E\u793A\u540D",
+      setAlias: "\u6539\u6807\u9898",
+      tidyTitles: "\u8BA9\u534F\u8C03\u6574\u7406\u6807\u9898",
+      saving: "\u4FDD\u5B58\u4E2D\u2026",
+      makeCoord: "\u5EFA\u534F\u8C03\u4F1A\u8BDD",
+      hintMakeCoord: "\u628A\u76EE\u5F55\u6CE8\u518C\u6210\u9879\u76EE\u5E76\u5EFA\u4E00\u4E2A\u534F\u8C03\u4F1A\u8BDD",
+      coordRetry: "\u6253\u5F00\u4EFB\u52A1\u70B9\u300C\u5EFA\u534F\u8C03\u4F1A\u8BDD\u300D\u53EF\u91CD\u8BD5",
+      coordRetrying: "\u534F\u8C03\u4F1A\u8BDD\u6B63\u5728\u540E\u53F0\u8865\u5EFA\uFF0C\u7A0D\u7B49",
+      hintJump: "\u5207\u5230\u8FD9\u4EF6\u4EFB\u52A1\u8BBE\u5B9A\u7684\u534F\u8C03\u4F1A\u8BDD\uFF0C\u4E0D\u5E26\u63D0\u793A\u8BCD",
+      hintAdd: "\u5728\u8FD9\u4E2A\u9879\u76EE\u7EC4\u7684 worktree \u91CC\u65B0\u5EFA\u4F1A\u8BDD\uFF0C\u5E76\u5199\u5165\u540D\u518C",
+      hintSettle: "\u8BA9\u534F\u8C03\u8986\u76D6 HEAD\u3001\u5F52\u6863\u8D85\u9650\u6587\u4EF6\u3001\u628A\u64CD\u4F5C\u77E5\u8BC6\u63D0\u5230 RUNBOOK\u3001\u6574\u7406\u6210\u54C1",
+      hintPatrol: "\u8DD1\u4E00\u8F6E\u5DE1\u68C0\uFF1A\u8C01\u5728\u8DD1\u3001\u8C01\u53EF\u63A8\u8FDB\u3001\u8C01\u5728\u7B49\u4F60",
+      needsBadge: (n) => "\u7B49\u4F60\u5B9A " + n,
+      needsFilter: "\u53EA\u770B\u7B49\u4F60\u5B9A",
+      needsFilterHint: "\u53EA\u663E\u793A\u4E0A\u4E00\u8F6E\u5DE1\u68C0\u62A5\u4E86\u300C\u7B49\u4F60\u5B9A\u300D\u7684\u4EFB\u52A1",
+      needsEmpty: "\u6CA1\u6709\u7B49\u4F60\u5B9A\u7684\u4EFB\u52A1",
+      needsBadgeHint: (list) => "\u7B49\u4F60\u5B9A\uFF1A\n" + list,
+      hintSummary: "\u8BA9\u534F\u8C03\u8BFB\u5B8C\u6C47\u603B\uFF0C\u6309\u516D\u6BB5\u56DE\u7B54\u5E76\u66F4\u65B0 SUMMARY",
+      hintTidyTitles: "\u628A\u6210\u5458\u663E\u793A\u540D\u6539\u6210\u300C\u9879\u76EE\u7B80\u79F0 - \u6B63\u5728\u505A\u7684\u4E8B\u300D",
+      hintEdit: "\u6539\u4EFB\u52A1\u540D\u3001\u76EE\u6807\u3001\u9A8C\u6536\u548C\u8FDB\u5EA6\u76EE\u5F55",
+      hintDelete: "\u4ECE\u540D\u518C\u5220\u9664\u8FD9\u4EF6\u4EFB\u52A1\uFF1B\u78C1\u76D8\u4E0A\u7684\u6587\u4EF6\u4E0D\u52A8",
+      overBudget: "\u8D85\u9884\u7B97",
+      foldFiles: "\u6536\u8D77",
+      unfoldFiles: (n) => "\u5C55\u5F00 " + n,
+      readerTruncated: "\u53EA\u663E\u793A\u524D 200 \u884C",
+      readerCopy: "\u590D\u5236\u5168\u6587",
+      readerClose: "\u5173\u95ED",
+      dirEmpty: "\u7A7A\u76EE\u5F55",
+      schedule: "\u5B9A\u65F6\u5DE1\u68C0",
+      hintSchedule: "\u6309\u95F4\u9694\u628A\u5DE1\u68C0\u6307\u4EE4\u53D1\u8FDB\u534F\u8C03\u4F1A\u8BDD\uFF0C\u53EF\u8BBE\u6B21\u6570\u4E0E\u622A\u6B62\u65F6\u95F4",
+      scheduleOn: "\u5F00",
+      scheduleOff: "\u5173",
+      interval: "\u95F4\u9694\uFF08\u5206\u949F\uFF09",
+      maxRuns: "\u6700\u591A\u51E0\u6B21\uFF080 \u4E0D\u9650\uFF09",
+      until: "\u622A\u6B62\u65F6\u95F4",
+      scheduleSaved: "\u5B9A\u65F6\u5DE1\u68C0\u5DF2\u4FDD\u5B58",
+      scheduleRemoved: "\u5B9A\u65F6\u5DE1\u68C0\u5DF2\u5220\u9664",
+      scheduleStopped: "\u5DF2\u505C",
+      nextRun: (time) => "\u4E0B\u6B21 " + time,
       runsOf: (a, b) => b > 0 ? a + "/" + b : String(a),
-      converge: "收",
-      folders: "目录",
+      converge: "\u6536",
+      folders: "\u76EE\u5F55",
       fileRole: (name) => {
-        if (name === "HEAD.md") return "当前状态：现在到哪了，每轮覆盖写";
-        if (name === "SUMMARY.md") return "已定结论的时间线";
-        if (name === "RUNBOOK.md") return "怎么让它跑起来：环境、启动、发布、构建、验证、坑";
-        if (name === "DECISIONS.md") return "长期口径：为什么这么定";
-        if (name.startsWith("progress/")) return "各会话的过程日志，一个会话一份";
-        if (name.startsWith("deliverables/")) return "成品：提测资料、方案、工单草稿、清单";
-        if (name.startsWith("archive/")) return "历史原文，只读";
+        if (name === "HEAD.md") return "\u5F53\u524D\u72B6\u6001\uFF1A\u73B0\u5728\u5230\u54EA\u4E86\uFF0C\u6BCF\u8F6E\u8986\u76D6\u5199";
+        if (name === "SUMMARY.md") return "\u5DF2\u5B9A\u7ED3\u8BBA\u7684\u65F6\u95F4\u7EBF";
+        if (name === "RUNBOOK.md") return "\u600E\u4E48\u8BA9\u5B83\u8DD1\u8D77\u6765\uFF1A\u73AF\u5883\u3001\u542F\u52A8\u3001\u53D1\u5E03\u3001\u6784\u5EFA\u3001\u9A8C\u8BC1\u3001\u5751";
+        if (name === "DECISIONS.md") return "\u957F\u671F\u53E3\u5F84\uFF1A\u4E3A\u4EC0\u4E48\u8FD9\u4E48\u5B9A";
+        if (name.startsWith("progress/")) return "\u5404\u4F1A\u8BDD\u7684\u8FC7\u7A0B\u65E5\u5FD7\uFF0C\u4E00\u4E2A\u4F1A\u8BDD\u4E00\u4EFD";
+        if (name.startsWith("deliverables/")) return "\u6210\u54C1\uFF1A\u63D0\u6D4B\u8D44\u6599\u3001\u65B9\u6848\u3001\u5DE5\u5355\u8349\u7A3F\u3001\u6E05\u5355";
+        if (name.startsWith("archive/")) return "\u5386\u53F2\u539F\u6587\uFF0C\u53EA\u8BFB";
         return "";
       },
-      convergeHint: (who) => "让" + who + "收敛这个文件",
-      convergeQueued: "已切到文件所属会话，收敛指令在输入框里",
-      noOwner: "找不到这个文件所属的会话",
-      ownerCoord: "协调会话",
-      convergePrompt: (title, dir, name, kind) => kind === "progress" ? "你这份 progress 已超预算：" + dir + "/progress/" + name + "。只压缩你自己的文件：把最早一半移进 " + dir + "/archive/" + name + "-<YYYY-MM>.md，正文留最近一半并保留顶部指针行；未闭环的项不许删，没定的判断不许写成结论。压完回一行：移了多少行、还剩多少行。不要动别人的 progress，也不改 HEAD / SUMMARY / DECISIONS。" : "任务「" + title + "」的 " + dir + "/" + name + " 已超预算。按 rules/task-collab.md 第八节收敛：只留当前有效内容，把较早的一半移进 " + dir + "/archive/" + name + "-<YYYY-MM>.md，正文保留顶部指针行；已定结论与出处不许丢。压完回一行：改了什么、现在剩多少行。",
-      newSession: "新会话",
-      newSessionTitle: "会话名",
-      newSessionRole: "角色",
-      noDirectory: "这一组拿不到绝对路径，不能建会话",
-      sessionCreated: "已建会话",
-      creating: "创建中",
-      firstMessage: "初始消息",
-      sendNow: "建会话并发送",
-      sent: "已发出",
-      sendFailed: "会话已建，首条消息没发出去",
-      orphan: "会话已建，但没写进名册",
-      fillPrompt: (title, dir, member) => "针对任务「" + title + "」，给「" + member + "」所在的 worktree 补充辅助会话。先读 " + dir + '。每个 worktree 最多三个会话：一个主线推进会话，另有至多两个辅助会话，专门做查代码、核事实、小问询这类小活。如果那个 worktree 还没有辅助会话，用 session.create 在它的同目录建一个：标题写明 worktree 名和用途；首条消息只写四样——任务名、进度目录、它自己的 progress-<id后6位>.md、要它做什么。建完写进 tasks.json 的 members，带 role: "helper"，并在该 worktree 的 .dispatch.json 记一行。已经满三个的，说明哪些该合并或结束，不要再加。你发出的每条消息第一行写明自己的角色（主线或辅助）。',
-      settle: "让协调收拢",
-      settleQueued: "已切到协调会话，收拢指令在它的输入框里",
-      settlePrompt: (title, dir) => "现在对任务「" + title + "」做一次收拢，按 rules/task-collab.md 第八节执行，四步做完再回报。\n\n1. 汇总：读 " + dir + "/HEAD.md、SUMMARY.md、RUNBOOK.md 和最近变化的 progress-*.md，把 HEAD.md 覆盖写成当前状态（≤160 行：状态 / 正在做 / 卡在哪 / 下一步 / 出处），不追加。\n2. 归档：SUMMARY.md 超过 300 行由你归档；某份 progress-<id>.md 超过 400 行的，通知写它的那个会话自己压缩归档，你不代改别人的 progress。归档前把可复用的操作知识提到 RUNBOOK.md，按七类扫：部署链条（仓→分支→流水线→域名，回滚点）、环境、git（基线/worktree/合并顺序/冲突）、模拟运行（模拟器/APK/设备号/登录）、构建、验证、踩坑。\n3. 整理：把散在任务目录里的成品（提测资料、方案、DMS 工单草稿、配置变更记录、清单、待发回复、沟通文本）移进 " + dir + "/deliverables/；只移动明确是成品的，拿不准的列出来问我，不删任何文件。\n4. 回报：一行说清改了哪些文件、归档了多少行、HEAD 现在的三句话；需要我拍板的单独列。\n\n凭据只写位置不写值；不要动业务代码，不要提交、推送、合并。",
-      patrol: "让协调巡检",
-      foldAll: "一键收起",
-      foldOpen: "一键展开",
-      addRepo: "加项目",
-      repoAdded: "已加上项目",
-      repoAllIn: "名单里的项目都已经在这件任务上",
-      repoNeedPick: "先选一个项目",
-      repoSave: "加上",
-      phase_active: "进行中",
-      phase_done: "已完成",
-      phase_dropped: "已废弃",
-      phaseEmpty: "这个页签里还没有任务",
-      phaseMoved: "已归到这个页签",
-      patrolPrompt: (title, dir) => "现在按信箱调度跑一轮巡检任务「" + title + "」。先读 C:\\Users\\HUAWEI\\.task-hub\\tasks.json 和 " + dir + "，再读 HEAD.md / SUMMARY.md / RUNBOOK.md / DECISIONS.md，以及本轮有变化的 progress 的最后三段。对每个成员分在跑 / 可推进 / 等你定 / 已完成；只给可推进的发一条四段式消息（新信息 / 一个可验收动作 / 停止条件 / 写回路径，带【回话】和 returnResult）；有出处的结论写进 SUMMARY.md；命中硬边界（生产改动、删数据、合并 master 或 release、对外发消息）才问我，口径与实现选择按记录自己定并写明依据。顺手把散落在目录里的成品移进 deliverables/。成员一律报「名称 + 完整 session id」。",
-      summarize: "让协调总结",
-      summaryQueued: "已切到协调会话，提示词在它的输入框里",
-      summaryPrompt: (title, dir) => "现在总结任务「" + title + "」。先读 " + dir + "/SUMMARY.md 和所有 progress-*.md，然后按六段回答：1) 一句话现状 2) 已完成 3) 进行中 4) 卡住的地方与在等谁 5) 已经踩过的坑及各自位置 6) 接下来三步。把已定的结论带出处追加进 SUMMARY.md，未定的留在各 progress 文件里。",
-      titlePrompt: (title, dir) => "整理任务「" + title + "」下所有会话的名字。先读 tasks.json 和 " + dir + "。对每个成员，把 alias 设成「项目简称 - 现在在做什么」：项目简称取它所在 worktree 或目录名（例如 微服务、收银后端、goframe、cashier、H5），具体任务从最新的 progress 文件里看，不要照抄标题开头那句问候。有把握时用 session_rename 把会话本体也改成同样的名字；证据不足的跳过并在回报里列出来。改完写回 tasks.json，并把每处改动以「旧名 → 新名（依据）」列给我。",
-      coord: "协调",
-      coordGroup: "协调所在",
-      coordShort: "协",
-      setCoord: "标识协调会话",
-      clearCoord: "取消协调",
-      execCoord: "执行目录里的会话不能当协调",
-      compose: "放入聊天框",
-      composed: "已放入聊天框，确认后自己发送",
-      remove: "移除",
-      open: "打开这个会话",
-      gone: "会话不存在",
-      save: "保存",
-      cancel: "取消",
-      title: "任务名",
-      goal: "做什么",
-      accept: "验收是什么",
-      folder: "进度目录",
-      folderHint: "家目录（~/…）可读；其他路径只记录，不读内容。",
-      must: "任务名、做什么、验收都要填",
-      created: "已建任务",
-      updated: "已保存",
-      added: "已加会话",
-      already: "这一方已经在里面",
-      coordPrefix: "协调 · ",
-      coordCreated: "协调会话已建",
-      coordFailed: "协调会话没建成：",
-      addTo: "加进",
-      close: "关闭",
-      searchSessions: "搜索会话",
-      noSessions: "没读到会话",
-      loading: "读取中",
-      noPeers: "还没有协作方",
-      newFolder: "目录",
-      thisSession: "本会话"
+      convergeHint: (who) => "\u8BA9" + who + "\u6536\u655B\u8FD9\u4E2A\u6587\u4EF6",
+      convergeQueued: "\u5DF2\u5207\u5230\u6587\u4EF6\u6240\u5C5E\u4F1A\u8BDD\uFF0C\u6536\u655B\u6307\u4EE4\u5728\u8F93\u5165\u6846\u91CC",
+      noOwner: "\u627E\u4E0D\u5230\u8FD9\u4E2A\u6587\u4EF6\u6240\u5C5E\u7684\u4F1A\u8BDD",
+      ownerCoord: "\u534F\u8C03\u4F1A\u8BDD",
+      convergePrompt: (title, dir, name, kind) => kind === "progress" ? "\u4F60\u8FD9\u4EFD progress \u5DF2\u8D85\u9884\u7B97\uFF1A" + dir + "/progress/" + name + "\u3002\u53EA\u538B\u7F29\u4F60\u81EA\u5DF1\u7684\u6587\u4EF6\uFF1A\u628A\u6700\u65E9\u4E00\u534A\u79FB\u8FDB " + dir + "/archive/" + name + "-<YYYY-MM>.md\uFF0C\u6B63\u6587\u7559\u6700\u8FD1\u4E00\u534A\u5E76\u4FDD\u7559\u9876\u90E8\u6307\u9488\u884C\uFF1B\u672A\u95ED\u73AF\u7684\u9879\u4E0D\u8BB8\u5220\uFF0C\u6CA1\u5B9A\u7684\u5224\u65AD\u4E0D\u8BB8\u5199\u6210\u7ED3\u8BBA\u3002\u538B\u5B8C\u56DE\u4E00\u884C\uFF1A\u79FB\u4E86\u591A\u5C11\u884C\u3001\u8FD8\u5269\u591A\u5C11\u884C\u3002\u4E0D\u8981\u52A8\u522B\u4EBA\u7684 progress\uFF0C\u4E5F\u4E0D\u6539 HEAD / SUMMARY / DECISIONS\u3002" : "\u4EFB\u52A1\u300C" + title + "\u300D\u7684 " + dir + "/" + name + " \u5DF2\u8D85\u9884\u7B97\u3002\u6309 rules/task-collab.md \u7B2C\u516B\u8282\u6536\u655B\uFF1A\u53EA\u7559\u5F53\u524D\u6709\u6548\u5185\u5BB9\uFF0C\u628A\u8F83\u65E9\u7684\u4E00\u534A\u79FB\u8FDB " + dir + "/archive/" + name + "-<YYYY-MM>.md\uFF0C\u6B63\u6587\u4FDD\u7559\u9876\u90E8\u6307\u9488\u884C\uFF1B\u5DF2\u5B9A\u7ED3\u8BBA\u4E0E\u51FA\u5904\u4E0D\u8BB8\u4E22\u3002\u538B\u5B8C\u56DE\u4E00\u884C\uFF1A\u6539\u4E86\u4EC0\u4E48\u3001\u73B0\u5728\u5269\u591A\u5C11\u884C\u3002",
+      newSession: "\u65B0\u4F1A\u8BDD",
+      newSessionTitle: "\u4F1A\u8BDD\u540D",
+      newSessionRole: "\u89D2\u8272",
+      noDirectory: "\u8FD9\u4E00\u7EC4\u62FF\u4E0D\u5230\u7EDD\u5BF9\u8DEF\u5F84\uFF0C\u4E0D\u80FD\u5EFA\u4F1A\u8BDD",
+      sessionCreated: "\u5DF2\u5EFA\u4F1A\u8BDD",
+      creating: "\u521B\u5EFA\u4E2D",
+      firstMessage: "\u521D\u59CB\u6D88\u606F",
+      sendNow: "\u5EFA\u4F1A\u8BDD\u5E76\u53D1\u9001",
+      sent: "\u5DF2\u53D1\u51FA",
+      sendFailed: "\u4F1A\u8BDD\u5DF2\u5EFA\uFF0C\u9996\u6761\u6D88\u606F\u6CA1\u53D1\u51FA\u53BB",
+      orphan: "\u4F1A\u8BDD\u5DF2\u5EFA\uFF0C\u4F46\u6CA1\u5199\u8FDB\u540D\u518C",
+      fillPrompt: (title, dir, member) => "\u9488\u5BF9\u4EFB\u52A1\u300C" + title + "\u300D\uFF0C\u7ED9\u300C" + member + "\u300D\u6240\u5728\u7684 worktree \u8865\u5145\u8F85\u52A9\u4F1A\u8BDD\u3002\u5148\u8BFB " + dir + '\u3002\u6BCF\u4E2A worktree \u6700\u591A\u4E09\u4E2A\u4F1A\u8BDD\uFF1A\u4E00\u4E2A\u4E3B\u7EBF\u63A8\u8FDB\u4F1A\u8BDD\uFF0C\u53E6\u6709\u81F3\u591A\u4E24\u4E2A\u8F85\u52A9\u4F1A\u8BDD\uFF0C\u4E13\u95E8\u505A\u67E5\u4EE3\u7801\u3001\u6838\u4E8B\u5B9E\u3001\u5C0F\u95EE\u8BE2\u8FD9\u7C7B\u5C0F\u6D3B\u3002\u5982\u679C\u90A3\u4E2A worktree \u8FD8\u6CA1\u6709\u8F85\u52A9\u4F1A\u8BDD\uFF0C\u7528 session.create \u5728\u5B83\u7684\u540C\u76EE\u5F55\u5EFA\u4E00\u4E2A\uFF1A\u6807\u9898\u5199\u660E worktree \u540D\u548C\u7528\u9014\uFF1B\u9996\u6761\u6D88\u606F\u53EA\u5199\u56DB\u6837\u2014\u2014\u4EFB\u52A1\u540D\u3001\u8FDB\u5EA6\u76EE\u5F55\u3001\u5B83\u81EA\u5DF1\u7684 progress-<id\u540E6\u4F4D>.md\u3001\u8981\u5B83\u505A\u4EC0\u4E48\u3002\u5EFA\u5B8C\u5199\u8FDB tasks.json \u7684 members\uFF0C\u5E26 role: "helper"\uFF0C\u5E76\u5728\u8BE5 worktree \u7684 .dispatch.json \u8BB0\u4E00\u884C\u3002\u5DF2\u7ECF\u6EE1\u4E09\u4E2A\u7684\uFF0C\u8BF4\u660E\u54EA\u4E9B\u8BE5\u5408\u5E76\u6216\u7ED3\u675F\uFF0C\u4E0D\u8981\u518D\u52A0\u3002\u4F60\u53D1\u51FA\u7684\u6BCF\u6761\u6D88\u606F\u7B2C\u4E00\u884C\u5199\u660E\u81EA\u5DF1\u7684\u89D2\u8272\uFF08\u4E3B\u7EBF\u6216\u8F85\u52A9\uFF09\u3002',
+      settle: "\u8BA9\u534F\u8C03\u6536\u62E2",
+      settleQueued: "\u5DF2\u5207\u5230\u534F\u8C03\u4F1A\u8BDD\uFF0C\u6536\u62E2\u6307\u4EE4\u5728\u5B83\u7684\u8F93\u5165\u6846\u91CC",
+      settlePrompt: (title, dir) => "\u73B0\u5728\u5BF9\u4EFB\u52A1\u300C" + title + "\u300D\u505A\u4E00\u6B21\u6536\u62E2\uFF0C\u6309 rules/task-collab.md \u7B2C\u516B\u8282\u6267\u884C\uFF0C\u56DB\u6B65\u505A\u5B8C\u518D\u56DE\u62A5\u3002\n\n1. \u6C47\u603B\uFF1A\u8BFB " + dir + "/HEAD.md\u3001SUMMARY.md\u3001RUNBOOK.md \u548C\u6700\u8FD1\u53D8\u5316\u7684 progress-*.md\uFF0C\u628A HEAD.md \u8986\u76D6\u5199\u6210\u5F53\u524D\u72B6\u6001\uFF08\u2264160 \u884C\uFF1A\u72B6\u6001 / \u6B63\u5728\u505A / \u5361\u5728\u54EA / \u4E0B\u4E00\u6B65 / \u51FA\u5904\uFF09\uFF0C\u4E0D\u8FFD\u52A0\u3002\n2. \u5F52\u6863\uFF1ASUMMARY.md \u8D85\u8FC7 300 \u884C\u7531\u4F60\u5F52\u6863\uFF1B\u67D0\u4EFD progress-<id>.md \u8D85\u8FC7 400 \u884C\u7684\uFF0C\u901A\u77E5\u5199\u5B83\u7684\u90A3\u4E2A\u4F1A\u8BDD\u81EA\u5DF1\u538B\u7F29\u5F52\u6863\uFF0C\u4F60\u4E0D\u4EE3\u6539\u522B\u4EBA\u7684 progress\u3002\u5F52\u6863\u524D\u628A\u53EF\u590D\u7528\u7684\u64CD\u4F5C\u77E5\u8BC6\u63D0\u5230 RUNBOOK.md\uFF0C\u6309\u4E03\u7C7B\u626B\uFF1A\u90E8\u7F72\u94FE\u6761\uFF08\u4ED3\u2192\u5206\u652F\u2192\u6D41\u6C34\u7EBF\u2192\u57DF\u540D\uFF0C\u56DE\u6EDA\u70B9\uFF09\u3001\u73AF\u5883\u3001git\uFF08\u57FA\u7EBF/worktree/\u5408\u5E76\u987A\u5E8F/\u51B2\u7A81\uFF09\u3001\u6A21\u62DF\u8FD0\u884C\uFF08\u6A21\u62DF\u5668/APK/\u8BBE\u5907\u53F7/\u767B\u5F55\uFF09\u3001\u6784\u5EFA\u3001\u9A8C\u8BC1\u3001\u8E29\u5751\u3002\n3. \u6574\u7406\uFF1A\u628A\u6563\u5728\u4EFB\u52A1\u76EE\u5F55\u91CC\u7684\u6210\u54C1\uFF08\u63D0\u6D4B\u8D44\u6599\u3001\u65B9\u6848\u3001DMS \u5DE5\u5355\u8349\u7A3F\u3001\u914D\u7F6E\u53D8\u66F4\u8BB0\u5F55\u3001\u6E05\u5355\u3001\u5F85\u53D1\u56DE\u590D\u3001\u6C9F\u901A\u6587\u672C\uFF09\u79FB\u8FDB " + dir + "/deliverables/\uFF1B\u53EA\u79FB\u52A8\u660E\u786E\u662F\u6210\u54C1\u7684\uFF0C\u62FF\u4E0D\u51C6\u7684\u5217\u51FA\u6765\u95EE\u6211\uFF0C\u4E0D\u5220\u4EFB\u4F55\u6587\u4EF6\u3002\n4. \u56DE\u62A5\uFF1A\u4E00\u884C\u8BF4\u6E05\u6539\u4E86\u54EA\u4E9B\u6587\u4EF6\u3001\u5F52\u6863\u4E86\u591A\u5C11\u884C\u3001HEAD \u73B0\u5728\u7684\u4E09\u53E5\u8BDD\uFF1B\u9700\u8981\u6211\u62CD\u677F\u7684\u5355\u72EC\u5217\u3002\n\n\u51ED\u636E\u53EA\u5199\u4F4D\u7F6E\u4E0D\u5199\u503C\uFF1B\u4E0D\u8981\u52A8\u4E1A\u52A1\u4EE3\u7801\uFF0C\u4E0D\u8981\u63D0\u4EA4\u3001\u63A8\u9001\u3001\u5408\u5E76\u3002",
+      patrol: "\u8BA9\u534F\u8C03\u5DE1\u68C0",
+      foldAll: "\u4E00\u952E\u6536\u8D77",
+      foldOpen: "\u4E00\u952E\u5C55\u5F00",
+      addRepo: "\u52A0\u9879\u76EE",
+      repoAdded: "\u5DF2\u52A0\u4E0A\u9879\u76EE",
+      repoAllIn: "\u540D\u5355\u91CC\u7684\u9879\u76EE\u90FD\u5DF2\u7ECF\u5728\u8FD9\u4EF6\u4EFB\u52A1\u4E0A",
+      repoNeedPick: "\u5148\u9009\u4E00\u4E2A\u9879\u76EE",
+      repoSave: "\u52A0\u4E0A",
+      phase_active: "\u8FDB\u884C\u4E2D",
+      phase_done: "\u5DF2\u5B8C\u6210",
+      phase_dropped: "\u5DF2\u5E9F\u5F03",
+      phaseEmpty: "\u8FD9\u4E2A\u9875\u7B7E\u91CC\u8FD8\u6CA1\u6709\u4EFB\u52A1",
+      phaseMoved: "\u5DF2\u5F52\u5230\u8FD9\u4E2A\u9875\u7B7E",
+      patrolPrompt: (title, dir) => "\u73B0\u5728\u6309\u4FE1\u7BB1\u8C03\u5EA6\u8DD1\u4E00\u8F6E\u5DE1\u68C0\u4EFB\u52A1\u300C" + title + "\u300D\u3002\u5148\u8BFB C:\\Users\\HUAWEI\\.task-hub\\tasks.json \u548C " + dir + "\uFF0C\u518D\u8BFB HEAD.md / SUMMARY.md / RUNBOOK.md / DECISIONS.md\uFF0C\u4EE5\u53CA\u672C\u8F6E\u6709\u53D8\u5316\u7684 progress \u7684\u6700\u540E\u4E09\u6BB5\u3002\u5BF9\u6BCF\u4E2A\u6210\u5458\u5206\u5728\u8DD1 / \u53EF\u63A8\u8FDB / \u7B49\u4F60\u5B9A / \u5DF2\u5B8C\u6210\uFF1B\u53EA\u7ED9\u53EF\u63A8\u8FDB\u7684\u53D1\u4E00\u6761\u56DB\u6BB5\u5F0F\u6D88\u606F\uFF08\u65B0\u4FE1\u606F / \u4E00\u4E2A\u53EF\u9A8C\u6536\u52A8\u4F5C / \u505C\u6B62\u6761\u4EF6 / \u5199\u56DE\u8DEF\u5F84\uFF0C\u5E26\u3010\u56DE\u8BDD\u3011\u548C returnResult\uFF09\uFF1B\u6709\u51FA\u5904\u7684\u7ED3\u8BBA\u5199\u8FDB SUMMARY.md\uFF1B\u547D\u4E2D\u786C\u8FB9\u754C\uFF08\u751F\u4EA7\u6539\u52A8\u3001\u5220\u6570\u636E\u3001\u5408\u5E76 master \u6216 release\u3001\u5BF9\u5916\u53D1\u6D88\u606F\uFF09\u624D\u95EE\u6211\uFF0C\u53E3\u5F84\u4E0E\u5B9E\u73B0\u9009\u62E9\u6309\u8BB0\u5F55\u81EA\u5DF1\u5B9A\u5E76\u5199\u660E\u4F9D\u636E\u3002\u987A\u624B\u628A\u6563\u843D\u5728\u76EE\u5F55\u91CC\u7684\u6210\u54C1\u79FB\u8FDB deliverables/\u3002\u6210\u5458\u4E00\u5F8B\u62A5\u300C\u540D\u79F0 + \u5B8C\u6574 session id\u300D\u3002\u672C\u8F6E\u6536\u5C3E\u628A\u56DB\u6876\u8BA1\u6570\u4E0E\u7B49\u4F60\u5B9A\u6E05\u5355\u8986\u76D6\u5199\u5230 " + dir + '/buckets.json\uFF0C\u5F62\u5982 {"version":1,"updatedAt":<\u6BEB\u79D2>,"counts":{"running":0,"canAdvance":0,"needsUser":0,"done":0},"needsUser":[{"title":"\u4E00\u53E5\u8BDD\u5361\u70B9"}]}\uFF0C\u9762\u677F\u9760\u5B83\u4E0D\u7528\u70B9\u5F00\u5C31\u80FD\u770B\u5230\uFF1BneedsUser \u53EA\u5217\u4F60\u786E\u5B9E\u5728\u95EE\u6211\u7684\u4E8B\u3002',
+      summarize: "\u8BA9\u534F\u8C03\u603B\u7ED3",
+      summaryQueued: "\u5DF2\u5207\u5230\u534F\u8C03\u4F1A\u8BDD\uFF0C\u63D0\u793A\u8BCD\u5728\u5B83\u7684\u8F93\u5165\u6846\u91CC",
+      summaryPrompt: (title, dir) => "\u73B0\u5728\u603B\u7ED3\u4EFB\u52A1\u300C" + title + "\u300D\u3002\u5148\u8BFB " + dir + "/SUMMARY.md \u548C\u6240\u6709 progress-*.md\uFF0C\u7136\u540E\u6309\u516D\u6BB5\u56DE\u7B54\uFF1A1) \u4E00\u53E5\u8BDD\u73B0\u72B6 2) \u5DF2\u5B8C\u6210 3) \u8FDB\u884C\u4E2D 4) \u5361\u4F4F\u7684\u5730\u65B9\u4E0E\u5728\u7B49\u8C01 5) \u5DF2\u7ECF\u8E29\u8FC7\u7684\u5751\u53CA\u5404\u81EA\u4F4D\u7F6E 6) \u63A5\u4E0B\u6765\u4E09\u6B65\u3002\u628A\u5DF2\u5B9A\u7684\u7ED3\u8BBA\u5E26\u51FA\u5904\u8FFD\u52A0\u8FDB SUMMARY.md\uFF0C\u672A\u5B9A\u7684\u7559\u5728\u5404 progress \u6587\u4EF6\u91CC\u3002",
+      titlePrompt: (title, dir) => "\u6574\u7406\u4EFB\u52A1\u300C" + title + "\u300D\u4E0B\u6240\u6709\u4F1A\u8BDD\u7684\u540D\u5B57\u3002\u5148\u8BFB tasks.json \u548C " + dir + "\u3002\u5BF9\u6BCF\u4E2A\u6210\u5458\uFF0C\u628A alias \u8BBE\u6210\u300C\u9879\u76EE\u7B80\u79F0 - \u73B0\u5728\u5728\u505A\u4EC0\u4E48\u300D\uFF1A\u9879\u76EE\u7B80\u79F0\u53D6\u5B83\u6240\u5728 worktree \u6216\u76EE\u5F55\u540D\uFF08\u4F8B\u5982 \u5FAE\u670D\u52A1\u3001\u6536\u94F6\u540E\u7AEF\u3001goframe\u3001cashier\u3001H5\uFF09\uFF0C\u5177\u4F53\u4EFB\u52A1\u4ECE\u6700\u65B0\u7684 progress \u6587\u4EF6\u91CC\u770B\uFF0C\u4E0D\u8981\u7167\u6284\u6807\u9898\u5F00\u5934\u90A3\u53E5\u95EE\u5019\u3002\u6709\u628A\u63E1\u65F6\u7528 session_rename \u628A\u4F1A\u8BDD\u672C\u4F53\u4E5F\u6539\u6210\u540C\u6837\u7684\u540D\u5B57\uFF1B\u8BC1\u636E\u4E0D\u8DB3\u7684\u8DF3\u8FC7\u5E76\u5728\u56DE\u62A5\u91CC\u5217\u51FA\u6765\u3002\u6539\u5B8C\u5199\u56DE tasks.json\uFF0C\u5E76\u628A\u6BCF\u5904\u6539\u52A8\u4EE5\u300C\u65E7\u540D \u2192 \u65B0\u540D\uFF08\u4F9D\u636E\uFF09\u300D\u5217\u7ED9\u6211\u3002",
+      coord: "\u534F\u8C03",
+      coordGroup: "\u534F\u8C03\u6240\u5728",
+      coordShort: "\u534F",
+      setCoord: "\u6807\u8BC6\u534F\u8C03\u4F1A\u8BDD",
+      clearCoord: "\u53D6\u6D88\u534F\u8C03",
+      execCoord: "\u6267\u884C\u76EE\u5F55\u91CC\u7684\u4F1A\u8BDD\u4E0D\u80FD\u5F53\u534F\u8C03",
+      compose: "\u653E\u5165\u804A\u5929\u6846",
+      composed: "\u5DF2\u653E\u5165\u804A\u5929\u6846\uFF0C\u786E\u8BA4\u540E\u81EA\u5DF1\u53D1\u9001",
+      remove: "\u79FB\u9664",
+      open: "\u6253\u5F00\u8FD9\u4E2A\u4F1A\u8BDD",
+      gone: "\u4F1A\u8BDD\u4E0D\u5B58\u5728",
+      save: "\u4FDD\u5B58",
+      cancel: "\u53D6\u6D88",
+      title: "\u4EFB\u52A1\u540D",
+      goal: "\u505A\u4EC0\u4E48",
+      accept: "\u9A8C\u6536\u662F\u4EC0\u4E48",
+      folder: "\u8FDB\u5EA6\u76EE\u5F55",
+      folderHint: "\u5BB6\u76EE\u5F55\uFF08~/\u2026\uFF09\u53EF\u8BFB\uFF1B\u5176\u4ED6\u8DEF\u5F84\u53EA\u8BB0\u5F55\uFF0C\u4E0D\u8BFB\u5185\u5BB9\u3002",
+      must: "\u4EFB\u52A1\u540D\u3001\u505A\u4EC0\u4E48\u3001\u9A8C\u6536\u90FD\u8981\u586B",
+      created: "\u5DF2\u5EFA\u4EFB\u52A1",
+      updated: "\u5DF2\u4FDD\u5B58",
+      added: "\u5DF2\u52A0\u4F1A\u8BDD",
+      already: "\u8FD9\u4E00\u65B9\u5DF2\u7ECF\u5728\u91CC\u9762",
+      coordPrefix: "\u534F\u8C03 \xB7 ",
+      coordCreated: "\u534F\u8C03\u4F1A\u8BDD\u5DF2\u5EFA",
+      coordFailed: "\u534F\u8C03\u4F1A\u8BDD\u6CA1\u5EFA\u6210\uFF1A",
+      addTo: "\u52A0\u8FDB",
+      close: "\u5173\u95ED",
+      searchSessions: "\u641C\u7D22\u4F1A\u8BDD",
+      noSessions: "\u6CA1\u8BFB\u5230\u4F1A\u8BDD",
+      loading: "\u8BFB\u53D6\u4E2D",
+      noPeers: "\u8FD8\u6CA1\u6709\u534F\u4F5C\u65B9",
+      newFolder: "\u76EE\u5F55",
+      thisSession: "\u672C\u4F1A\u8BDD"
     }
   };
   var S = {
@@ -2163,7 +2183,13 @@ ${GUEST_UI_LOOK_CSS}`;
     catalog: [],
     repoPick: false,
     repoChosen: /* @__PURE__ */ new Set(),
-    phase: "active"
+    phase: "active",
+    buckets: /* @__PURE__ */ new Map(),
+    heads: /* @__PURE__ */ new Map(),
+    needsOnly: false,
+    bucketSig: "",
+    bucketAt: 0,
+    sideSig: ""
   };
   var t = (key) => DICT[S.loc] && DICT[S.loc][key] || DICT.en[key] || key;
   function fmtElapsed(ms) {
@@ -2220,6 +2246,89 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   async function writeJson(path, value) {
     await host.writeFile(path, JSON.stringify(value, null, 2) + "\n");
+  }
+  function parseBuckets(value) {
+    if (!value || typeof value !== "object") return null;
+    const raw = value.counts && typeof value.counts === "object" ? value.counts : {};
+    const num = (v2) => {
+      const n = Number(v2);
+      return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+    };
+    const items = (Array.isArray(value.needsUser) ? value.needsUser : []).map((row) => row && typeof row === "object" ? String(row.title || "") : String(row || "")).map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean);
+    const needsUser = Math.max(num(raw.needsUser), items.length);
+    return {
+      updatedAt: num(value.updatedAt),
+      counts: {
+        running: num(raw.running),
+        canAdvance: num(raw.canAdvance),
+        needsUser,
+        done: num(raw.done)
+      },
+      needsUser: items
+    };
+  }
+  function needsCount(task) {
+    const info = task ? S.buckets.get(task.id) : null;
+    return info ? info.counts.needsUser : 0;
+  }
+  function plainLine(line) {
+    let text = String(line || "").trim();
+    text = text.replace(/^>\s*/, "");
+    text = text.replace(/^#{1,6}\s*/, "");
+    text = text.replace(/^([-*+]|\d+[.)])\s+/, "");
+    text = text.replace(/^\[[ xX]\]\s*/, "");
+    text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+    text = text.replace(/[*_`~]/g, "");
+    return text.replace(/\s+/g, " ").trim();
+  }
+  var HEAD_EMPTY = /^([-—–]|无|暂无|没有|none|n\/a|n\/a\.|tbd)$/i;
+  var HEAD_NONE = /^(?:没有|暂无|无)\s*(?:任何)?\s*(?:阻塞|卡点|阻碍|阻塞项)(?=$|[\s。．.，,、；;：:！!？?（(）)])/i;
+  var HEAD_NONE_EN = /^(?:none|no\s+blockers?|no\s+blocking\s+issues?|no\s+blockages?)(?!\s+of\b)(?=$|[\s.,;:!?（()）\-—–])/i;
+  function headPlaceholder(text) {
+    return HEAD_EMPTY.test(text) || HEAD_NONE.test(text) || HEAD_NONE_EN.test(text);
+  }
+  function headBlocked(content) {
+    const lines = String(content || "").split(/\r?\n/);
+    let inside = false;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (/^#{2,6}\s/.test(trimmed)) {
+        inside = /^#{2,6}\s*卡在哪/.test(trimmed);
+        continue;
+      }
+      if (!inside) continue;
+      const text = plainLine(trimmed);
+      if (!text || headPlaceholder(text)) continue;
+      return text.length > 60 ? text.slice(0, 60) + "\u2026" : text;
+    }
+    return "";
+  }
+  async function loadSide(force) {
+    if (!force && S.bucketAt && Date.now() - S.bucketAt < BUCKET_MS) return false;
+    const tasks = S.ids.map((id) => S.tasks.get(id)).filter((task) => task && readable(task));
+    const buckets = /* @__PURE__ */ new Map();
+    const heads = /* @__PURE__ */ new Map();
+    await Promise.all(tasks.map(async (task) => {
+      const dir = String(task.progressDir || "").replace(/\\/g, "/").replace(/\/+$/, "");
+      const found = await Promise.all([
+        readJson(dir + "/buckets.json", null),
+        host.readFile(dir + "/HEAD.md").then((file) => String(file && file.content || "")).catch(() => "")
+      ]);
+      const parsed = parseBuckets(found[0]);
+      if (parsed) buckets.set(task.id, parsed);
+      const line = headBlocked(found[1]);
+      if (line) heads.set(task.id, line);
+    }));
+    S.buckets = buckets;
+    S.heads = heads;
+    S.bucketAt = Date.now();
+    const sig = JSON.stringify([
+      tasks.map((task) => [task.id, needsCount({ id: task.id }), buckets.get(task.id) ? buckets.get(task.id).needsUser : null]),
+      [...heads]
+    ]);
+    if (sig === S.sideSig) return false;
+    S.sideSig = sig;
+    return true;
   }
   async function readRepoLabels() {
     const value = await readJson(FILE_REPOS, { repos: [] });
@@ -2293,19 +2402,19 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   function headText(task) {
     const lines = [
-      "# " + (task.title || task.id) + " · 当前状态",
+      "# " + (task.title || task.id) + " \xB7 \u5F53\u524D\u72B6\u6001",
       "",
-      "> 每轮覆盖写，不追加。",
+      "> \u6BCF\u8F6E\u8986\u76D6\u5199\uFF0C\u4E0D\u8FFD\u52A0\u3002",
       "",
-      "## 状态",
+      "## \u72B6\u6001",
       "",
-      "## 正在做",
+      "## \u6B63\u5728\u505A",
       "",
-      "## 卡在哪",
+      "## \u5361\u5728\u54EA",
       "",
-      "## 下一步",
+      "## \u4E0B\u4E00\u6B65",
       "",
-      "## 出处"
+      "## \u51FA\u5904"
     ];
     return lines.join("\n") + "\n";
   }
@@ -2319,7 +2428,7 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     const summary = dir + "/SUMMARY.md";
     if (!await statPath(summary)) {
-      await host.writeFile(summary, "# " + (task.title || task.id) + " · 汇总\n\n只写已定结论。\n\n").catch(() => {
+      await host.writeFile(summary, "# " + (task.title || task.id) + " \xB7 \u6C47\u603B\n\n\u53EA\u5199\u5DF2\u5B9A\u7ED3\u8BBA\u3002\n\n").catch(() => {
       });
     }
   }
@@ -2350,7 +2459,7 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   var repaintTimer = 0;
   var liveCache = { at: 0, key: "", map: null, timing: null };
-  var LIVE_CACHE_MS = 10000;
+  var LIVE_CACHE_MS = 1e4;
   function watchedDirs() {
     const dirs = [];
     const add = (value) => {
@@ -2374,7 +2483,6 @@ ${GUEST_UI_LOOK_CSS}`;
     if (!dir) return false;
     return dirs.some((item) => item === dir || item.startsWith(dir + "/") || dir.startsWith(item + "/"));
   }
-
   function scheduleRepaint() {
     if (repaintTimer) return;
     repaintTimer = setTimeout(() => {
@@ -2406,7 +2514,7 @@ ${GUEST_UI_LOOK_CSS}`;
     try {
       const prev = await host.readFile(path).catch(() => ({ content: "" }));
       const kept = String(prev && prev.content || "").split(/\r?\n/).filter(Boolean).slice(-240);
-      kept.push(new Date().toISOString() + " " + line);
+      kept.push((/* @__PURE__ */ new Date()).toISOString() + " " + line);
       await host.writeFile(path, kept.join("\n") + "\n");
     } catch {
     }
@@ -2494,7 +2602,7 @@ ${GUEST_UI_LOOK_CSS}`;
     if (svc && svc.lastMs) return svc.lastMs;
     return 0;
   }
-  var STATE_ICON = { done: "✓", failed: "✕", waiting: "◔", idle: "·", unknown: "—" };
+  var STATE_ICON = { done: "\u2713", failed: "\u2715", waiting: "\u25D4", idle: "\xB7", unknown: "\u2014" };
   function renderState(el3, member) {
     const state = stateOf(member);
     const elapsed = elapsedOf(member, state);
@@ -2671,52 +2779,6 @@ ${GUEST_UI_LOOK_CSS}`;
     } catch {
     }
   }
-  async function saveSchedule(task) {
-    const form = S.scheduleForm;
-    if (!form) return;
-    if (!task.coordinator) {
-      toast(t("noCoord"), "error");
-      return;
-    }
-    if (executionIds(task).has(task.coordinator)) {
-      toast(t("execCoord"), "error");
-      return;
-    }
-    try {
-      await host.serviceRequest({
-        method: "POST",
-        path: "/schedules",
-        body: {
-          taskId: task.id,
-          sessionId: task.coordinator,
-          text: t("patrolPrompt")(task.title || task.id, task.progressDir || ""),
-          enabled: Boolean(form.enabled),
-          intervalMinutes: Number(form.intervalMinutes) || 30,
-          maxRuns: Number(form.maxRuns) || 0,
-          until: form.until || ""
-        }
-      });
-      S.scheduleFor = null;
-      S.scheduleForm = null;
-      await loadSchedules();
-      render();
-      toast(t("scheduleSaved"), "success");
-    } catch (error) {
-      toast(String(error && error.code || "ERR"), "error");
-    }
-  }
-  async function removeSchedule(task) {
-    try {
-      await host.serviceRequest({ method: "DELETE", path: "/schedules", query: { taskId: task.id } });
-      S.scheduleFor = null;
-      S.scheduleForm = null;
-      await loadSchedules();
-      render();
-      toast(t("scheduleRemoved"), "success");
-    } catch (error) {
-      toast(String(error && error.code || "ERR"), "error");
-    }
-  }
   async function serviceStates(ids, force) {
     if (!ids.length) return { data: null, error: "" };
     if (typeof host.serviceRequest !== "function") return { data: null, error: "no-service-api" };
@@ -2752,7 +2814,8 @@ ${GUEST_UI_LOOK_CSS}`;
       S.tasks = new Map(list.map((task) => [task.id, task]));
       const hadLive = S.live && S.live.size > 0;
       const key = JSON.stringify({ labels: S.labels, tasks: list.map((task) => [task.id, task.title, task.status || "active", task.progressDir, task.coordinator, task.board || null, (task.members || []).map((m) => [m.sessionId, m.title])]) });
-      if (key !== S.lastKey) {
+      const side = await loadSide(force);
+      if (key !== S.lastKey || side) {
         S.lastKey = key;
         render();
       }
@@ -2796,7 +2859,7 @@ ${GUEST_UI_LOOK_CSS}`;
           S.live.set(id, current);
         }
       }
-      el2("status").textContent = (svc.error ? "svc:" + svc.error + " · " : "") + "加载 " + Math.round(performance.now() - started) + "ms";
+      el2("status").textContent = (svc.error ? "svc:" + svc.error + " \xB7 " : "") + "\u52A0\u8F7D " + Math.round(performance.now() - started) + "ms";
       const timing = live.timing;
       void panelTiming(
         "load force=" + (force ? 1 : 0) + " json=" + jsonMs + " projects=" + timing.projects + " asked=" + timing.asked + " cached=" + (timing.cached || 0) + " sessions=" + timing.sessions + " listProjects=" + timing.listProjectsMs + " listSessions=" + timing.listSessionsMs + " service=" + svcMs + " members=" + wanted.size + " total=" + Math.round(performance.now() - started) + (timing.slow.length ? " slow=" + timing.slow.join(",") : "")
@@ -2829,48 +2892,49 @@ ${GUEST_UI_LOOK_CSS}`;
     }
   }
   function taskPhase(task) {
-    return task && (task.status === "done" || task.status === "dropped") ? task.status : "active"
+    return task && (task.status === "done" || task.status === "dropped") ? task.status : "active";
   }
   function phaseCount(phase) {
-    return S.ids.map((id) => S.tasks.get(id)).filter((task) => task && taskPhase(task) === phase).length
+    return S.ids.map((id) => S.tasks.get(id)).filter((task) => task && taskPhase(task) === phase).length;
   }
   async function setPhase(task, phase) {
-    if (taskPhase(task) === phase) return
-    task.status = phase
-    await persist(task)
-    toast(t("phase_" + phase), "success")
-    render()
+    if (taskPhase(task) === phase) return;
+    task.status = phase;
+    await persist(task);
+    toast(t("phase_" + phase), "success");
+    render();
   }
   function phaseBar(task) {
-    const row = document.createElement("div")
-    row.className = "phasebar"
+    const row = document.createElement("div");
+    row.className = "phasebar";
     for (const phase of ["active", "done", "dropped"]) {
-      row.appendChild(button2(t("phase_" + phase), taskPhase(task) === phase ? "primary" : "", () => void setPhase(task, phase)))
+      row.appendChild(button2(t("phase_" + phase), taskPhase(task) === phase ? "primary" : "", () => void setPhase(task, phase)));
     }
-    return row
+    return row;
   }
   function renderTabs() {
-    const box = el2("tabs")
-    if (!box) return
-    box.replaceChildren()
+    const box = el2("tabs");
+    if (!box) return;
+    box.replaceChildren();
     for (const phase of ["active", "done", "dropped"]) {
-      const tab = document.createElement("button")
-      tab.type = "button"
-      tab.className = "tab" + ((S.phase || "active") === phase ? " on" : "")
-      tab.textContent = t("phase_" + phase) + " " + phaseCount(phase)
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "tab" + ((S.phase || "active") === phase ? " on" : "");
+      tab.textContent = t("phase_" + phase) + " " + phaseCount(phase);
       tab.onclick = () => {
-        S.phase = phase
-        const list = visibleTasks()
-        if (!list.some((task) => task.id === S.selected)) S.selected = list[0] ? list[0].id : null
-        render()
-      }
-      box.appendChild(tab)
+        S.phase = phase;
+        const list = visibleTasks();
+        if (!list.some((task) => task.id === S.selected)) S.selected = list[0] ? list[0].id : null;
+        render();
+      };
+      box.appendChild(tab);
     }
   }
   function visibleTasks() {
     const text = S.query.trim().toLowerCase();
     let list = S.ids.map((id) => S.tasks.get(id)).filter(Boolean);
     list = list.filter((task) => taskPhase(task) === (S.phase || "active"));
+    if (S.needsOnly) list = list.filter((task) => needsCount(task) > 0);
     if (text) list = list.filter((task) => String(task.title || "").toLowerCase().includes(text));
     if (S.sort === "name") list.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
     if (S.sort === "members") list.sort((a, b) => (b.members || []).length - (a.members || []).length);
@@ -2942,7 +3006,7 @@ ${GUEST_UI_LOOK_CSS}`;
     if (!list.length) {
       const empty = document.createElement("div");
       empty.className = "empty";
-      empty.textContent = S.query ? t("noMatch") : t("phaseEmpty");
+      empty.textContent = S.needsOnly ? t("needsEmpty") : S.query ? t("noMatch") : t("phaseEmpty");
       box.appendChild(empty);
       return;
     }
@@ -2987,7 +3051,16 @@ ${GUEST_UI_LOOK_CSS}`;
       const idTag = document.createElement("span");
       idTag.className = "item-id";
       idTag.textContent = task.id;
-      col.append(name, idTag);
+      col.append(name);
+      const blocked = S.heads.get(task.id);
+      if (blocked) {
+        const line = document.createElement("span");
+        line.className = "item-blocked";
+        line.textContent = blocked;
+        line.title = blocked;
+        col.appendChild(line);
+      }
+      col.appendChild(idTag);
       const meta = document.createElement("span");
       meta.className = "item-meta";
       meta.textContent = String((task.members || []).length);
@@ -2997,7 +3070,17 @@ ${GUEST_UI_LOOK_CSS}`;
         waitTag.textContent = t("statusWaiting");
         item.appendChild(waitTag);
       }
+      const needs = needsCount(task);
       item.appendChild(col);
+      if (needs > 0) {
+        const info = S.buckets.get(task.id);
+        const badge = document.createElement("span");
+        badge.className = "tag needs";
+        badge.textContent = t("needsBadge")(needs);
+        const rows = info && info.needsUser || [];
+        if (rows.length) badge.title = t("needsBadgeHint")(rows.map((row) => "\xB7 " + row).join("\n"));
+        item.appendChild(badge);
+      }
       item.appendChild(meta);
       item.onclick = () => {
         S.selected = task.id;
@@ -3037,7 +3120,7 @@ ${GUEST_UI_LOOK_CSS}`;
     row.className = "row";
     const handle = document.createElement("span");
     handle.className = "handle";
-    handle.textContent = "⋮⋮";
+    handle.textContent = "\u22EE\u22EE";
     handle.draggable = true;
     handle.addEventListener("dragstart", (event) => {
       S.dragId = member.sessionId;
@@ -3115,10 +3198,10 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     const sub = document.createElement("span");
     sub.className = "row-sub";
-    const dir = live && live.directory ? live.directory.split(/[\/]/).filter(Boolean).pop() : member.directory;
+    const dir = live && live.directory ? live.directory.split(/[\\/]/).filter(Boolean).pop() : member.directory;
     if (dir) {
       sub.appendChild(document.createTextNode(dir));
-      sub.appendChild(document.createTextNode(" · "));
+      sub.appendChild(document.createTextNode(" \xB7 "));
     }
     const code = document.createElement("span");
     code.className = "sid";
@@ -3144,7 +3227,7 @@ ${GUEST_UI_LOOK_CSS}`;
     actions.className = "row-actions";
     const isCoord = task.coordinator === member.sessionId;
     const roleNow = member.role === "helper" ? "helper" : "main";
-    const marker = button2("⋯", isCoord ? "primary" : "", () => {
+    const marker = button2("\u22EF", isCoord ? "primary" : "", () => {
       S.openMenu = S.openMenu === member.sessionId ? null : member.sessionId;
       void renderDetail();
     });
@@ -3269,7 +3352,7 @@ ${GUEST_UI_LOOK_CSS}`;
     if (S.newCreated) {
       const note = document.createElement("div");
       note.className = "orphan";
-      note.textContent = t("orphan") + " · " + S.newCreated;
+      note.textContent = t("orphan") + " \xB7 " + S.newCreated;
       const copy = button2(t("copyId"), "accent", async () => {
         try {
           await host.writeClipboard(S.newCreated);
@@ -3341,9 +3424,7 @@ ${GUEST_UI_LOOK_CSS}`;
     if (!hosted && hostError === "no-start-session") res = await createSessionRequest(dir, title, "");
     S.newBusy = false;
     if (!res.id) {
-      const why = hostError === "NOT_FOUND"
-        ? "\u8fd9\u4e2a\u76ee\u5f55\u8fd8\u6ca1\u88ab\u5bbf\u4e3b\u8ba4\u6210\u4ed3\u5e93\u7684 worktree\u3002\u5148\u5728\u4fa7\u680f\u6253\u5f00\u4e00\u6b21\u8fd9\u4e2a\u9879\u76ee\uff0c\u7b49\u5b83\u628a\u5206\u652f\u5217\u51fa\u6765\uff0c\u518d\u56de\u8fd9\u91cc\u5efa\u3002"
-        : String(res.error || hostError || "ERR");
+      const why = hostError === "NOT_FOUND" ? "\u8FD9\u4E2A\u76EE\u5F55\u8FD8\u6CA1\u88AB\u5BBF\u4E3B\u8BA4\u6210\u4ED3\u5E93\u7684 worktree\u3002\u5148\u5728\u4FA7\u680F\u6253\u5F00\u4E00\u6B21\u8FD9\u4E2A\u9879\u76EE\uFF0C\u7B49\u5B83\u628A\u5206\u652F\u5217\u51FA\u6765\uFF0C\u518D\u56DE\u8FD9\u91CC\u5EFA\u3002" : String(res.error || hostError || "ERR");
       void panelTiming("new-session failed dir=" + dir + " error=" + hostError);
       toast(why, "error");
       void renderDetail();
@@ -3363,7 +3444,7 @@ ${GUEST_UI_LOOK_CSS}`;
     } catch (error) {
       target.members = target.members.filter((m) => m.sessionId !== res.id);
       S.newCreated = res.id;
-      toast(t("orphan") + " · " + String(error && error.code || "ERR"), "error");
+      toast(t("orphan") + " \xB7 " + String(error && error.code || "ERR"), "error");
       void renderDetail();
       return;
     }
@@ -3384,8 +3465,8 @@ ${GUEST_UI_LOOK_CSS}`;
     });
     const sent = hosted && res.sent ? { ok: true } : await sendFirstMessage(res.id, first);
     render();
-    if (!sent.ok) toast(t("sendFailed") + " · " + String(sent.error || ""), "error");
-    else toast(t("sessionCreated") + (first ? " · " + t("sent") : "") + (hosted ? "" : " · 侧栏未登记") + (stillOpen ? "" : " " + res.id), "success");
+    if (!sent.ok) toast(t("sendFailed") + " \xB7 " + String(sent.error || ""), "error");
+    else toast(t("sessionCreated") + (first ? " \xB7 " + t("sent") : "") + (hosted ? "" : " \xB7 \u4FA7\u680F\u672A\u767B\u8BB0") + (stillOpen ? "" : " " + res.id), "success");
     if (stillOpen) await gotoSession(res.id, { keepPanel: false });
   }
   function groupHeader(task, key, list, hasCoord) {
@@ -3394,7 +3475,7 @@ ${GUEST_UI_LOOK_CSS}`;
     const open = S.expanded.has(key);
     const caret = document.createElement("span");
     caret.className = "caret";
-    caret.textContent = open ? "▾" : "▸";
+    caret.textContent = open ? "\u25BE" : "\u25B8";
     const name = document.createElement("span");
     name.className = "group-name";
     name.textContent = key;
@@ -3408,7 +3489,7 @@ ${GUEST_UI_LOOK_CSS}`;
     count.className = "group-count";
     const mainCount = list.filter((m) => m.role !== "helper").length;
     const helperCount = list.filter((m) => m.role === "helper").length;
-    count.textContent = `${mainCount} ${t("roleMain")} · ${helperCount} ${t("roleHelper")}` + (list.length > 3 ? " · " + t("overCap") : "");
+    count.textContent = `${mainCount} ${t("roleMain")} \xB7 ${helperCount} ${t("roleHelper")}` + (list.length > 3 ? " \xB7 " + t("overCap") : "");
     count.classList.toggle("bad", list.length > 3 || mainCount > 1);
     const state = document.createElement("span");
     state.className = "state";
@@ -3454,485 +3535,385 @@ ${GUEST_UI_LOOK_CSS}`;
     row.append(toggle, add);
     return row;
   }
-function boardRepos(task) {
-  const board = task && task.board
-  return board && Array.isArray(board.repos) && board.repos.length ? board.repos : null
-}
-
-function normPath(value) {
-  return String(value || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
-}
-
-function pathTail(value) {
-  const parts = normPath(value).split("/").filter(Boolean)
-  return parts.length ? parts[parts.length - 1] : ""
-}
-
-function memberDir(member) {
-  const live = liveOf(member)
-  return String((live && live.directory) || member.directory || "")
-}
-
-function treeOpen(key, openByDefault) {
-  if (!S.treeSeen) S.treeSeen = new Set()
-  if (!S.treeSeen.has(key)) {
-    S.treeSeen.add(key)
-    if (openByDefault) S.expanded.add(key)
-    else S.expanded.delete(key)
+  function boardRepos(task) {
+    const board = task && task.board;
+    return board && Array.isArray(board.repos) && board.repos.length ? board.repos : null;
   }
-  return S.expanded.has(key)
-}
-
-function treeToggle(key) {
-  if (S.expanded.has(key)) S.expanded.delete(key)
-  else S.expanded.add(key)
-  void renderDetail()
-}
-
-function treeButton(label, key, open, className, members) {
-  const btn = document.createElement("button")
-  btn.type = "button"
-  btn.className = "tree-fold" + (className ? " " + className : "")
-  const caret = document.createElement("span")
-  caret.className = "caret"
-  caret.textContent = open ? "\u25be" : "\u25b8"
-  const name = document.createElement("span")
-  name.className = "group-name"
-  name.textContent = label
-  btn.append(caret, name)
-  if (members && members.length) {
-    const state = document.createElement("span")
-    state.className = "state"
-    paintGroupState(state, members)
-    S.groupNodes.push({ el: state, list: members })
-    btn.appendChild(state)
+  function normPath(value) {
+    return String(value || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   }
-  btn.onclick = () => treeToggle(key)
-  return btn
-}
-
-function showBranchTip(text, anchor) {
-  let tip = document.getElementById("branch-tip")
-  if (!tip) {
-    tip = document.createElement("div")
-    tip.id = "branch-tip"
-    document.body.appendChild(tip)
+  function pathTail(value) {
+    const parts = normPath(value).split("/").filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "";
   }
-  tip.textContent = text
-  tip.hidden = false
-  const rect = anchor.getBoundingClientRect()
-  const width = 260
-  tip.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + "px"
-  tip.style.top = (rect.bottom + 6) + "px"
-}
-
-function hideBranchTip() {
-  const tip = document.getElementById("branch-tip")
-  if (tip) tip.hidden = true
-}
-
-function branchMark(text) {
-  const mark = document.createElement("span")
-  mark.className = "qmark"
-  mark.textContent = "?"
-  mark.title = text
-  mark.onmouseenter = () => showBranchTip(text, mark)
-  mark.onmouseleave = hideBranchTip
-  mark.onclick = (event) => {
-    event.stopPropagation()
-    event.preventDefault()
+  function memberDir(member) {
+    const live = liveOf(member);
+    return String(live && live.directory || member.directory || "");
   }
-  return mark
-}
-
-function repoTitle(repo) {
-  const labels = S.labels || {}
-  return labels[repo.key] || labels[normPath(repo.root)] || repo.name || repo.key || ""
-}
-
-function parallelPurpose(repo, dir) {
-  const hit = (repo.parallels || []).find((row) => normPath(row.path) === normPath(dir))
-  return (hit && hit.purpose) || "从基线拉出，做完合回基线。"
-}
-
-function treeSlot(task, title, kind, members, note, foldKey, purpose, directory) {
-  const slot = document.createElement("div")
-  slot.className = "tree-slot"
-  const open = treeOpen(foldKey, false)
-  const head = document.createElement("div")
-  head.className = "tree-line"
-  const fold = document.createElement("button")
-  fold.type = "button"
-  fold.className = "tree-fold sub"
-  const caret = document.createElement("span")
-  caret.className = "caret"
-  caret.textContent = open ? "▾" : "▸"
-  const name = document.createElement("span")
-  name.className = "group-name"
-  name.textContent = title
-  fold.append(caret, name)
-  if (purpose) fold.appendChild(branchMark(purpose))
-  if (kind) {
-    const tag = document.createElement("span")
-    tag.className = "tree-kind"
-    tag.textContent = kind
-    fold.appendChild(tag)
-  }
-  fold.onclick = () => treeToggle(foldKey)
-  head.appendChild(fold)
-  const dir = absoluteDir(directory || "")
-  if (dir) head.appendChild(slotAdd(task, foldKey, title, dir))
-  slot.appendChild(head)
-  if (S.newFor === foldKey) slot.appendChild(newSessionEditor(task, title, members))
-  if (!open) return slot
-  if (note) {
-    const line = document.createElement("div")
-    line.className = "tree-note"
-    line.textContent = note
-    slot.appendChild(line)
-  }
-  if (!members.length) {
-    const empty = document.createElement("div")
-    empty.className = "tree-empty"
-    empty.textContent = "还没开"
-    slot.appendChild(empty)
-    return slot
-  }
-  const grid = document.createElement("div")
-  grid.className = "members"
-  for (const member of members) grid.appendChild(memberRow(task, member))
-  slot.appendChild(grid)
-  return slot
-}
-
-function slotAdd(task, key, title, directory) {
-  const add = document.createElement("button")
-  add.type = "button"
-  add.className = "btn accent group-add"
-  add.textContent = "+"
-  add.title = t("newSession") + "· " + directory
-  add.onclick = (event) => {
-    event.stopPropagation()
-    if (S.newBusy) return
-    if (S.newCreated) {
-      toast(t("orphan"), "error")
-      return
+  function treeOpen(key, openByDefault) {
+    if (!S.treeSeen) S.treeSeen = /* @__PURE__ */ new Set();
+    if (!S.treeSeen.has(key)) {
+      S.treeSeen.add(key);
+      if (openByDefault) S.expanded.add(key);
+      else S.expanded.delete(key);
     }
-    S.newFor = key
-    S.newTitle = title
-    S.newText = ""
-    S.newDir = directory
-    S.newRole = "helper"
-    S.newBusy = false
-    S.newCreated = ""
-    S.expanded.add(key)
-    if (!S.treeSeen) S.treeSeen = new Set()
-    S.treeSeen.add(key)
-    void renderDetail()
+    return S.expanded.has(key);
   }
-  return add
-}
-
-function arrangeBoard(task) {
-  const repos = boardRepos(task)
-  const slots = []
-  repos.forEach((repo) => {
-    ;(repo.longLived || []).forEach((slot, index) => {
-      slots.push({ repo: repo.key, kind: "long", index, path: slot.path || "" })
-    })
-    if (repo.baseline) slots.push({ repo: repo.key, kind: "base", index: 0, path: repo.baseline.path || "" })
-  })
-  const tails = {}
-  slots.forEach((slot) => {
-    const tail = pathTail(slot.path)
-    if (tail) tails[tail] = (tails[tail] || 0) + 1
-  })
-  const used = new Set()
-  const top = []
-  const placed = {}
-  const parallel = {}
-  function slotKey(slot) { return slot.repo + ":" + slot.kind + ":" + slot.index }
-  function put(slot, member) {
-    const key = slotKey(slot)
-    if (!placed[key]) placed[key] = []
-    placed[key].push(member)
-    used.add(member)
+  function treeToggle(key) {
+    if (S.expanded.has(key)) S.expanded.delete(key);
+    else S.expanded.add(key);
+    void renderDetail();
   }
-  for (const member of task.members || []) {
-    const dir = normPath(memberDir(member))
-    const onTask = dir.endsWith("/" + String(task.id || "").toLowerCase()) || pathTail(dir) === String(task.id || "").toLowerCase()
-    if (member.sessionId === task.coordinator || onTask) {
-      top.push(member)
-      used.add(member)
+  function treeButton(label, key, open, className, members) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tree-fold" + (className ? " " + className : "");
+    const caret = document.createElement("span");
+    caret.className = "caret";
+    caret.textContent = open ? "\u25BE" : "\u25B8";
+    const name = document.createElement("span");
+    name.className = "group-name";
+    name.textContent = label;
+    btn.append(caret, name);
+    if (members && members.length) {
+      const state = document.createElement("span");
+      state.className = "state";
+      paintGroupState(state, members);
+      S.groupNodes.push({ el: state, list: members });
+      btn.appendChild(state);
     }
+    btn.onclick = () => treeToggle(key);
+    return btn;
   }
-  for (const member of task.members || []) {
-    if (used.has(member)) continue
-    const dir = normPath(memberDir(member))
-    if (!dir.includes("/")) continue
-    const hit = slots.find((slot) => normPath(slot.path) && normPath(slot.path) === dir)
-    if (hit) put(hit, member)
-  }
-  for (const member of task.members || []) {
-    if (used.has(member)) continue
-    const dir = normPath(memberDir(member))
-    if (!dir || dir.includes("/") || tails[dir] !== 1) continue
-    const hit = slots.find((slot) => pathTail(slot.path) === dir)
-    if (hit) put(hit, member)
-  }
-  for (const member of task.members || []) {
-    if (used.has(member)) continue
-    const dir = normPath(memberDir(member))
-    if (!dir.includes("/")) continue
-    const repo = repos.find((item) => {
-      const root = normPath(item.root)
-      return root && (dir === root || dir.startsWith(root + "/") || dir.startsWith(root + "--worktrees/"))
-    })
-    if (!repo) continue
-    if (!parallel[repo.key]) parallel[repo.key] = new Map()
-    if (!parallel[repo.key].has(dir)) parallel[repo.key].set(dir, [])
-    parallel[repo.key].get(dir).push(member)
-    used.add(member)
-  }
-  return {
-    top,
-    placed,
-    parallel,
-    rest: (task.members || []).filter((member) => !used.has(member))
-  }
-}
-
-function executionIds(task) {
-  const ids = new Set()
-  if (!boardRepos(task)) return ids
-  const laid = arrangeBoard(task)
-  for (const repo of boardRepos(task)) {
-    for (const member of laid.placed[repo.key + ":base:0"] || []) ids.add(member.sessionId)
-    const extras = laid.parallel[repo.key]
-    if (!extras) continue
-    for (const list of extras.values()) {
-      for (const member of list) ids.add(member.sessionId)
+  function showBranchTip(text, anchor) {
+    let tip = document.getElementById("branch-tip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.id = "branch-tip";
+      document.body.appendChild(tip);
     }
+    tip.textContent = text;
+    tip.hidden = false;
+    const rect = anchor.getBoundingClientRect();
+    const width = 260;
+    tip.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + "px";
+    tip.style.top = rect.bottom + 6 + "px";
   }
-  return ids
-}
-
-
-function executionFoldKeys(task) {
-  const keys = []
-  const repos = boardRepos(task)
-  if (!repos) return keys
-  const laid = arrangeBoard(task)
-  for (const repo of repos) {
-    keys.push("tree:" + task.id + ":repo:" + repo.key)
-    keys.push("tree:" + task.id + ":long:" + repo.key)
-    keys.push("tree:" + task.id + ":exec:" + repo.key)
-    ;(repo.longLived || []).forEach((_, index) => {
-      keys.push("tree:" + task.id + ":slot:" + repo.key + ":long:" + index)
-    })
-    keys.push("tree:" + task.id + ":slot:" + repo.key + ":base")
-    const extras = laid.parallel[repo.key]
-    if (extras) {
-      for (const dir of extras.keys()) keys.push("tree:" + task.id + ":slot:" + repo.key + ":par:" + dir)
+  function hideBranchTip() {
+    const tip = document.getElementById("branch-tip");
+    if (tip) tip.hidden = true;
+  }
+  function branchMark(text) {
+    const mark = document.createElement("span");
+    mark.className = "qmark";
+    mark.textContent = "?";
+    mark.title = text;
+    mark.onmouseenter = () => showBranchTip(text, mark);
+    mark.onmouseleave = hideBranchTip;
+    mark.onclick = (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+    };
+    return mark;
+  }
+  function repoTitle(repo) {
+    const labels = S.labels || {};
+    return labels[repo.key] || labels[normPath(repo.root)] || repo.name || repo.key || "";
+  }
+  function parallelPurpose(repo, dir) {
+    const hit = (repo.parallels || []).find((row) => normPath(row.path) === normPath(dir));
+    return hit && hit.purpose || "\u4ECE\u57FA\u7EBF\u62C9\u51FA\uFF0C\u505A\u5B8C\u5408\u56DE\u57FA\u7EBF\u3002";
+  }
+  function treeSlot(task, title, kind, members, note, foldKey, purpose, directory) {
+    const slot = document.createElement("div");
+    slot.className = "tree-slot";
+    const open = treeOpen(foldKey, false);
+    const head = document.createElement("div");
+    head.className = "tree-line";
+    const fold = document.createElement("button");
+    fold.type = "button";
+    fold.className = "tree-fold sub";
+    const caret = document.createElement("span");
+    caret.className = "caret";
+    caret.textContent = open ? "\u25BE" : "\u25B8";
+    const name = document.createElement("span");
+    name.className = "group-name";
+    name.textContent = title;
+    fold.append(caret, name);
+    if (purpose) fold.appendChild(branchMark(purpose));
+    if (kind) {
+      const tag = document.createElement("span");
+      tag.className = "tree-kind";
+      tag.textContent = kind;
+      fold.appendChild(tag);
     }
+    fold.onclick = () => treeToggle(foldKey);
+    head.appendChild(fold);
+    const dir = absoluteDir(directory || "");
+    if (dir) head.appendChild(slotAdd(task, foldKey, title, dir));
+    slot.appendChild(head);
+    if (S.newFor === foldKey) slot.appendChild(newSessionEditor(task, title, members));
+    if (!open) return slot;
+    if (note) {
+      const line = document.createElement("div");
+      line.className = "tree-note";
+      line.textContent = note;
+      slot.appendChild(line);
+    }
+    if (!members.length) {
+      const empty = document.createElement("div");
+      empty.className = "tree-empty";
+      empty.textContent = "\u8FD8\u6CA1\u5F00";
+      slot.appendChild(empty);
+      return slot;
+    }
+    const grid = document.createElement("div");
+    grid.className = "members";
+    for (const member of members) grid.appendChild(memberRow(task, member));
+    slot.appendChild(grid);
+    return slot;
   }
-  if (laid.rest.length) keys.push("tree:" + task.id + ":rest")
-  return keys
-}
-
-function toggleExecution(task) {
-  const keys = executionFoldKeys(task)
-  if (!S.treeSeen) S.treeSeen = new Set()
-  const open = keys.some((key) => S.expanded.has(key))
-  for (const key of keys) {
-    S.treeSeen.add(key)
-    if (open) S.expanded.delete(key)
-    else S.expanded.add(key)
+  function slotAdd(task, key, title, directory) {
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "btn accent group-add";
+    add.textContent = "+";
+    add.title = t("newSession") + "\xB7 " + directory;
+    add.onclick = (event) => {
+      event.stopPropagation();
+      if (S.newBusy) return;
+      if (S.newCreated) {
+        toast(t("orphan"), "error");
+        return;
+      }
+      S.newFor = key;
+      S.newTitle = title;
+      S.newText = "";
+      S.newDir = directory;
+      S.newRole = "helper";
+      S.newBusy = false;
+      S.newCreated = "";
+      S.expanded.add(key);
+      if (!S.treeSeen) S.treeSeen = /* @__PURE__ */ new Set();
+      S.treeSeen.add(key);
+      void renderDetail();
+    };
+    return add;
   }
-  void renderDetail()
-}
-
-function repoExecKeys(task, repo, laid) {
-  const keys = [
-    "tree:" + task.id + ":repo:" + repo.key,
-    "tree:" + task.id + ":exec:" + repo.key,
-    "tree:" + task.id + ":slot:" + repo.key + ":base"
-  ]
-  const extras = laid.parallel[repo.key]
-  if (extras) {
-    for (const dir of extras.keys()) keys.push("tree:" + task.id + ":slot:" + repo.key + ":par:" + dir)
-  }
-  return keys
-}
-
-function repoExecOpen(task, repo) {
-  return S.expanded.has("tree:" + task.id + ":repo:" + repo.key) &&
-    S.expanded.has("tree:" + task.id + ":exec:" + repo.key)
-}
-
-function toggleRepoExec(task, repo, laid) {
-  const keys = repoExecKeys(task, repo, laid)
-  if (!S.treeSeen) S.treeSeen = new Set()
-  const open = repoExecOpen(task, repo)
-  for (const key of keys) {
-    S.treeSeen.add(key)
-    if (open) S.expanded.delete(key)
-    else S.expanded.add(key)
-  }
-  void renderDetail()
-}
-
-function repoBar(task, repo, laid, repoOpen) {
-  const repoKey = "tree:" + task.id + ":repo:" + repo.key
-  const line = document.createElement("div")
-  line.className = "tree-line repo"
-  const fold = document.createElement("button")
-  fold.type = "button"
-  fold.className = "tree-fold"
-  const caret = document.createElement("span")
-  caret.className = "caret"
-  caret.textContent = repoOpen ? "\u25be" : "\u25b8"
-  const name = document.createElement("span")
-  name.className = "group-name"
-  name.textContent = repoTitle(repo)
-  fold.append(caret, name)
-  fold.onclick = () => treeToggle(repoKey)
-  line.appendChild(fold)
-  const shown = repoExecOpen(task, repo)
-  const toggle = button2(
-    shown ? "\u6536\u8d77" : "\u5c55\u5f00",
-    "",
-    () => toggleRepoExec(task, repo, laid),
-    shown ? "\u6536\u8d77\u8fd9\u4e2a\u4ed3\u5e93\uff0c\u53ea\u7559\u9879\u76ee\u540d\u79f0\u3002" : "\u5c55\u5f00\u8fd9\u4e2a\u4ed3\u5e93\u7684\u6267\u884c\u3001\u5206\u652f\u548c\u4f1a\u8bdd\u3002\u957f\u671f\u4e0d\u52a8\u3002"
-  )
-  toggle.classList.add("repo-exec")
-  line.appendChild(toggle)
-  const members = folderMembers(laid, repo, "repo")
-  if (members.length) {
-    const state = document.createElement("span")
-    state.className = "state"
-    paintGroupState(state, members)
-    S.groupNodes.push({ el: state, list: members })
-    line.appendChild(state)
-  }
-  return line
-}
-
-function folderMembers(laid, repo, which) {
-  const list = []
-  if (which !== "exec") {
-    ;(repo.longLived || []).forEach((_, index) => {
-      for (const member of laid.placed[repo.key + ":long:" + index] || []) list.push(member)
-    })
-  }
-  if (which !== "long") {
-    for (const member of laid.placed[repo.key + ":base:0"] || []) list.push(member)
-    const extras = laid.parallel[repo.key]
-    if (extras) {
-      for (const members of extras.values()) {
-        for (const member of members) list.push(member)
+  function arrangeBoard(task) {
+    const repos = boardRepos(task);
+    const slots = [];
+    repos.forEach((repo) => {
+      ;
+      (repo.longLived || []).forEach((slot, index) => {
+        slots.push({ repo: repo.key, kind: "long", index, path: slot.path || "" });
+      });
+      if (repo.baseline) slots.push({ repo: repo.key, kind: "base", index: 0, path: repo.baseline.path || "" });
+    });
+    const tails = {};
+    slots.forEach((slot) => {
+      const tail = pathTail(slot.path);
+      if (tail) tails[tail] = (tails[tail] || 0) + 1;
+    });
+    const used = /* @__PURE__ */ new Set();
+    const top = [];
+    const placed = {};
+    const parallel = {};
+    function slotKey(slot) {
+      return slot.repo + ":" + slot.kind + ":" + slot.index;
+    }
+    function put(slot, member) {
+      const key = slotKey(slot);
+      if (!placed[key]) placed[key] = [];
+      placed[key].push(member);
+      used.add(member);
+    }
+    for (const member of task.members || []) {
+      const dir = normPath(memberDir(member));
+      const onTask = dir.endsWith("/" + String(task.id || "").toLowerCase()) || pathTail(dir) === String(task.id || "").toLowerCase();
+      if (member.sessionId === task.coordinator || onTask) {
+        top.push(member);
+        used.add(member);
       }
     }
-  }
-  return list
-}
-
-function repoRank(laid, repo) {
-  const list = folderMembers(laid, repo, "repo")
-  if (!list.length) return 2
-  const st = groupState(list)
-  if (st === "running" || st === "running-child") return 0
-  if (st === "waiting") return 1
-  return 2
-}
-
-function orderedRepos(task, laid) {
-  return (boardRepos(task) || [])
-    .map((repo, index) => ({ repo, index, rank: repoRank(laid, repo) }))
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .map((row) => row.repo)
-}
-
-function repoActivitySig(task, laid) {
-  const repos = boardRepos(task)
-  if (!repos) return ""
-  const placed = laid || arrangeBoard(task)
-  return repos.map((repo) => repoRank(placed, repo)).join(",")
-}
-
-function renderBoard(task, box) {
-  const laid = arrangeBoard(task)
-  const repos = orderedRepos(task, laid)
-  if (laid.top.length) {
-    const key = "tree:" + task.id + ":coord"
-    const open = treeOpen(key, false)
-    const line = document.createElement("div")
-    line.className = "tree-line"
-    line.appendChild(treeButton("协调", key, open, ""))
-    line.appendChild(slotAdd(task, key, "协调", absoluteDir(task.progressDir)))
-    box.appendChild(line)
-    if (S.newFor === key) box.appendChild(newSessionEditor(task, "协调", laid.top))
-    if (open) {
-      const grid = document.createElement("div")
-      grid.className = "members"
-      for (const member of laid.top) grid.appendChild(memberRow(task, member))
-      box.appendChild(grid)
+    for (const member of task.members || []) {
+      if (used.has(member)) continue;
+      const dir = normPath(memberDir(member));
+      if (!dir.includes("/")) continue;
+      const hit = slots.find((slot) => normPath(slot.path) && normPath(slot.path) === dir);
+      if (hit) put(hit, member);
     }
-  }
-  for (const repo of repos) {
-    const repoKey = "tree:" + task.id + ":repo:" + repo.key
-    const repoOpen = treeOpen(repoKey, false)
-    box.appendChild(repoBar(task, repo, laid, repoOpen))
-    if (!repoOpen) continue
-    const body = document.createElement("div")
-    body.className = "tree-body"
-    const longKey = "tree:" + task.id + ":long:" + repo.key
-    const longOpen = treeOpen(longKey, false)
-    body.appendChild(treeButton("长期", longKey, longOpen, "sub long", folderMembers(laid, repo, "long")))
-    if (longOpen) {
-      const longBody = document.createElement("div")
-      longBody.className = "tree-body"
-      ;(repo.longLived || []).forEach((slot, index) => {
-        const names = { main: "主检出", test: "test", develop: "develop", release: "release" }
-        const title = (names[slot.kind] || slot.kind || "") + " " + (slot.branch || "")
-        const members = laid.placed[repo.key + ":long:" + index] || []
-        longBody.appendChild(treeSlot(task, title.trim(), "", members, slot.note || "", "tree:" + task.id + ":slot:" + repo.key + ":long:" + index, slot.purpose || slot.note || "长期目录。这个位置不随这件任务删除。", slot.path))
-      })
-      body.appendChild(longBody)
+    for (const member of task.members || []) {
+      if (used.has(member)) continue;
+      const dir = normPath(memberDir(member));
+      if (!dir || dir.includes("/") || tails[dir] !== 1) continue;
+      const hit = slots.find((slot) => pathTail(slot.path) === dir);
+      if (hit) put(hit, member);
     }
-    const execKey = "tree:" + task.id + ":exec:" + repo.key
-    const execOpen = treeOpen(execKey, false)
-    body.appendChild(treeButton("执行", execKey, execOpen, "sub", folderMembers(laid, repo, "exec")))
-    if (execOpen) {
-      const execBody = document.createElement("div")
-      execBody.className = "tree-body"
-      const baseline = repo.baseline || { branch: "未指定", path: "", note: "这件任务还没有指定基线" }
-      const baseMembers = laid.placed[repo.key + ":base:0"] || []
-      execBody.appendChild(treeSlot(task, baseline.branch || "未指定", "基线", baseMembers, baseline.note || "", "tree:" + task.id + ":slot:" + repo.key + ":base", baseline.purpose || "这件任务的基线。新分支从这里拉，做完合回这里。", baseline.path))
-      const extras = laid.parallel[repo.key]
+    for (const member of task.members || []) {
+      if (used.has(member)) continue;
+      const dir = normPath(memberDir(member));
+      if (!dir.includes("/")) continue;
+      const repo = repos.find((item) => {
+        const root = normPath(item.root);
+        return root && (dir === root || dir.startsWith(root + "/") || dir.startsWith(root + "--worktrees/"));
+      });
+      if (!repo) continue;
+      if (!parallel[repo.key]) parallel[repo.key] = /* @__PURE__ */ new Map();
+      if (!parallel[repo.key].has(dir)) parallel[repo.key].set(dir, []);
+      parallel[repo.key].get(dir).push(member);
+      used.add(member);
+    }
+    return {
+      top,
+      placed,
+      parallel,
+      rest: (task.members || []).filter((member) => !used.has(member))
+    };
+  }
+  function executionIds(task) {
+    const ids = /* @__PURE__ */ new Set();
+    if (!boardRepos(task)) return ids;
+    const laid = arrangeBoard(task);
+    for (const repo of boardRepos(task)) {
+      for (const member of laid.placed[repo.key + ":base:0"] || []) ids.add(member.sessionId);
+      const extras = laid.parallel[repo.key];
+      if (!extras) continue;
+      for (const list of extras.values()) {
+        for (const member of list) ids.add(member.sessionId);
+      }
+    }
+    return ids;
+  }
+  function executionFoldKeys(task) {
+    const keys = [];
+    const repos = boardRepos(task);
+    if (!repos) return keys;
+    const laid = arrangeBoard(task);
+    for (const repo of repos) {
+      keys.push("tree:" + task.id + ":repo:" + repo.key);
+      keys.push("tree:" + task.id + ":long:" + repo.key);
+      keys.push("tree:" + task.id + ":exec:" + repo.key);
+      (repo.longLived || []).forEach((_, index) => {
+        keys.push("tree:" + task.id + ":slot:" + repo.key + ":long:" + index);
+      });
+      keys.push("tree:" + task.id + ":slot:" + repo.key + ":base");
+      const extras = laid.parallel[repo.key];
       if (extras) {
-        for (const [dir, members] of extras) {
-          execBody.appendChild(treeSlot(task, pathTail(dir), "并行", members, "从基线拉出，做完合回基线", "tree:" + task.id + ":slot:" + repo.key + ":par:" + dir, parallelPurpose(repo, dir), dir))
+        for (const dir of extras.keys()) keys.push("tree:" + task.id + ":slot:" + repo.key + ":par:" + dir);
+      }
+    }
+    if (laid.rest.length) keys.push("tree:" + task.id + ":rest");
+    return keys;
+  }
+  function toggleExecution(task) {
+    const keys = executionFoldKeys(task);
+    if (!S.treeSeen) S.treeSeen = /* @__PURE__ */ new Set();
+    const open = keys.some((key) => S.expanded.has(key));
+    for (const key of keys) {
+      S.treeSeen.add(key);
+      if (open) S.expanded.delete(key);
+      else S.expanded.add(key);
+    }
+    void renderDetail();
+  }
+  function repoExecKeys(task, repo, laid) {
+    const keys = [
+      "tree:" + task.id + ":repo:" + repo.key,
+      "tree:" + task.id + ":exec:" + repo.key,
+      "tree:" + task.id + ":slot:" + repo.key + ":base"
+    ];
+    const extras = laid.parallel[repo.key];
+    if (extras) {
+      for (const dir of extras.keys()) keys.push("tree:" + task.id + ":slot:" + repo.key + ":par:" + dir);
+    }
+    return keys;
+  }
+  function repoExecOpen(task, repo) {
+    return S.expanded.has("tree:" + task.id + ":repo:" + repo.key) && S.expanded.has("tree:" + task.id + ":exec:" + repo.key);
+  }
+  function toggleRepoExec(task, repo, laid) {
+    const keys = repoExecKeys(task, repo, laid);
+    if (!S.treeSeen) S.treeSeen = /* @__PURE__ */ new Set();
+    const open = repoExecOpen(task, repo);
+    for (const key of keys) {
+      S.treeSeen.add(key);
+      if (open) S.expanded.delete(key);
+      else S.expanded.add(key);
+    }
+    void renderDetail();
+  }
+  function repoBar(task, repo, laid, repoOpen) {
+    const repoKey = "tree:" + task.id + ":repo:" + repo.key;
+    const line = document.createElement("div");
+    line.className = "tree-line repo";
+    const fold = document.createElement("button");
+    fold.type = "button";
+    fold.className = "tree-fold";
+    const caret = document.createElement("span");
+    caret.className = "caret";
+    caret.textContent = repoOpen ? "\u25BE" : "\u25B8";
+    const name = document.createElement("span");
+    name.className = "group-name";
+    name.textContent = repoTitle(repo);
+    fold.append(caret, name);
+    fold.onclick = () => treeToggle(repoKey);
+    line.appendChild(fold);
+    const shown = repoExecOpen(task, repo);
+    const toggle = button2(
+      shown ? "\u6536\u8D77" : "\u5C55\u5F00",
+      "",
+      () => toggleRepoExec(task, repo, laid),
+      shown ? "\u6536\u8D77\u8FD9\u4E2A\u4ED3\u5E93\uFF0C\u53EA\u7559\u9879\u76EE\u540D\u79F0\u3002" : "\u5C55\u5F00\u8FD9\u4E2A\u4ED3\u5E93\u7684\u6267\u884C\u3001\u5206\u652F\u548C\u4F1A\u8BDD\u3002\u957F\u671F\u4E0D\u52A8\u3002"
+    );
+    toggle.classList.add("repo-exec");
+    line.appendChild(toggle);
+    const members = folderMembers(laid, repo, "repo");
+    if (members.length) {
+      const state = document.createElement("span");
+      state.className = "state";
+      paintGroupState(state, members);
+      S.groupNodes.push({ el: state, list: members });
+      line.appendChild(state);
+    }
+    return line;
+  }
+  function folderMembers(laid, repo, which) {
+    const list = [];
+    if (which !== "exec") {
+      ;
+      (repo.longLived || []).forEach((_, index) => {
+        for (const member of laid.placed[repo.key + ":long:" + index] || []) list.push(member);
+      });
+    }
+    if (which !== "long") {
+      for (const member of laid.placed[repo.key + ":base:0"] || []) list.push(member);
+      const extras = laid.parallel[repo.key];
+      if (extras) {
+        for (const members of extras.values()) {
+          for (const member of members) list.push(member);
         }
       }
-      body.appendChild(execBody)
     }
-    box.appendChild(body)
+    return list;
   }
-  if (laid.rest.length) {
-    const key = "tree:" + task.id + ":rest"
-    const open = treeOpen(key, false)
-    box.appendChild(treeButton("未归入目录 " + laid.rest.length, key, open, ""))
-    if (open) {
-      const grid = document.createElement("div")
-      grid.className = "members"
-      for (const member of laid.rest) grid.appendChild(memberRow(task, member))
-      box.appendChild(grid)
-    }
+  function repoRank(laid, repo) {
+    const list = folderMembers(laid, repo, "repo");
+    if (!list.length) return 2;
+    const st = groupState(list);
+    if (st === "running" || st === "running-child") return 0;
+    if (st === "waiting") return 1;
+    return 2;
   }
-  S.repoActivity = repoActivitySig(task, laid)
-}
-
+  function orderedRepos(task, laid) {
+    return (boardRepos(task) || []).map((repo, index) => ({ repo, index, rank: repoRank(laid, repo) })).sort((a, b) => a.rank - b.rank || a.index - b.index).map((row) => row.repo);
+  }
+  function repoActivitySig(task, laid) {
+    const repos = boardRepos(task);
+    if (!repos) return "";
+    const placed = laid || arrangeBoard(task);
+    return repos.map((repo) => repoRank(placed, repo)).join(",");
+  }
   function siblingWorktree(root, name) {
     const norm = String(root || "").replace(/\\/g, "/").replace(/\/+$/, "");
     const slash = norm.lastIndexOf("/");
@@ -3944,31 +3925,33 @@ function renderBoard(task, box) {
     const base = repo.base || "master";
     const micro = repo.alias === "jonglfow-micro";
     const slot = (kind, branch, path, purpose, note) => ({
-      kind, branch, path: path || "", note: note || "", purpose
+      kind,
+      branch,
+      path: path || "",
+      note: note || "",
+      purpose
     });
     return {
       key: repo.alias,
       name: repo.label || repo.alias,
       root,
       longLived: [
-        slot("main", base, root, "主检出只读。不在这里改代码，也不切分支。", "主检出只读"),
-        slot("test", "test", siblingWorktree(root, "test"), "长期测试目录。合进 test 只能在这个目录里做。目录还没建时不会自动创建。"),
-        slot("develop", "develop", siblingWorktree(root, "develop"), "长期开发目录。合进 develop 只能在这个目录里做。目录还没建时不会自动创建。"),
+        slot("main", base, root, "\u4E3B\u68C0\u51FA\u53EA\u8BFB\u3002\u4E0D\u5728\u8FD9\u91CC\u6539\u4EE3\u7801\uFF0C\u4E5F\u4E0D\u5207\u5206\u652F\u3002", "\u4E3B\u68C0\u51FA\u53EA\u8BFB"),
+        slot("test", "test", siblingWorktree(root, "test"), "\u957F\u671F\u6D4B\u8BD5\u76EE\u5F55\u3002\u5408\u8FDB test \u53EA\u80FD\u5728\u8FD9\u4E2A\u76EE\u5F55\u91CC\u505A\u3002\u76EE\u5F55\u8FD8\u6CA1\u5EFA\u65F6\u4E0D\u4F1A\u81EA\u52A8\u521B\u5EFA\u3002"),
+        slot("develop", "develop", siblingWorktree(root, "develop"), "\u957F\u671F\u5F00\u53D1\u76EE\u5F55\u3002\u5408\u8FDB develop \u53EA\u80FD\u5728\u8FD9\u4E2A\u76EE\u5F55\u91CC\u505A\u3002\u76EE\u5F55\u8FD8\u6CA1\u5EFA\u65F6\u4E0D\u4F1A\u81EA\u52A8\u521B\u5EFA\u3002"),
         slot(
           "release",
           "release",
           micro ? "" : siblingWorktree(root, "release"),
-          micro
-            ? "本地建不出 release 检出，因为 refs/heads/release 和已有的 release/* 撞名。合 release 走云效 MR。"
-            : "长期预发目录。合进 release 只能在这个目录里做。目录还没建时不会自动创建。",
-          micro ? "本地建不出：refs/heads/release 与 release/* 冲突。合 release 走云效 MR。" : ""
+          micro ? "\u672C\u5730\u5EFA\u4E0D\u51FA release \u68C0\u51FA\uFF0C\u56E0\u4E3A refs/heads/release \u548C\u5DF2\u6709\u7684 release/* \u649E\u540D\u3002\u5408 release \u8D70\u4E91\u6548 MR\u3002" : "\u957F\u671F\u9884\u53D1\u76EE\u5F55\u3002\u5408\u8FDB release \u53EA\u80FD\u5728\u8FD9\u4E2A\u76EE\u5F55\u91CC\u505A\u3002\u76EE\u5F55\u8FD8\u6CA1\u5EFA\u65F6\u4E0D\u4F1A\u81EA\u52A8\u521B\u5EFA\u3002",
+          micro ? "\u672C\u5730\u5EFA\u4E0D\u51FA\uFF1Arefs/heads/release \u4E0E release/* \u51B2\u7A81\u3002\u5408 release \u8D70\u4E91\u6548 MR\u3002" : ""
         )
       ],
       baseline: {
-        branch: "未指定",
+        branch: "\u672A\u6307\u5B9A",
         path: "",
-        note: "这件任务还没有指定基线",
-        purpose: "这件任务的基线还没定。新分支从这里拉，做完合回这里。"
+        note: "\u8FD9\u4EF6\u4EFB\u52A1\u8FD8\u6CA1\u6709\u6307\u5B9A\u57FA\u7EBF",
+        purpose: "\u8FD9\u4EF6\u4EFB\u52A1\u7684\u57FA\u7EBF\u8FD8\u6CA1\u5B9A\u3002\u65B0\u5206\u652F\u4ECE\u8FD9\u91CC\u62C9\uFF0C\u505A\u5B8C\u5408\u56DE\u8FD9\u91CC\u3002"
       },
       parallels: []
     };
@@ -4002,7 +3985,7 @@ function renderBoard(task, box) {
     const actions = document.createElement("div");
     actions.className = "repo-actions";
     actions.append(
-      button2(t("repoSave"), "primary", () => void addChosenRepos(task), "只写入这件任务的目录。不建 worktree，不改代码。"),
+      button2(t("repoSave"), "primary", () => void addChosenRepos(task), "\u53EA\u5199\u5165\u8FD9\u4EF6\u4EFB\u52A1\u7684\u76EE\u5F55\u3002\u4E0D\u5EFA worktree\uFF0C\u4E0D\u6539\u4EE3\u7801\u3002"),
       button2(t("cancel"), "", () => {
         S.repoPick = false;
         S.repoChosen = /* @__PURE__ */ new Set();
@@ -4041,6 +4024,135 @@ function renderBoard(task, box) {
     toast(t("repoAdded") + " " + added, "success");
     render();
   }
+  var LEDGER_FILES = ["HEAD.md", "SUMMARY.md", "DECISIONS.md", "RUNBOOK.md"];
+  function ledgerDir(task) {
+    return String(task.progressDir || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  }
+  async function openLedger(name, path) {
+    const info = await statPath(path);
+    if (!info) {
+      toast(name + " \xB7 " + t("noFile"), "error");
+      return;
+    }
+    await openReader(name, path);
+  }
+  function renderLedger(task, box) {
+    const dir = ledgerDir(task);
+    if (!dir) return;
+    const stale = box.querySelector(".ledger");
+    if (stale) stale.remove();
+    const row = document.createElement("div");
+    row.className = "files ledger";
+    const label = document.createElement("span");
+    label.className = "dirs-label";
+    label.textContent = "\u8D26\u672C";
+    row.appendChild(label);
+    for (const name of LEDGER_FILES) {
+      const path = dir + "/" + name;
+      const chip = document.createElement("span");
+      chip.className = "file click";
+      chip.textContent = name;
+      chip.title = path;
+      chip.onclick = () => void openLedger(name, path);
+      row.appendChild(chip);
+      void statPath(path).then((info) => {
+        if (!info) {
+          chip.textContent = name + " \xB7 \u2014";
+          chip.classList.add("missing");
+          return;
+        }
+        chip.textContent = name + " \xB7 " + humanSize(info.size);
+        const budget = FILE_BUDGET[name] || 0;
+        if (budget && info.size >= budget) chip.classList.add("bad");
+      });
+    }
+    box.appendChild(row);
+    const coord = task.coordinator;
+    if (!coord || String(coord).endsWith(".entry")) return;
+    const briefPath = "~/.config/openchamber/leads/" + coord + ".md";
+    void statPath(briefPath).then((info) => {
+      if (!info || row.querySelector(".file.brief")) return;
+      const chip = document.createElement("span");
+      chip.className = "file click brief";
+      chip.textContent = "brief";
+      chip.title = briefPath;
+      chip.onclick = () => void openLedger("brief", briefPath);
+      row.appendChild(chip);
+    });
+  }
+  function renderBoard(task, box) {
+    renderLedger(task, box);
+    const laid = arrangeBoard(task);
+    const repos = orderedRepos(task, laid);
+    if (laid.top.length) {
+      const key = "tree:" + task.id + ":coord";
+      const open = treeOpen(key, false);
+      const line = document.createElement("div");
+      line.className = "tree-line";
+      line.appendChild(treeButton("\u534F\u8C03", key, open, ""));
+      line.appendChild(slotAdd(task, key, "\u534F\u8C03", absoluteDir(task.progressDir)));
+      box.appendChild(line);
+      if (S.newFor === key) box.appendChild(newSessionEditor(task, "\u534F\u8C03", laid.top));
+      if (open) {
+        const grid = document.createElement("div");
+        grid.className = "members";
+        for (const member of laid.top) grid.appendChild(memberRow(task, member));
+        box.appendChild(grid);
+      }
+    }
+    for (const repo of repos) {
+      const repoKey = "tree:" + task.id + ":repo:" + repo.key;
+      const repoOpen = treeOpen(repoKey, false);
+      box.appendChild(repoBar(task, repo, laid, repoOpen));
+      if (!repoOpen) continue;
+      const body = document.createElement("div");
+      body.className = "tree-body";
+      const longKey = "tree:" + task.id + ":long:" + repo.key;
+      const longOpen = treeOpen(longKey, false);
+      body.appendChild(treeButton("\u957F\u671F", longKey, longOpen, "sub long", folderMembers(laid, repo, "long")));
+      if (longOpen) {
+        const longBody = document.createElement("div");
+        longBody.className = "tree-body";
+        (repo.longLived || []).forEach((slot, index) => {
+          const names = { main: "\u4E3B\u68C0\u51FA", test: "test", develop: "develop", release: "release" };
+          const title = (names[slot.kind] || slot.kind || "") + " " + (slot.branch || "");
+          const members = laid.placed[repo.key + ":long:" + index] || [];
+          longBody.appendChild(treeSlot(task, title.trim(), "", members, slot.note || "", "tree:" + task.id + ":slot:" + repo.key + ":long:" + index, slot.purpose || slot.note || "\u957F\u671F\u76EE\u5F55\u3002\u8FD9\u4E2A\u4F4D\u7F6E\u4E0D\u968F\u8FD9\u4EF6\u4EFB\u52A1\u5220\u9664\u3002", slot.path));
+        });
+        body.appendChild(longBody);
+      }
+      const execKey = "tree:" + task.id + ":exec:" + repo.key;
+      const execOpen = treeOpen(execKey, false);
+      body.appendChild(treeButton("\u6267\u884C", execKey, execOpen, "sub", folderMembers(laid, repo, "exec")));
+      if (execOpen) {
+        const execBody = document.createElement("div");
+        execBody.className = "tree-body";
+        const baseline = repo.baseline || { branch: "\u672A\u6307\u5B9A", path: "", note: "\u8FD9\u4EF6\u4EFB\u52A1\u8FD8\u6CA1\u6709\u6307\u5B9A\u57FA\u7EBF" };
+        const baseMembers = laid.placed[repo.key + ":base:0"] || [];
+        execBody.appendChild(treeSlot(task, baseline.branch || "\u672A\u6307\u5B9A", "\u57FA\u7EBF", baseMembers, baseline.note || "", "tree:" + task.id + ":slot:" + repo.key + ":base", baseline.purpose || "\u8FD9\u4EF6\u4EFB\u52A1\u7684\u57FA\u7EBF\u3002\u65B0\u5206\u652F\u4ECE\u8FD9\u91CC\u62C9\uFF0C\u505A\u5B8C\u5408\u56DE\u8FD9\u91CC\u3002", baseline.path));
+        const extras = laid.parallel[repo.key];
+        if (extras) {
+          for (const [dir, members] of extras) {
+            execBody.appendChild(treeSlot(task, pathTail(dir), "\u5E76\u884C", members, "\u4ECE\u57FA\u7EBF\u62C9\u51FA\uFF0C\u505A\u5B8C\u5408\u56DE\u57FA\u7EBF", "tree:" + task.id + ":slot:" + repo.key + ":par:" + dir, parallelPurpose(repo, dir), dir));
+          }
+        }
+        body.appendChild(execBody);
+      }
+      box.appendChild(body);
+    }
+    if (laid.rest.length) {
+      const key = "tree:" + task.id + ":rest";
+      const open = treeOpen(key, false);
+      box.appendChild(treeButton("\u672A\u5F52\u5165\u76EE\u5F55 " + laid.rest.length, key, open, ""));
+      if (open) {
+        const grid = document.createElement("div");
+        grid.className = "members";
+        for (const member of laid.rest) grid.appendChild(memberRow(task, member));
+        box.appendChild(grid);
+      }
+    }
+    S.repoActivity = repoActivitySig(task, laid);
+  }
   async function renderDetail() {
     const box = el2("detail");
     box.replaceChildren();
@@ -4063,7 +4175,7 @@ function renderBoard(task, box) {
     const idBadge = document.createElement("span");
     idBadge.className = "tag id";
     idBadge.textContent = task.id;
-    idBadge.title = "任务 id（目录名 task-<id>）";
+    idBadge.title = "\u4EFB\u52A1 id\uFF08\u76EE\u5F55\u540D task-<id>\uFF09";
     head.appendChild(idBadge);
     if (isMine(task)) {
       const tag = document.createElement("span");
@@ -4088,7 +4200,7 @@ function renderBoard(task, box) {
       S.deleting = null;
       void removeTask(task.id).then(render);
     }, t("hintDelete"));
-    const moreBtn = button2("⋯", "", () => {
+    const moreBtn = button2("\u22EF", "", () => {
       S.headMenu = !S.headMenu;
       void renderDetail();
     });
@@ -4108,7 +4220,7 @@ function renderBoard(task, box) {
         S.repoPick = !S.repoPick;
         S.repoChosen = /* @__PURE__ */ new Set();
         void renderDetail();
-      }, "从仓库名单里加项目。加上就带长期目录：主检出、test、develop、release。不建 worktree，执行基线先空着。"),
+      }, "\u4ECE\u4ED3\u5E93\u540D\u5355\u91CC\u52A0\u9879\u76EE\u3002\u52A0\u4E0A\u5C31\u5E26\u957F\u671F\u76EE\u5F55\uFF1A\u4E3B\u68C0\u51FA\u3001test\u3001develop\u3001release\u3002\u4E0D\u5EFA worktree\uFF0C\u6267\u884C\u57FA\u7EBF\u5148\u7A7A\u7740\u3002"),
       button2(t("addSession"), "accent", () => void openPicker(task), t("hintAdd")),
       moreBtn,
       del
@@ -4169,6 +4281,7 @@ function renderBoard(task, box) {
       tag.textContent = t("external");
       prow.appendChild(tag);
     }
+    const boardUrl = BOARD_SITE + "/" + encodeURIComponent(task.id) + "/";
     prow.append(
       button2(t("copyPath"), "", async () => {
         try {
@@ -4177,7 +4290,22 @@ function renderBoard(task, box) {
         } catch (error) {
           toast(String(error && error.code || "ERR"), "error");
         }
-      })
+      }),
+      button2(t("webBoard"), "", async () => {
+        if (typeof host.openUrl === "function") {
+          try {
+            await host.openUrl(boardUrl);
+            return;
+          } catch (error) {
+          }
+        }
+        try {
+          await host.writeClipboard(boardUrl);
+          toast(t("urlCopied"), "success");
+        } catch (error) {
+          toast(String(error && error.code || "ERR"), "error");
+        }
+      }, t("webBoardHint"))
     );
     box.appendChild(prow);
     const filesBox = document.createElement("div");
@@ -4221,71 +4349,6 @@ function renderBoard(task, box) {
       box.appendChild(grid);
     }
   }
-  function defaultUntil() {
-    const d = /* @__PURE__ */ new Date();
-    d.setHours(22, 0, 0, 0);
-    if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  }
-  function scheduleEditor(task) {
-    const form = S.scheduleForm;
-    const box = document.createElement("div");
-    box.className = "menu schedule";
-    const on = button2(t("scheduleOn"), form.enabled ? "primary" : "", () => {
-      form.enabled = true;
-      void renderDetail();
-    });
-    const off = button2(t("scheduleOff"), !form.enabled ? "primary" : "", () => {
-      form.enabled = false;
-      void renderDetail();
-    });
-    const interval = document.createElement("input");
-    interval.type = "number";
-    interval.min = "5";
-    interval.className = "rename";
-    interval.value = form.intervalMinutes;
-    interval.placeholder = t("interval");
-    interval.title = t("interval");
-    interval.oninput = () => {
-      form.intervalMinutes = Number(interval.value) || 30;
-    };
-    const runs = document.createElement("input");
-    runs.type = "number";
-    runs.min = "0";
-    runs.className = "rename";
-    runs.value = form.maxRuns;
-    runs.placeholder = t("maxRuns");
-    runs.title = t("maxRuns");
-    runs.oninput = () => {
-      form.maxRuns = Number(runs.value) || 0;
-    };
-    const until = document.createElement("input");
-    until.type = "datetime-local";
-    until.className = "rename";
-    until.value = form.until;
-    until.title = t("until");
-    until.oninput = () => {
-      form.until = until.value;
-    };
-    const save = button2(t("save"), "primary", () => void saveSchedule(task));
-    const del = button2(t("delete"), "danger", () => void removeSchedule(task));
-    const cancel = button2(t("cancel"), "", () => {
-      S.scheduleFor = null;
-      S.scheduleForm = null;
-      void renderDetail();
-    });
-    const field2 = (label, input) => {
-      const wrap = document.createElement("label");
-      wrap.className = "field";
-      const span = document.createElement("span");
-      span.textContent = label;
-      wrap.append(span, input);
-      return wrap;
-    };
-    box.append(on, off, field2(t("interval"), interval), field2(t("maxRuns"), runs), field2(t("until"), until), save, del, cancel);
-    return box;
-  }
   async function renderFiles(task, box) {
     let sibling = box.nextElementSibling;
     while (sibling && sibling.classList && sibling.classList.contains("dirs")) {
@@ -4314,14 +4377,14 @@ function renderBoard(task, box) {
       alert.className = "alert" + (pct >= 100 ? " bad" : "");
       const text = document.createElement("span");
       text.className = "alert-text";
-      text.textContent = t("overBudget") + " · " + worst.name + " " + pct + "%";
+      text.textContent = t("overBudget") + " \xB7 " + worst.name + " " + pct + "%";
       alert.append(text, button2(t("settle"), "accent", () => void runSettle(task), t("hintSettle")));
       box.appendChild(alert);
     }
     const makeChip = (row, label) => {
       const el3 = document.createElement("span");
       el3.className = "file" + (row.info || row.group === "dir" ? "" : " missing");
-      el3.textContent = row.name + " · " + label;
+      el3.textContent = row.name + " \xB7 " + label;
       const role = t("fileRole")(row.name);
       el3.title = row.path + (role ? "\n" + role : "");
       if (row.group === "dir") el3.classList.add("dir");
@@ -4342,8 +4405,9 @@ function renderBoard(task, box) {
       }
       return el3;
     };
-    for (const row of rows.filter((r) => r.group === "core")) {
-      const el3 = makeChip(row, row.info ? humanSize(row.size) : "—");
+    const coreRows = boardRepos(task) ? [] : rows.filter((r) => r.group === "core");
+    for (const row of coreRows) {
+      const el3 = makeChip(row, row.info ? humanSize(row.size) : "\u2014");
       if (row.info) {
         el3.classList.add("click");
         el3.onclick = () => void openReader(row.name, row.path);
@@ -4360,7 +4424,7 @@ function renderBoard(task, box) {
       const max = progressRows.reduce((a, r) => Math.max(a, r.size), 0);
       const head = document.createElement("span");
       head.className = "file click dir";
-      head.textContent = "progress/ · " + progressRows.length + " · " + humanSize(total) + " · max " + humanSize(max);
+      head.textContent = "progress/ \xB7 " + progressRows.length + " \xB7 " + humanSize(total) + " \xB7 max " + humanSize(max);
       head.title = S.filesOpen ? t("foldFiles") : t("unfoldFiles")(progressRows.length);
       head.onclick = () => {
         S.filesOpen = !S.filesOpen;
@@ -4369,7 +4433,7 @@ function renderBoard(task, box) {
       box.appendChild(head);
       if (S.filesOpen) {
         for (const row of progressRows) {
-          const el3 = makeChip(row, row.info ? humanSize(row.size) : "—");
+          const el3 = makeChip(row, row.info ? humanSize(row.size) : "\u2014");
           if (row.info) {
             el3.classList.add("click");
             el3.onclick = () => void openReader(row.name, row.path);
@@ -4391,14 +4455,14 @@ function renderBoard(task, box) {
       label.textContent = t("folders");
       dirs.appendChild(label);
       for (const row of dirRows) {
-        const el3 = makeChip(row, row.count ? row.count + " 个文件" : t("dirEmpty"));
+        const el3 = makeChip(row, row.count ? row.count + " \u4E2A\u6587\u4EF6" : t("dirEmpty"));
         el3.classList.add("click");
         el3.onclick = () => void openReader(row.name, row.path, row.names.length ? row.names.join("\n") : t("dirEmpty"));
         dirs.appendChild(el3);
       }
       if (boardRepos(task)) {
         const open = executionFoldKeys(task).some((key) => S.expanded.has(key));
-        const fold = button2(open ? t("foldAll") : t("foldOpen"), "", () => toggleExecution(task), "收起后每个仓库只留项目名称，长期和执行一起折上。协调不动。");
+        const fold = button2(open ? t("foldAll") : t("foldOpen"), "", () => toggleExecution(task), "\u6536\u8D77\u540E\u6BCF\u4E2A\u4ED3\u5E93\u53EA\u7559\u9879\u76EE\u540D\u79F0\uFF0C\u957F\u671F\u548C\u6267\u884C\u4E00\u8D77\u6298\u4E0A\u3002\u534F\u8C03\u4E0D\u52A8\u3002");
         fold.classList.add("foldall");
         dirs.appendChild(fold);
       }
@@ -4407,7 +4471,7 @@ function renderBoard(task, box) {
     const again = document.createElement("button");
     again.type = "button";
     again.className = "btn tiny";
-    again.textContent = "\u21bb";
+    again.textContent = "\u21BB";
     again.title = t("refreshSizes");
     again.onclick = (event) => {
       event.stopPropagation();
@@ -4485,7 +4549,7 @@ function renderBoard(task, box) {
     if (lines.length > 200) {
       const note = document.createElement("div");
       note.className = "reader-note";
-      note.textContent = t("readerTruncated") + " · " + lines.length + " 行";
+      note.textContent = t("readerTruncated") + " \xB7 " + lines.length + " \u884C";
       box.appendChild(note);
     }
     const copy = button2(t("readerCopy"), "accent", async () => {
@@ -4617,7 +4681,7 @@ function renderBoard(task, box) {
           method: "GET",
           path: "/registerProject",
           // 侧栏项目名与任务 id 对得上：标题 · task-<id>。
-          query: { dir, label: (task.title || task.id) + " · " + task.id }
+          query: { dir, label: (task.title || task.id) + " \xB7 " + task.id }
         }),
         8e3,
         "registerProject"
@@ -4640,15 +4704,15 @@ function renderBoard(task, box) {
     }
     if (!target) return { error: "no-project" };
     const brief = [
-      "你是这件任务的协调会话。",
-      "任务 id：" + task.id,
-      "任务目录：" + dir,
-      "标题：" + (task.title || ""),
-      "做什么：" + (task.goal || ""),
-      "验收：" + (task.acceptance || ""),
-      "不改业务代码；要取证或动手就派给成员。",
+      "\u4F60\u662F\u8FD9\u4EF6\u4EFB\u52A1\u7684\u534F\u8C03\u4F1A\u8BDD\u3002",
+      "\u4EFB\u52A1 id\uFF1A" + task.id,
+      "\u4EFB\u52A1\u76EE\u5F55\uFF1A" + dir,
+      "\u6807\u9898\uFF1A" + (task.title || ""),
+      "\u505A\u4EC0\u4E48\uFF1A" + (task.goal || ""),
+      "\u9A8C\u6536\uFF1A" + (task.acceptance || ""),
+      "\u4E0D\u6539\u4E1A\u52A1\u4EE3\u7801\uFF1B\u8981\u53D6\u8BC1\u6216\u52A8\u624B\u5C31\u6D3E\u7ED9\u6210\u5458\u3002",
       "",
-      "先读 " + dir + "\\HEAD.md 与 SUMMARY.md，再按 rules/task-collab.md 工作。"
+      "\u5148\u8BFB " + dir + "\\HEAD.md \u4E0E SUMMARY.md\uFF0C\u518D\u6309 rules/task-collab.md \u5DE5\u4F5C\u3002"
     ].join("\n");
     const base = {
       providerId: "task-hub",
@@ -4813,13 +4877,13 @@ function renderBoard(task, box) {
         S.selected = task.id;
         closeForm();
         render();
-        toast(t("created") + " · " + t("coordCreated"), "success");
+        toast(t("created") + " \xB7 " + t("coordCreated"), "success");
         return;
       }
       S.selected = task.id;
       closeForm();
       render();
-      toast(t("created") + " · " + t("coordFailed") + " " + String(coord.error || "") + "。" + t("coordRetry"), "error");
+      toast(t("created") + " \xB7 " + t("coordFailed") + " " + String(coord.error || "") + "\u3002" + t("coordRetry"), "error");
       if (String(coord.error) === "no-project") void retryCoordinator(task.id);
     } finally {
       S.saveBusy = false;
@@ -4850,7 +4914,7 @@ function renderBoard(task, box) {
       name.textContent = row.title;
       const sub = document.createElement("span");
       sub.className = "pick-sub";
-      sub.textContent = row.project + " · " + row.id.slice(-6);
+      sub.textContent = row.project + " \xB7 " + row.id.slice(-6);
       item.append(name, sub);
       item.onclick = () => {
         const task = currentTask();
@@ -4863,7 +4927,7 @@ function renderBoard(task, box) {
     S.pickQ = "";
     S.pickRows = [];
     el2("p-search").value = "";
-    el2("p-hint").textContent = t("addTo") + " 「" + (task.title || task.id) + "」";
+    el2("p-hint").textContent = t("addTo") + " \u300C" + (task.title || task.id) + "\u300D";
     el2("p-list").textContent = t("loading");
     el2("picker").classList.add("show");
     const rows = [];
@@ -4914,6 +4978,12 @@ function renderBoard(task, box) {
     host.storage.set(AUTO_KEY, next).catch(() => {
     });
   }
+  function paintNeeds() {
+    const btn = el2("needsonly");
+    if (!btn) return;
+    if (S.needsOnly) btn.classList.add("active");
+    else btn.classList.remove("active");
+  }
   host.onReady((ctx) => {
     applyHostReady(ctx, document.documentElement);
     document.documentElement.dataset.theme = ctx.theme.mode;
@@ -4926,6 +4996,8 @@ function renderBoard(task, box) {
     el2("new").textContent = t("newTask");
     el2("refresh").textContent = t("refresh");
     el2("auto").textContent = t("auto");
+    el2("needsonly").textContent = t("needsFilter");
+    el2("needsonly").title = t("needsFilterHint");
     el2("search").placeholder = t("search");
     el2("sort-label").textContent = t("sort");
     el2("sort").options[0].textContent = t("manual");
@@ -4966,9 +5038,22 @@ function renderBoard(task, box) {
       S.sort = event.target.value;
       render();
     };
+    el2("needsonly").onclick = () => {
+      S.needsOnly = !S.needsOnly;
+      paintNeeds();
+      render();
+      host.storage.set(NEEDS_KEY, S.needsOnly).catch(() => {
+      });
+    };
     void loadAll();
     void host.storage.get(AUTO_KEY).then((value) => {
       if (value === void 0 || value === true) setAuto(true);
     }).catch(() => setAuto(true));
+    void host.storage.get(NEEDS_KEY).then((value) => {
+      S.needsOnly = value === true;
+      paintNeeds();
+      if (S.needsOnly) render();
+    }).catch(() => {
+    });
   });
 })();

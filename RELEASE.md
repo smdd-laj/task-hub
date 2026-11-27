@@ -1,5 +1,18 @@
 # 发布材料（Task Hub）
 
+## Task Hub 1.9.4（2026-11-27）
+
+1.9.1–1.9.4 四连发，主题是「看板成为账本的视图」：文件一眼可达、状态不用点开、网页与面板同源。
+
+- **1.9.1 账本行**：看板树顶部固定一排「账本」——HEAD / SUMMARY / DECISIONS / RUNBOOK，点开即读；协调会话有 lead brief（`~/.config/openchamber/leads/*.md`，已加入 filesystem 声明）时多一个 brief 入口。撤掉了错误的「本轮子会话」列表：看板只放任务与长期成员，子会话不进名册。
+- **1.9.2 暗色修复与去重**：阅读窗 / 表单卡改用宿主真实变量（`--surface-elevated` / `--surface-foreground`），修掉暗色主题下白底浅字不可读的问题；账本行独立成条并带体积（超预算标红），有看板仓库的任务不再在文件芯片区重复列同一批文件。
+- **1.9.3 任务卡状态**：「等你定 N」徽章（读任务目录 `buckets.json`，协调会话每轮巡检收尾覆盖写）、「只看等你定」过滤（重启保持）、HEAD「## 卡在哪」首行内联（10 秒缓存）。巡检提示词（中英）同步要求落 `buckets.json`。
+- **1.9.4 卡点判定与网页入口**：「没有阻塞。」「无阻塞。」等否定开头识别为占位不再误报（「无法登录后台」等真卡点保留，英文同口径）；任务详情新增「网页看板」按钮，一键打开 `http://www.liaojieagentwork.com:11239/task-<id>/`（宿主不支持时退回复制网址）。
+- **CLI：`taskhub board-gen`**（`--task <id>` / `--all` / `--dry-run` / `--site`）：网页看板数据从账本（tasks.json + HEAD/SUMMARY + buckets.json）生成，不再手写 `status.js`；v3 仓库分组保留；`panel-data.js` 只重写 tasks 区。生成器在 `scripts/board-gen.mjs`，**与 `bin/taskhub.mjs` 必须一起提交**（后者 import 前者）。
+- **杂项**：`session-create` 的 agent 名单去掉已退休的「流式开发主代理」。
+
+升级注意：重载扩展后生效；「等你定」徽章要等各任务下一轮巡检写出 `buckets.json` 才会出现。
+
 ## Task Hub 1.9.0（2026-11-21）
 
 这一版把「能不能让新人用起来」补齐了，不只是面板本身。
