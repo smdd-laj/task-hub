@@ -1846,6 +1846,15 @@ ${GUEST_UI_LOOK_CSS}`;
       needsFilterHint: "Show only tasks whose last patrol reported something waiting on you",
       needsEmpty: "Nothing is waiting on you",
       needsBadgeHint: (list) => "Waiting on you:\n" + list,
+      needsInline: "Waiting on you: ",
+      needsMore: (n) => "(+" + n + " more)",
+      needsPanelTitle: "Waiting on you",
+      markDone: "Done",
+      markCancel: "Cancel",
+      ackDoneToast: "Marked done",
+      ackCancelToast: "Cancelled",
+      ackStale: "This item changed; reopen the panel",
+      openCoord: "Open coordinator session",
       hintSummary: "Ask the coordinator to read everything and answer in six parts",
       hintTidyTitles: "Rename members to project - what it is doing now",
       hintEdit: "Edit name, goal, acceptance and progress folder",
@@ -1914,7 +1923,7 @@ ${GUEST_UI_LOOK_CSS}`;
       phase_dropped: "Dropped",
       phaseEmpty: "Nothing on this tab",
       phaseMoved: "Moved",
-      patrolPrompt: (title, dir) => 'Run one patrol round for task "' + title + '" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and ' + dir + ', then HEAD.md, SUMMARY.md, RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with \u3010\u56DE\u8BDD\u3011 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ before you report. Report every member as "name + full session id". At the end of this round overwrite ' + dir + '/buckets.json with {"version":1,"updatedAt":<ms>,"counts":{"running":n,"canAdvance":n,"needsUser":n,"done":n},"needsUser":[{"title":"one line on what waits on me"}]} so the panel can show it without opening the task; needsUser must list exactly what you are asking me.',
+      patrolPrompt: (title, dir) => 'Run one patrol round for task "' + title + '" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and ' + dir + ', then HEAD.md, SUMMARY.md, RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with \u3010\u56DE\u8BDD\u3011 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ before you report. Report every member as "name + full session id". At the end of this round overwrite ' + dir + '/buckets.json with {"version":1,"updatedAt":<ms>,"counts":{"running":n,"canAdvance":n,"needsUser":n,"done":n},"needsUser":[{"title":"one line on what waits on me"}]} so the panel can show it without opening the task; needsUser must list exactly what you are asking me. Before overwriting ' + dir + '/buckets.json, read the existing file and keep its "resolved" array; do not list any needsUser entry whose title matches a resolved entry from the last 7 days, unless fresh evidence shows it is still unresolved (then note it in the title as "previously marked, but ...").',
       summarize: "Ask coordinator",
       summaryQueued: "Switched to the coordinator, prompt is in its chat box",
       summaryPrompt: (title, dir) => 'Summarize task "' + title + '" now. Read ' + dir + "/SUMMARY.md and every progress-*.md, then answer in six parts: 1) one-line status, 2) done, 3) in progress, 4) blocked / waiting on whom, 5) pitfalls hit so far with where they live, 6) next three actions. Append settled conclusions to SUMMARY.md with their source; leave open items in the progress files.",
@@ -2023,6 +2032,15 @@ ${GUEST_UI_LOOK_CSS}`;
       needsFilterHint: "\u53EA\u663E\u793A\u4E0A\u4E00\u8F6E\u5DE1\u68C0\u62A5\u4E86\u300C\u7B49\u4F60\u5B9A\u300D\u7684\u4EFB\u52A1",
       needsEmpty: "\u6CA1\u6709\u7B49\u4F60\u5B9A\u7684\u4EFB\u52A1",
       needsBadgeHint: (list) => "\u7B49\u4F60\u5B9A\uFF1A\n" + list,
+      needsInline: "\u5F85\u4F60\u5B9A\uFF1A",
+      needsMore: (n) => "\uFF08\u8FD8\u6709 " + n + " \u6761\uFF09",
+      needsPanelTitle: "\u5F85\u4F60\u51B3\u5B9A",
+      markDone: "\u5B8C\u6210",
+      markCancel: "\u53D6\u6D88",
+      ackDoneToast: "\u5DF2\u6807\u8BB0\u5B8C\u6210",
+      ackCancelToast: "\u5DF2\u53D6\u6D88",
+      ackStale: "\u8FD9\u6761\u5DF2\u88AB\u66F4\u65B0\uFF0C\u8BF7\u91CD\u5F00\u9762\u677F",
+      openCoord: "\u6253\u5F00\u534F\u8C03\u4F1A\u8BDD",
       hintSummary: "\u8BA9\u534F\u8C03\u8BFB\u5B8C\u6C47\u603B\uFF0C\u6309\u516D\u6BB5\u56DE\u7B54\u5E76\u66F4\u65B0 SUMMARY",
       hintTidyTitles: "\u628A\u6210\u5458\u663E\u793A\u540D\u6539\u6210\u300C\u9879\u76EE\u7B80\u79F0 - \u6B63\u5728\u505A\u7684\u4E8B\u300D",
       hintEdit: "\u6539\u4EFB\u52A1\u540D\u3001\u76EE\u6807\u3001\u9A8C\u6536\u548C\u8FDB\u5EA6\u76EE\u5F55",
@@ -2091,7 +2109,7 @@ ${GUEST_UI_LOOK_CSS}`;
       phase_dropped: "\u5DF2\u5E9F\u5F03",
       phaseEmpty: "\u8FD9\u4E2A\u9875\u7B7E\u91CC\u8FD8\u6CA1\u6709\u4EFB\u52A1",
       phaseMoved: "\u5DF2\u5F52\u5230\u8FD9\u4E2A\u9875\u7B7E",
-      patrolPrompt: (title, dir) => "\u73B0\u5728\u6309\u4FE1\u7BB1\u8C03\u5EA6\u8DD1\u4E00\u8F6E\u5DE1\u68C0\u4EFB\u52A1\u300C" + title + "\u300D\u3002\u5148\u8BFB C:\\Users\\HUAWEI\\.task-hub\\tasks.json \u548C " + dir + "\uFF0C\u518D\u8BFB HEAD.md / SUMMARY.md / RUNBOOK.md / DECISIONS.md\uFF0C\u4EE5\u53CA\u672C\u8F6E\u6709\u53D8\u5316\u7684 progress \u7684\u6700\u540E\u4E09\u6BB5\u3002\u5BF9\u6BCF\u4E2A\u6210\u5458\u5206\u5728\u8DD1 / \u53EF\u63A8\u8FDB / \u7B49\u4F60\u5B9A / \u5DF2\u5B8C\u6210\uFF1B\u53EA\u7ED9\u53EF\u63A8\u8FDB\u7684\u53D1\u4E00\u6761\u56DB\u6BB5\u5F0F\u6D88\u606F\uFF08\u65B0\u4FE1\u606F / \u4E00\u4E2A\u53EF\u9A8C\u6536\u52A8\u4F5C / \u505C\u6B62\u6761\u4EF6 / \u5199\u56DE\u8DEF\u5F84\uFF0C\u5E26\u3010\u56DE\u8BDD\u3011\u548C returnResult\uFF09\uFF1B\u6709\u51FA\u5904\u7684\u7ED3\u8BBA\u5199\u8FDB SUMMARY.md\uFF1B\u547D\u4E2D\u786C\u8FB9\u754C\uFF08\u751F\u4EA7\u6539\u52A8\u3001\u5220\u6570\u636E\u3001\u5408\u5E76 master \u6216 release\u3001\u5BF9\u5916\u53D1\u6D88\u606F\uFF09\u624D\u95EE\u6211\uFF0C\u53E3\u5F84\u4E0E\u5B9E\u73B0\u9009\u62E9\u6309\u8BB0\u5F55\u81EA\u5DF1\u5B9A\u5E76\u5199\u660E\u4F9D\u636E\u3002\u987A\u624B\u628A\u6563\u843D\u5728\u76EE\u5F55\u91CC\u7684\u6210\u54C1\u79FB\u8FDB deliverables/\u3002\u6210\u5458\u4E00\u5F8B\u62A5\u300C\u540D\u79F0 + \u5B8C\u6574 session id\u300D\u3002\u672C\u8F6E\u6536\u5C3E\u628A\u56DB\u6876\u8BA1\u6570\u4E0E\u7B49\u4F60\u5B9A\u6E05\u5355\u8986\u76D6\u5199\u5230 " + dir + '/buckets.json\uFF0C\u5F62\u5982 {"version":1,"updatedAt":<\u6BEB\u79D2>,"counts":{"running":0,"canAdvance":0,"needsUser":0,"done":0},"needsUser":[{"title":"\u4E00\u53E5\u8BDD\u5361\u70B9"}]}\uFF0C\u9762\u677F\u9760\u5B83\u4E0D\u7528\u70B9\u5F00\u5C31\u80FD\u770B\u5230\uFF1BneedsUser \u53EA\u5217\u4F60\u786E\u5B9E\u5728\u95EE\u6211\u7684\u4E8B\u3002',
+      patrolPrompt: (title, dir) => "\u73B0\u5728\u6309\u4FE1\u7BB1\u8C03\u5EA6\u8DD1\u4E00\u8F6E\u5DE1\u68C0\u4EFB\u52A1\u300C" + title + "\u300D\u3002\u5148\u8BFB C:\\Users\\HUAWEI\\.task-hub\\tasks.json \u548C " + dir + "\uFF0C\u518D\u8BFB HEAD.md / SUMMARY.md / RUNBOOK.md / DECISIONS.md\uFF0C\u4EE5\u53CA\u672C\u8F6E\u6709\u53D8\u5316\u7684 progress \u7684\u6700\u540E\u4E09\u6BB5\u3002\u5BF9\u6BCF\u4E2A\u6210\u5458\u5206\u5728\u8DD1 / \u53EF\u63A8\u8FDB / \u7B49\u4F60\u5B9A / \u5DF2\u5B8C\u6210\uFF1B\u53EA\u7ED9\u53EF\u63A8\u8FDB\u7684\u53D1\u4E00\u6761\u56DB\u6BB5\u5F0F\u6D88\u606F\uFF08\u65B0\u4FE1\u606F / \u4E00\u4E2A\u53EF\u9A8C\u6536\u52A8\u4F5C / \u505C\u6B62\u6761\u4EF6 / \u5199\u56DE\u8DEF\u5F84\uFF0C\u5E26\u3010\u56DE\u8BDD\u3011\u548C returnResult\uFF09\uFF1B\u6709\u51FA\u5904\u7684\u7ED3\u8BBA\u5199\u8FDB SUMMARY.md\uFF1B\u547D\u4E2D\u786C\u8FB9\u754C\uFF08\u751F\u4EA7\u6539\u52A8\u3001\u5220\u6570\u636E\u3001\u5408\u5E76 master \u6216 release\u3001\u5BF9\u5916\u53D1\u6D88\u606F\uFF09\u624D\u95EE\u6211\uFF0C\u53E3\u5F84\u4E0E\u5B9E\u73B0\u9009\u62E9\u6309\u8BB0\u5F55\u81EA\u5DF1\u5B9A\u5E76\u5199\u660E\u4F9D\u636E\u3002\u987A\u624B\u628A\u6563\u843D\u5728\u76EE\u5F55\u91CC\u7684\u6210\u54C1\u79FB\u8FDB deliverables/\u3002\u6210\u5458\u4E00\u5F8B\u62A5\u300C\u540D\u79F0 + \u5B8C\u6574 session id\u300D\u3002\u672C\u8F6E\u6536\u5C3E\u628A\u56DB\u6876\u8BA1\u6570\u4E0E\u7B49\u4F60\u5B9A\u6E05\u5355\u8986\u76D6\u5199\u5230 " + dir + '/buckets.json\uFF0C\u5F62\u5982 {"version":1,"updatedAt":<\u6BEB\u79D2>,"counts":{"running":0,"canAdvance":0,"needsUser":0,"done":0},"needsUser":[{"title":"\u4E00\u53E5\u8BDD\u5361\u70B9"}]}\uFF0C\u9762\u677F\u9760\u5B83\u4E0D\u7528\u70B9\u5F00\u5C31\u80FD\u770B\u5230\uFF1BneedsUser \u53EA\u5217\u4F60\u786E\u5B9E\u5728\u95EE\u6211\u7684\u4E8B\u3002\u8986\u76D6\u5199 ' + dir + '/buckets.json \u524D\u5148\u8BFB\u73B0\u6709\u6587\u4EF6\uFF0C\u4FDD\u7559\u5B83\u7684 "resolved" \u6570\u7EC4\uFF1BneedsUser \u91CC\u51E1\u4E0E\u8FD1 7 \u5929 resolved \u6761\u76EE\u540C\u6807\u9898\u7684\uFF0C\u4E0D\u518D\u5217\u5165\uFF0C\u9664\u975E\u6709\u65B0\u7684\u8BC1\u636E\u8868\u660E\u4ECD\u672A\u89E3\u51B3\uFF08\u90A3\u5C31\u5728\u6807\u9898\u91CC\u6CE8\u660E\u300C\u4E0A\u6B21\u5DF2\u6807\u8BB0\uFF0C\u4F46\u2026\u300D\uFF09\u3002',
       summarize: "\u8BA9\u534F\u8C03\u603B\u7ED3",
       summaryQueued: "\u5DF2\u5207\u5230\u534F\u8C03\u4F1A\u8BDD\uFF0C\u63D0\u793A\u8BCD\u5728\u5B83\u7684\u8F93\u5165\u6846\u91CC",
       summaryPrompt: (title, dir) => "\u73B0\u5728\u603B\u7ED3\u4EFB\u52A1\u300C" + title + "\u300D\u3002\u5148\u8BFB " + dir + "/SUMMARY.md \u548C\u6240\u6709 progress-*.md\uFF0C\u7136\u540E\u6309\u516D\u6BB5\u56DE\u7B54\uFF1A1) \u4E00\u53E5\u8BDD\u73B0\u72B6 2) \u5DF2\u5B8C\u6210 3) \u8FDB\u884C\u4E2D 4) \u5361\u4F4F\u7684\u5730\u65B9\u4E0E\u5728\u7B49\u8C01 5) \u5DF2\u7ECF\u8E29\u8FC7\u7684\u5751\u53CA\u5404\u81EA\u4F4D\u7F6E 6) \u63A5\u4E0B\u6765\u4E09\u6B65\u3002\u628A\u5DF2\u5B9A\u7684\u7ED3\u8BBA\u5E26\u51FA\u5904\u8FFD\u52A0\u8FDB SUMMARY.md\uFF0C\u672A\u5B9A\u7684\u7559\u5728\u5404 progress \u6587\u4EF6\u91CC\u3002",
@@ -2568,19 +2586,24 @@ ${GUEST_UI_LOOK_CSS}`;
   function stateOf(member) {
     const live = liveOf(member);
     if (live && (live.activity === "waiting-permission" || live.activity === "waiting-question")) return "waiting";
+    const busyChild = S.busy.has(member.sessionId);
     const svc = S.service.get(member.sessionId);
     if (svc && !svc.running && live && (live.activity === "running" || live.activity === "retrying")) {
-      if (svc.updatedAt && Date.now() - svc.updatedAt < 2e4) return svc.lastMs ? "done" : "idle";
+      if (svc.updatedAt && Date.now() - svc.updatedAt < 2e4) {
+        if (busyChild) return "running-child";
+        return svc.lastMs ? "done" : "idle";
+      }
     }
     if (live && (live.activity === "running" || live.activity === "retrying")) return "running";
     if (svc) {
       if (svc.running) return "running";
+      if (busyChild) return "running-child";
       if (svc.lastMs) return "done";
       return "idle";
     }
     if (!live) return "unknown";
     if (live.activity === "idle") {
-      if (S.busy.has(member.sessionId)) return "running-child";
+      if (busyChild) return "running-child";
       return "idle";
     }
     return "unknown";
@@ -3060,6 +3083,22 @@ ${GUEST_UI_LOOK_CSS}`;
         line.title = blocked;
         col.appendChild(line);
       }
+      const needs = needsCount(task);
+      const info = S.buckets.get(task.id);
+      const rows = info && info.needsUser || [];
+      if (needs > 0 && rows.length) {
+        const line = document.createElement("span");
+        line.className = "item-blocked";
+        const first = String(rows[0] || "");
+        const trimmed = first.length > 80 ? first.slice(0, 80) + "\u2026" : first;
+        line.textContent = t("needsInline") + trimmed + (rows.length > 1 ? t("needsMore")(rows.length - 1) : "");
+        line.title = rows.map((row) => "\xB7 " + row).join("\n");
+        line.onclick = (event) => {
+          event.stopPropagation();
+          openNeedsPanel(task, rows);
+        };
+        col.appendChild(line);
+      }
       col.appendChild(idTag);
       const meta = document.createElement("span");
       meta.className = "item-meta";
@@ -3070,15 +3109,28 @@ ${GUEST_UI_LOOK_CSS}`;
         waitTag.textContent = t("statusWaiting");
         item.appendChild(waitTag);
       }
-      const needs = needsCount(task);
       item.appendChild(col);
       if (needs > 0) {
-        const info = S.buckets.get(task.id);
         const badge = document.createElement("span");
         badge.className = "tag needs";
         badge.textContent = t("needsBadge")(needs);
-        const rows = info && info.needsUser || [];
-        if (rows.length) badge.title = t("needsBadgeHint")(rows.map((row) => "\xB7 " + row).join("\n"));
+        if (rows.length) {
+          badge.title = t("needsBadgeHint")(rows.map((row) => "\xB7 " + row).join("\n"));
+          badge.setAttribute("role", "button");
+          badge.tabIndex = 0;
+          badge.style.cursor = "pointer";
+          badge.onclick = (event) => {
+            event.stopPropagation();
+            openNeedsPanel(task, rows);
+          };
+          badge.onkeydown = (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              openNeedsPanel(task, rows);
+            }
+          };
+        }
         item.appendChild(badge);
       }
       item.appendChild(meta);
@@ -3114,6 +3166,113 @@ ${GUEST_UI_LOOK_CSS}`;
       box.appendChild(item);
     }
     box.scrollTop = scroll;
+  }
+  function openNeedsPanel(task, rows) {
+    const mask = document.createElement("div");
+    mask.className = "reader-mask";
+    const box = document.createElement("div");
+    box.className = "reader";
+    box.style.width = "min(560px, 92vw)";
+    const head = document.createElement("div");
+    head.className = "reader-head";
+    const title = document.createElement("span");
+    title.className = "reader-name";
+    title.textContent = t("needsPanelTitle") + " \xB7 " + (task.title || task.id);
+    head.appendChild(title);
+    const body = document.createElement("div");
+    body.className = "reader-body";
+    rows.forEach((row, i) => {
+      const line = document.createElement("div");
+      line.style.display = "flex";
+      line.style.alignItems = "center";
+      line.style.gap = "8px";
+      if (i > 0) line.style.marginTop = "6px";
+      const text = document.createElement("span");
+      text.style.flex = "1";
+      text.style.minWidth = "0";
+      text.textContent = "\xB7 " + row;
+      const markDoneBtn = button2(t("markDone"), "tiny accent", (event) => {
+        event.stopPropagation();
+        void ackNeedsItem(task, row, "done");
+      });
+      const markCancelBtn = button2(t("markCancel"), "tiny", (event) => {
+        event.stopPropagation();
+        void ackNeedsItem(task, row, "cancel");
+      });
+      line.append(text, markDoneBtn, markCancelBtn);
+      body.appendChild(line);
+    });
+    const note = document.createElement("div");
+    note.className = "reader-note";
+    note.style.display = "flex";
+    note.style.gap = "8px";
+    note.style.justifyContent = "flex-end";
+    const closePanel = () => {
+      mask.remove();
+      document.removeEventListener("keydown", onKey);
+    };
+    if (task.coordinator) {
+      const open = button2(t("openCoord"), "accent", () => {
+        closePanel();
+        void gotoSession(task.coordinator, { keepPanel: false }).catch(
+          (error) => toast(String(error && error.code || "ERR"), "error")
+        );
+      });
+      note.appendChild(open);
+    }
+    note.appendChild(button2(t("close"), "", closePanel));
+    box.append(head, body, note);
+    mask.appendChild(box);
+    document.body.appendChild(mask);
+    mask.onclick = (event) => {
+      if (event.target === mask) closePanel();
+    };
+    const onKey = (event) => {
+      if (event.key === "Escape") closePanel();
+    };
+    document.addEventListener("keydown", onKey);
+  }
+  async function ackNeedsItem(task, rowTitle, action) {
+    const dir = String(task.progressDir || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const cur = await readJson(dir + "/buckets.json", null);
+    if (!cur || !Array.isArray(cur.needsUser)) {
+      toast(t("ackStale"), "error");
+      return;
+    }
+    const norm = (row) => {
+      const text = row && typeof row === "object" ? String(row.title || "") : String(row || "");
+      return text.replace(/\s+/g, " ").trim();
+    };
+    const items = cur.needsUser;
+    const target = String(rowTitle || "").replace(/\s+/g, " ").trim();
+    let idx = items.findIndex((row) => norm(row) === target);
+    if (idx < 0) {
+      const prefix = target.slice(0, 20);
+      idx = items.findIndex((row) => prefix && norm(row).slice(0, 20) === prefix);
+    }
+    if (idx < 0) {
+      toast(t("ackStale"), "error");
+      return;
+    }
+    const removedTitle = norm(items[idx]);
+    items.splice(idx, 1);
+    const resolved = Array.isArray(cur.resolved) ? cur.resolved : [];
+    resolved.push({ title: removedTitle, action, at: Date.now() });
+    while (resolved.length > 50) resolved.shift();
+    const counts = cur.counts && typeof cur.counts === "object" ? cur.counts : {};
+    counts.needsUser = Math.max(0, (Number(counts.needsUser) || 0) - 1);
+    cur.needsUser = items;
+    cur.counts = counts;
+    cur.resolved = resolved;
+    cur.updatedAt = Date.now();
+    await writeJson(dir + "/buckets.json", cur);
+    const parsed = parseBuckets(cur);
+    S.buckets.set(task.id, parsed);
+    const remaining = parsed ? parsed.needsUser : [];
+    for (const node of document.querySelectorAll(".reader-mask")) node.remove();
+    toast(action === "done" ? t("ackDoneToast") : t("ackCancelToast"));
+    if (remaining.length > 0) openNeedsPanel(task, remaining);
+    else render();
   }
   function memberRow(task, member, index) {
     const row = document.createElement("div");
@@ -3649,6 +3808,13 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     fold.onclick = () => treeToggle(foldKey);
     head.appendChild(fold);
+    if (members.length) {
+      const state = document.createElement("span");
+      state.className = "state";
+      paintGroupState(state, members);
+      S.groupNodes.push({ el: state, list: members });
+      head.appendChild(state);
+    }
     const dir = absoluteDir(directory || "");
     if (dir) head.appendChild(slotAdd(task, foldKey, title, dir));
     slot.appendChild(head);

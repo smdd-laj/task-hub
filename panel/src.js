@@ -50,6 +50,15 @@ const DICT = {
     needsFilterHint: "Show only tasks whose last patrol reported something waiting on you",
     needsEmpty: "Nothing is waiting on you",
     needsBadgeHint: (list) => "Waiting on you:\n" + list,
+    needsInline: "Waiting on you: ",
+    needsMore: (n) => "(+" + n + " more)",
+    needsPanelTitle: "Waiting on you",
+    markDone: "Done",
+    markCancel: "Cancel",
+    ackDoneToast: "Marked done",
+    ackCancelToast: "Cancelled",
+    ackStale: "This item changed; reopen the panel",
+    openCoord: "Open coordinator session",
     hintSummary: "Ask the coordinator to read everything and answer in six parts",
     hintTidyTitles: "Rename members to project - what it is doing now",
     hintEdit: "Edit name, goal, acceptance and progress folder",
@@ -123,7 +132,7 @@ const DICT = {
     phaseEmpty: "Nothing on this tab",
     phaseMoved: "Moved",
     patrolPrompt: (title, dir) =>
-      "Run one patrol round for task \"" + title + "\" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and " + dir + ", then HEAD.md, SUMMARY.md, RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with 【回话】 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ before you report. Report every member as \"name + full session id\". At the end of this round overwrite " + dir + "/buckets.json with {\"version\":1,\"updatedAt\":<ms>,\"counts\":{\"running\":n,\"canAdvance\":n,\"needsUser\":n,\"done\":n},\"needsUser\":[{\"title\":\"one line on what waits on me\"}]} so the panel can show it without opening the task; needsUser must list exactly what you are asking me.",
+      "Run one patrol round for task \"" + title + "\" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and " + dir + ", then HEAD.md, SUMMARY.md, RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with 【回话】 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ before you report. Report every member as \"name + full session id\". At the end of this round overwrite " + dir + "/buckets.json with {\"version\":1,\"updatedAt\":<ms>,\"counts\":{\"running\":n,\"canAdvance\":n,\"needsUser\":n,\"done\":n},\"needsUser\":[{\"title\":\"one line on what waits on me\"}]} so the panel can show it without opening the task; needsUser must list exactly what you are asking me. Before overwriting " + dir + "/buckets.json, read the existing file and keep its \"resolved\" array; do not list any needsUser entry whose title matches a resolved entry from the last 7 days, unless fresh evidence shows it is still unresolved (then note it in the title as \"previously marked, but ...\").",
     summarize: "Ask coordinator", summaryQueued: "Switched to the coordinator, prompt is in its chat box",
     summaryPrompt: (title, dir) =>
       "Summarize task \"" + title + "\" now. Read " + dir + "/SUMMARY.md and every progress-*.md, then answer in six parts: 1) one-line status, 2) done, 3) in progress, 4) blocked / waiting on whom, 5) pitfalls hit so far with where they live, 6) next three actions. Append settled conclusions to SUMMARY.md with their source; leave open items in the progress files.",
@@ -166,6 +175,15 @@ const DICT = {
     needsFilterHint: "只显示上一轮巡检报了「等你定」的任务",
     needsEmpty: "没有等你定的任务",
     needsBadgeHint: (list) => "等你定：\n" + list,
+    needsInline: "待你定：",
+    needsMore: (n) => "（还有 " + n + " 条）",
+    needsPanelTitle: "待你决定",
+    markDone: "完成",
+    markCancel: "取消",
+    ackDoneToast: "已标记完成",
+    ackCancelToast: "已取消",
+    ackStale: "这条已被更新，请重开面板",
+    openCoord: "打开协调会话",
     hintSummary: "让协调读完汇总，按六段回答并更新 SUMMARY",
     hintTidyTitles: "把成员显示名改成「项目简称 - 正在做的事」",
     hintEdit: "改任务名、目标、验收和进度目录",
@@ -240,7 +258,7 @@ const DICT = {
     phaseEmpty: "这个页签里还没有任务",
     phaseMoved: "已归到这个页签",
     patrolPrompt: (title, dir) =>
-      "现在按信箱调度跑一轮巡检任务「" + title + "」。先读 C:\\Users\\HUAWEI\\.task-hub\\tasks.json 和 " + dir + "，再读 HEAD.md / SUMMARY.md / RUNBOOK.md / DECISIONS.md，以及本轮有变化的 progress 的最后三段。对每个成员分在跑 / 可推进 / 等你定 / 已完成；只给可推进的发一条四段式消息（新信息 / 一个可验收动作 / 停止条件 / 写回路径，带【回话】和 returnResult）；有出处的结论写进 SUMMARY.md；命中硬边界（生产改动、删数据、合并 master 或 release、对外发消息）才问我，口径与实现选择按记录自己定并写明依据。顺手把散落在目录里的成品移进 deliverables/。成员一律报「名称 + 完整 session id」。本轮收尾把四桶计数与等你定清单覆盖写到 " + dir + "/buckets.json，形如 {\"version\":1,\"updatedAt\":<毫秒>,\"counts\":{\"running\":0,\"canAdvance\":0,\"needsUser\":0,\"done\":0},\"needsUser\":[{\"title\":\"一句话卡点\"}]}，面板靠它不用点开就能看到；needsUser 只列你确实在问我的事。",
+      "现在按信箱调度跑一轮巡检任务「" + title + "」。先读 C:\\Users\\HUAWEI\\.task-hub\\tasks.json 和 " + dir + "，再读 HEAD.md / SUMMARY.md / RUNBOOK.md / DECISIONS.md，以及本轮有变化的 progress 的最后三段。对每个成员分在跑 / 可推进 / 等你定 / 已完成；只给可推进的发一条四段式消息（新信息 / 一个可验收动作 / 停止条件 / 写回路径，带【回话】和 returnResult）；有出处的结论写进 SUMMARY.md；命中硬边界（生产改动、删数据、合并 master 或 release、对外发消息）才问我，口径与实现选择按记录自己定并写明依据。顺手把散落在目录里的成品移进 deliverables/。成员一律报「名称 + 完整 session id」。本轮收尾把四桶计数与等你定清单覆盖写到 " + dir + "/buckets.json，形如 {\"version\":1,\"updatedAt\":<毫秒>,\"counts\":{\"running\":0,\"canAdvance\":0,\"needsUser\":0,\"done\":0},\"needsUser\":[{\"title\":\"一句话卡点\"}]}，面板靠它不用点开就能看到；needsUser 只列你确实在问我的事。覆盖写 " + dir + "/buckets.json 前先读现有文件，保留它的 \"resolved\" 数组；needsUser 里凡与近 7 天 resolved 条目同标题的，不再列入，除非有新的证据表明仍未解决（那就在标题里注明「上次已标记，但…」）。",
     summarize: "让协调总结", summaryQueued: "已切到协调会话，提示词在它的输入框里",
     summaryPrompt: (title, dir) =>
       "现在总结任务「" + title + "」。先读 " + dir + "/SUMMARY.md 和所有 progress-*.md，然后按六段回答：1) 一句话现状 2) 已完成 3) 进行中 4) 卡住的地方与在等谁 5) 已经踩过的坑及各自位置 6) 接下来三步。把已定的结论带出处追加进 SUMMARY.md，未定的留在各 progress 文件里。",
@@ -723,21 +741,28 @@ function stateOf(member) {
   // 2026-11-05：宿主报「等提问/等授权」时优先显示等待，不能被服务端的 running 盖掉。
   const live = liveOf(member)
   if (live && (live.activity === "waiting-permission" || live.activity === "waiting-question")) return "waiting"
+  // 修复(2026-11-27)：父会话自己跑完一轮后，子代理在跑仍须显示运行态。
+  // 优先级：waiting > 自身 running > running-child > done/idle。
+  const busyChild = S.busy.has(member.sessionId)
   const svc = S.service.get(member.sessionId)
   // 服务按 busy/idle 判定结束，并且会话的 updated 就是刚刚。这时宿主的 activity
   // 经常还停在 running，不能让它把已经结束的会话继续转下去。
   if (svc && !svc.running && live && (live.activity === "running" || live.activity === "retrying")) {
-    if (svc.updatedAt && Date.now() - svc.updatedAt < 20000) return svc.lastMs ? "done" : "idle"
+    if (svc.updatedAt && Date.now() - svc.updatedAt < 20000) {
+      if (busyChild) return "running-child"
+      return svc.lastMs ? "done" : "idle"
+    }
   }
   if (live && (live.activity === "running" || live.activity === "retrying")) return "running"
   if (svc) {
     if (svc.running) return "running"
+    if (busyChild) return "running-child"
     if (svc.lastMs) return "done"
     return "idle"
   }
   if (!live) return "unknown"
   if (live.activity === "idle") {
-    if (S.busy.has(member.sessionId)) return "running-child"
+    if (busyChild) return "running-child"
     return "idle"
   }
   return "unknown"
@@ -1339,6 +1364,23 @@ function renderList() {
       line.title = blocked
       col.appendChild(line)
     }
+    // 巡检的「等你定」明细：内联一行，不点开、不悬停也能看到第一条待定内容。
+    const needs = needsCount(task)
+    const info = S.buckets.get(task.id)
+    const rows = (info && info.needsUser) || []
+    if (needs > 0 && rows.length) {
+      const line = document.createElement("span")
+      line.className = "item-blocked"
+      const first = String(rows[0] || "")
+      const trimmed = first.length > 80 ? first.slice(0, 80) + "\u2026" : first
+      line.textContent = t("needsInline") + trimmed + (rows.length > 1 ? t("needsMore")(rows.length - 1) : "")
+      line.title = rows.map((row) => "\u00b7 " + row).join("\n")
+      line.onclick = (event) => {
+        event.stopPropagation()
+        openNeedsPanel(task, rows)
+      }
+      col.appendChild(line)
+    }
     col.appendChild(idTag)
     const meta = document.createElement("span")
     meta.className = "item-meta"
@@ -1350,15 +1392,28 @@ function renderList() {
       item.appendChild(waitTag)
     }
     // 巡检的「等你定」徽章：需要你拍板，和会话在等回答是两回事，单独一个标签。
-    const needs = needsCount(task)
     item.appendChild(col)
     if (needs > 0) {
-      const info = S.buckets.get(task.id)
       const badge = document.createElement("span")
       badge.className = "tag needs"
       badge.textContent = t("needsBadge")(needs)
-      const rows = (info && info.needsUser) || []
-      if (rows.length) badge.title = t("needsBadgeHint")(rows.map((row) => "\u00b7 " + row).join("\n"))
+      if (rows.length) {
+        badge.title = t("needsBadgeHint")(rows.map((row) => "\u00b7 " + row).join("\n"))
+        badge.setAttribute("role", "button")
+        badge.tabIndex = 0
+        badge.style.cursor = "pointer"
+        badge.onclick = (event) => {
+          event.stopPropagation()
+          openNeedsPanel(task, rows)
+        }
+        badge.onkeydown = (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault()
+            event.stopPropagation()
+            openNeedsPanel(task, rows)
+          }
+        }
+      }
       item.appendChild(badge)
     }
     // 2026-11-05：跳协调会话改为点标题，列表项不再放「协」按钮。
@@ -1397,6 +1452,118 @@ function renderList() {
     box.appendChild(item)
   }
   box.scrollTop = scroll
+}
+
+// 「等你定」明细面板：列出巡检报的全部待定条目，并可直接跳到协调会话处理。
+function openNeedsPanel(task, rows) {
+  const mask = document.createElement("div")
+  mask.className = "reader-mask"
+  const box = document.createElement("div")
+  box.className = "reader"
+  box.style.width = "min(560px, 92vw)"
+  const head = document.createElement("div")
+  head.className = "reader-head"
+  const title = document.createElement("span")
+  title.className = "reader-name"
+  title.textContent = t("needsPanelTitle") + " \u00b7 " + (task.title || task.id)
+  head.appendChild(title)
+  const body = document.createElement("div")
+  body.className = "reader-body"
+  rows.forEach((row, i) => {
+    const line = document.createElement("div")
+    line.style.display = "flex"
+    line.style.alignItems = "center"
+    line.style.gap = "8px"
+    if (i > 0) line.style.marginTop = "6px"
+    const text = document.createElement("span")
+    text.style.flex = "1"
+    text.style.minWidth = "0"
+    text.textContent = "\u00b7 " + row
+    const markDoneBtn = button(t("markDone"), "tiny accent", (event) => {
+      event.stopPropagation()
+      void ackNeedsItem(task, row, "done")
+    })
+    const markCancelBtn = button(t("markCancel"), "tiny", (event) => {
+      event.stopPropagation()
+      void ackNeedsItem(task, row, "cancel")
+    })
+    line.append(text, markDoneBtn, markCancelBtn)
+    body.appendChild(line)
+  })
+  const note = document.createElement("div")
+  note.className = "reader-note"
+  note.style.display = "flex"
+  note.style.gap = "8px"
+  note.style.justifyContent = "flex-end"
+  const closePanel = () => {
+    mask.remove()
+    document.removeEventListener("keydown", onKey)
+  }
+  if (task.coordinator) {
+    const open = button(t("openCoord"), "accent", () => {
+      closePanel()
+      void gotoSession(task.coordinator, { keepPanel: false }).catch((error) =>
+        toast(String((error && error.code) || "ERR"), "error")
+      )
+    })
+    note.appendChild(open)
+  }
+  note.appendChild(button(t("close"), "", closePanel))
+  box.append(head, body, note)
+  mask.appendChild(box)
+  document.body.appendChild(mask)
+  mask.onclick = (event) => {
+    if (event.target === mask) closePanel()
+  }
+  const onKey = (event) => {
+    if (event.key === "Escape") closePanel()
+  }
+  document.addEventListener("keydown", onKey)
+}
+
+// 「等你定」单条手动处理：把一条待定项标记完成或取消，写回 buckets.json 并同步面板。
+// 协调会话下一轮巡检读 buckets.json 时保留它的 resolved 数组，近 7 天已处理的同标题条目不再重复列。
+async function ackNeedsItem(task, rowTitle, action) {
+  const dir = String(task.progressDir || "").replace(/\\/g, "/").replace(/\/+$/, "")
+  const cur = await readJson(dir + "/buckets.json", null)
+  if (!cur || !Array.isArray(cur.needsUser)) {
+    toast(t("ackStale"), "error")
+    return
+  }
+  const norm = (row) => {
+    const text = row && typeof row === "object" ? String(row.title || "") : String(row || "")
+    return text.replace(/\s+/g, " ").trim()
+  }
+  const items = cur.needsUser
+  const target = String(rowTitle || "").replace(/\s+/g, " ").trim()
+  let idx = items.findIndex((row) => norm(row) === target)
+  if (idx < 0) {
+    const prefix = target.slice(0, 20)
+    idx = items.findIndex((row) => prefix && norm(row).slice(0, 20) === prefix)
+  }
+  if (idx < 0) {
+    toast(t("ackStale"), "error")
+    return
+  }
+  const removedTitle = norm(items[idx])
+  items.splice(idx, 1)
+  const resolved = Array.isArray(cur.resolved) ? cur.resolved : []
+  resolved.push({ title: removedTitle, action, at: Date.now() })
+  while (resolved.length > 50) resolved.shift()
+  const counts = cur.counts && typeof cur.counts === "object" ? cur.counts : {}
+  counts.needsUser = Math.max(0, (Number(counts.needsUser) || 0) - 1)
+  cur.needsUser = items
+  cur.counts = counts
+  cur.resolved = resolved
+  cur.updatedAt = Date.now()
+  await writeJson(dir + "/buckets.json", cur)
+  const parsed = parseBuckets(cur)
+  S.buckets.set(task.id, parsed)
+  const remaining = parsed ? parsed.needsUser : []
+  for (const node of document.querySelectorAll(".reader-mask")) node.remove()
+  toast(action === "done" ? t("ackDoneToast") : t("ackCancelToast"))
+  if (remaining.length > 0) openNeedsPanel(task, remaining)
+  else render()
 }
 
 function memberRow(task, member, index) {
@@ -1984,6 +2151,14 @@ function treeSlot(task, title, kind, members, note, foldKey, purpose, directory)
   }
   fold.onclick = () => treeToggle(foldKey)
   head.appendChild(fold)
+  // 修复(2026-12-02)：槽位行漏画状态汇总，有会话在跑却不显示运行中
+  if (members.length) {
+    const state = document.createElement("span")
+    state.className = "state"
+    paintGroupState(state, members)
+    S.groupNodes.push({ el: state, list: members })
+    head.appendChild(state)
+  }
   const dir = absoluteDir(directory || "")
   if (dir) head.appendChild(slotAdd(task, foldKey, title, dir))
   slot.appendChild(head)
