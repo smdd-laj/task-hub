@@ -1,5 +1,14 @@
 # 发布材料（Task Hub）
 
+## Task Hub 1.9.9（2026-12-03）
+
+把新人安装包从「三个协调角色」扩到「协调 + 通用开发流水线」。
+
+- **脱敏后的通用人设**：`integrations/opencode/agents-full/` 新增 9 个——分档开发主代理、code-scout、solution-designer、design-reviewer、implementer、code-reviewer、commit-reviewer、explore、general。保留判档停点、独立审查不能自查、精力/工具/PowerShell 纪律、ownWork 回投回话纪律；路径与内部名词改为占位符。
+- **信箱调度更新**：覆盖为带 lead 模式的新版，保留 `{{MAIN_AGENT}}` / `{{TASK_HUB_HOME}}`。
+- **安装预设**：`scripts/install-integrations.mjs` 支持 `--preset core|full`（core 仍为 4 个文件，full 为 13 个），新增 `--workspace` / `--explain-cli` 与占位符 `{{CONFIG_DIR}}` `{{WORKSPACE}}` `{{EXPLAIN_CLI}}`。
+- **文档**：新增 `docs/AGENTS.zh-CN.md`（角色总表、流水线图、依赖矩阵、安装与适配说明）与 `docs/dev-workflow.html`（可视化流程图）。
+
 ## Task Hub 1.9.8（2026-12-02）
 
 1.9.5–1.9.8 四版，主题是「让看板自己把状态和待办说清楚」。

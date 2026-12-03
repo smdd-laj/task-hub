@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>分档开发流水线</title>
+<style>
+  :root { color-scheme: light; }
+  html, body { margin: 0; padding: 0; background: #f7f8fa; color: #1f2937;
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 28px 20px 48px; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: .5px; }
+  .sub { color: #6b7280; font-size: 13px; margin: 0 0 18px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0 0 16px;
+    font-size: 12.5px; color: #374151; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 14px; height: 14px; border-radius: 4px; border: 1px solid; }
+  .sw.blue { background: #dbeafe; border-color: #2563eb; }
+  .sw.purple { background: #ede9fe; border-color: #7c3aed; }
+  .sw.amber { background: #fef3c7; border-color: #d97706; }
+  .sw.green { background: #d1fae5; border-color: #059669; }
+  .coord { display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    background: #fff; border: 1px solid #e5e7eb; border-radius: 10px;
+    padding: 10px 12px; font-size: 12.5px; margin: 0 0 14px; }
+  .coord b { color: #111827; }
+  .pill { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 999px;
+    padding: 3px 10px; color: #374151; }
+  .arrow { color: #9ca3af; }
+  .board { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px;
+    padding: 6px 4px 2px; overflow-x: auto; }
+  svg { display: block; min-width: 1000px; width: 100%; height: auto; }
+  .notes { margin: 18px 0 0; padding: 14px 16px; background: #fff;
+    border: 1px solid #e5e7eb; border-left: 3px solid #d97706; border-radius: 10px;
+    font-size: 13px; line-height: 1.7; color: #374151; }
+  .notes b { color: #111827; }
+  .notes ol { margin: 6px 0 0 18px; padding: 0; }
+  @media (max-width: 700px) { h1 { font-size: 21px; } .wrap { padding: 18px 12px 36px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>分档开发流水线</h1>
+  <p class="sub">判档 → 按档执行 → 停点确认 → 提交。档位由改动面决定，不由行数决定；判不准往上判。</p>
+
+  <div class="legend">
+    <span class="chip"><i class="sw blue"></i>主会话（协调 / 落码）</span>
+    <span class="chip"><i class="sw purple"></i>子代理</span>
+    <span class="chip"><i class="sw amber"></i>停点（等你确认）</span>
+    <span class="chip"><i class="sw green"></i>提交 / 产物</span>
+  </div>
+
+  <div class="coord">
+    <b>协调层</b>
+    <span class="pill">派单（写明边界 · 范围 · 成功标准）</span><span class="arrow">→</span>
+    <span class="pill">子代理执行</span><span class="arrow">→</span>
+    <span class="pill">回执：ownWork / 子代理自动回投，不要再 session.send</span><span class="arrow">→</span>
+    <span class="pill">汇总 → 停点问你</span>
+  </div>
+
+  <div class="board">
+    <svg viewBox="0 0 1200 560" role="img" aria-label="分档开发流水线图">
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#9ca3af"/>
+        </marker>
+      </defs>
+
+      <!-- lane bands -->
+      <rect x="0" y="76" width="1200" height="84" fill="#f8fafc"/>
+      <rect x="0" y="176" width="1200" height="84" fill="#fbfcfe"/>
+      <rect x="0" y="296" width="1200" height="84" fill="#f8fafc"/>
+      <rect x="0" y="436" width="1200" height="84" fill="#fbfcfe"/>
+
+      <!-- lane labels -->
+      <text x="16" y="112" font-size="14" font-weight="700" fill="#1f2937">R 档 · 只读</text>
+      <text x="16" y="130" font-size="11.5" fill="#6b7280">不改任何文件</text>
+      <text x="16" y="212" font-size="14" font-weight="700" fill="#1f2937">S 档 · 小改</text>
+      <text x="16" y="230" font-size="11.5" fill="#6b7280">≤2 文件 · ≲20 行</text>
+      <text x="16" y="332" font-size="14" font-weight="700" fill="#1f2937">M 档 · 常规</text>
+      <text x="16" y="350" font-size="11.5" fill="#6b7280">不碰 L 的高风险面</text>
+      <text x="16" y="472" font-size="14" font-weight="700" fill="#1f2937">L 档 · 高风险</text>
+      <text x="16" y="490" font-size="11.5" fill="#6b7280">SQL / DDL / 契约 / 事务</text>
+      <text x="16" y="505" font-size="11.5" fill="#6b7280">多仓 / 跨模块公共逻辑</text>
+
+      <!-- R lane -->
+      <rect x="140" y="96" width="100" height="46" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="190" y="117" text-anchor="middle" font-size="12" font-weight="600" fill="#1e3a8a">只读调查</text>
+      <text x="190" y="133" text-anchor="middle" font-size="10.5" fill="#3b5aa6">主会话 / code-scout</text>
+      <line x1="240" y1="119" x2="256" y2="119" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="258" y="96" width="100" height="46" rx="8" fill="#d1fae5" stroke="#059669"/>
+      <text x="308" y="117" text-anchor="middle" font-size="12" font-weight="600" fill="#065f46">结论</text>
+      <text x="308" y="133" text-anchor="middle" font-size="10.5" fill="#0f766e">file:line · 不改文件</text>
+
+      <!-- S lane -->
+      <rect x="140" y="196" width="100" height="46" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="190" y="217" text-anchor="middle" font-size="12" font-weight="600" fill="#1e3a8a">自己改</text>
+      <text x="190" y="233" text-anchor="middle" font-size="10.5" fill="#3b5aa6">主会话</text>
+      <line x1="240" y1="219" x2="256" y2="219" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="258" y="196" width="100" height="46" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="308" y="217" text-anchor="middle" font-size="12" font-weight="600" fill="#1e3a8a">自查</text>
+      <text x="308" y="233" text-anchor="middle" font-size="10.5" fill="#3b5aa6">编译 · 测试 · 回读</text>
+      <line x1="358" y1="219" x2="374" y2="219" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <polygon points="424,196 474,219 424,242 374,219" fill="#fef3c7" stroke="#d97706"/>
+      <text x="424" y="216" text-anchor="middle" font-size="11.5" font-weight="600" fill="#92400e">停点①</text>
+      <text x="424" y="231" text-anchor="middle" font-size="10" fill="#a16207">等你确认</text>
+      <line x1="474" y1="219" x2="490" y2="219" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="492" y="196" width="100" height="46" rx="8" fill="#d1fae5" stroke="#059669"/>
+      <text x="542" y="217" text-anchor="middle" font-size="12" font-weight="600" fill="#065f46">commit + push</text>
+      <text x="542" y="233" text-anchor="middle" font-size="10.5" fill="#0f766e">同一次确认</text>
+
+      <!-- M lane -->
+      <rect x="140" y="316" width="100" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="190" y="337" text-anchor="middle" font-size="12" font-weight="600" fill="#4c1d95">改前表</text>
+      <text x="190" y="353" text-anchor="middle" font-size="10.5" fill="#6d28d9">implementer 只读</text>
+      <line x1="240" y1="339" x2="256" y2="339" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <polygon points="306,316 356,339 306,362 256,339" fill="#fef3c7" stroke="#d97706"/>
+      <text x="306" y="336" text-anchor="middle" font-size="11.5" font-weight="600" fill="#92400e">停点①</text>
+      <text x="306" y="351" text-anchor="middle" font-size="10" fill="#a16207">确认改前表</text>
+      <line x1="356" y1="339" x2="372" y2="339" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="374" y="316" width="100" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="424" y="337" text-anchor="middle" font-size="12" font-weight="600" fill="#4c1d95">按表实现</text>
+      <text x="424" y="353" text-anchor="middle" font-size="10.5" fill="#6d28d9">implementer + 自查</text>
+      <line x1="474" y1="339" x2="490" y2="339" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="492" y="316" width="100" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="542" y="337" text-anchor="middle" font-size="12" font-weight="600" fill="#4c1d95">代码审查</text>
+      <text x="542" y="353" text-anchor="middle" font-size="10.5" fill="#6d28d9">code-reviewer</text>
+      <line x1="592" y1="339" x2="608" y2="339" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <polygon points="658,316 708,339 658,362 608,339" fill="#fef3c7" stroke="#d97706"/>
+      <text x="658" y="336" text-anchor="middle" font-size="11.5" font-weight="600" fill="#92400e">停点②</text>
+      <text x="658" y="351" text-anchor="middle" font-size="10" fill="#a16207">等你确认</text>
+      <line x1="708" y1="339" x2="724" y2="339" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="726" y="316" width="100" height="46" rx="8" fill="#d1fae5" stroke="#059669"/>
+      <text x="776" y="337" text-anchor="middle" font-size="12" font-weight="600" fill="#065f46">commit + push</text>
+      <text x="776" y="353" text-anchor="middle" font-size="10.5" fill="#0f766e">同一次确认</text>
+
+      <!-- L lane -->
+      <rect x="140" y="456" width="100" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="190" y="477" text-anchor="middle" font-size="12" font-weight="600" fill="#4c1d95">勘察</text>
+      <text x="190" y="493" text-anchor="middle" font-size="10.5" fill="#6d28d9">code-scout</text>
+      <line x1="240" y1="479" x2="256" y2="479" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="258" y="456" width="100" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="308" y="477" text-anchor="middle" font-size="12" font-weight="600" fill="#4c1d95">方案</text>
+      <text x="308" y="493" text-anchor="middle" font-size="10.5" fill="#6d28d9">solution-designer</text>
+      <line x1="358" y1="479" x2="374" y2="479" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="376" y="456" width="100" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="426" y="477" text-anchor="middle" font-size="12" font-weight="600" fill="#4c1d95">方案审查</text>
+      <text x="426" y="493" text-anchor="middle" font-size="10.5" fill="#6d28d9">design-reviewer</text>
+      <line x1="476" y1="479" x2="492" y2="479" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <polygon points="542,456 592,479 542,502 492,479" fill="#fef3c7" stroke="#d97706"/>
+      <text x="542" y="476" text-anchor="middle" font-size="11.5" font-weight="600" fill="#92400e">停点①</text>
+      <text x="542" y="491" text-anchor="middle" font-size="10" fill="#a16207">冻结改前表</text>
+      <line x1="592" y1="479" x2="608" y2="479" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="610" y="456" width="100" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="660" y="477" text-anchor="middle" font-size="12" font-weight="600" fill="#4c1d95">实现</text>
+      <text x="660" y="493" text-anchor="middle" font-size="10.5" fill="#6d28d9">implementer 按表</text>
+      <line x1="710" y1="479" x2="726" y2="479" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="728" y="456" width="100" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="778" y="477" text-anchor="middle" font-size="12" font-weight="600" fill="#4c1d95">代码审查</text>
+      <text x="778" y="493" text-anchor="middle" font-size="10.5" fill="#6d28d9">code-reviewer</text>
+      <line x1="828" y1="479" x2="844" y2="479" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="846" y="456" width="100" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="896" y="477" text-anchor="middle" font-size="12" font-weight="600" fill="#4c1d95">提交审查</text>
+      <text x="896" y="493" text-anchor="middle" font-size="10.5" fill="#6d28d9">commit-reviewer</text>
+      <line x1="946" y1="479" x2="962" y2="479" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <polygon points="1012,456 1062,479 1012,502 962,479" fill="#fef3c7" stroke="#d97706"/>
+      <text x="1012" y="476" text-anchor="middle" font-size="11.5" font-weight="600" fill="#92400e">停点②</text>
+      <text x="1012" y="491" text-anchor="middle" font-size="10" fill="#a16207">等你确认</text>
+      <line x1="1062" y1="479" x2="1078" y2="479" stroke="#9ca3af" stroke-width="1.6" marker-end="url(#a)"/>
+      <rect x="1080" y="456" width="100" height="46" rx="8" fill="#d1fae5" stroke="#059669"/>
+      <text x="1130" y="477" text-anchor="middle" font-size="12" font-weight="600" fill="#065f46">commit + push</text>
+      <text x="1130" y="493" text-anchor="middle" font-size="10.5" fill="#0f766e">merge 另确认</text>
+    </svg>
+  </div>
+
+  <div class="notes">
+    <b>三条硬纪律</b>
+    <ol>
+      <li><b>不可跳过</b>：M / L 的代码审查、L 的提交审查；没有独立审查，结论只能写「自查」，不得写成「已审查」。</li>
+      <li><b>回执只走一个渠道</b>：ownWork 子会话与子代理的最终答复由宿主自动回投，不要再让它 <code>session.send</code>；只有名册成员会话才用【回话】+ <code>returnResult</code>。</li>
+      <li><b>跳过要留痕</b>：任何环节跳过，交付物里写明跳过什么、为什么、替代方案；用户一句话可改档，但要把改档后的风险写出来。</li>
+    </ol>
+  </div>
+</div>
+</body>
+</html>

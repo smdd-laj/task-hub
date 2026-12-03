@@ -33,7 +33,7 @@ taskhub board-add --task <id> --repo <alias> --baseline feature/<slug> --baselin
 
 写入结果固定是：
 
-- **长期**：主检出（用 `repos.json` 里的 `base`）、`test`、`develop`、`release`。路径是 `D:\work\<仓库>--worktrees\<分支>`（Windows）或 `~/work/...`（其他系统）。微服务的 release 路径可能留空，因为本地 `refs/heads/release` 和 `release/*` 撞名，合 release 走合并请求。
+- **长期**：主检出（用 `repos.json` 里的 `base`）、`test`、`develop`、`release`。路径是 `{{WORKSPACE}}/<仓库>--worktrees/<分支>`（Windows 下分隔符为 `\`）。微服务的 release 路径可能留空，因为本地 `refs/heads/release` 和 `release/*` 撞名，合 release 走合并请求。
 - **执行**：没给 `--baseline` 就是「未指定」。给了分支，并且旁边已经有同名目录，就写上路径；没有目录就只记分支，注明还没建。
 - 已在这件任务上的仓库会跳过。原来基线是「未指定」、这次给了 `--baseline`，只补基线，不重复加一行。
 
