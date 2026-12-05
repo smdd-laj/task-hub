@@ -4233,18 +4233,6 @@ ${GUEST_UI_LOOK_CSS}`;
       });
     }
     box.appendChild(row);
-    const coord = task.coordinator;
-    if (!coord || String(coord).endsWith(".entry")) return;
-    const briefPath = "~/.config/openchamber/leads/" + coord + ".md";
-    void statPath(briefPath).then((info) => {
-      if (!info || row.querySelector(".file.brief")) return;
-      const chip = document.createElement("span");
-      chip.className = "file click brief";
-      chip.textContent = "brief";
-      chip.title = briefPath;
-      chip.onclick = () => void openLedger("brief", briefPath);
-      row.appendChild(chip);
-    });
   }
   function renderBoard(task, box) {
     renderLedger(task, box);

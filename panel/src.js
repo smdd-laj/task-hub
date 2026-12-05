@@ -2554,7 +2554,7 @@ async function addChosenRepos(task) {
 }
 
 // 账本行：看板树最上面一排固定入口，始终展开，不受「协调」折叠影响。
-// 目的：不展开树也能直接点开四个账本文件；有协调会话且 lead brief 真存在时再补一个 brief。
+// 目的：不展开树也能直接点开四个账本文件。
 const LEDGER_FILES = ["HEAD.md", "SUMMARY.md", "DECISIONS.md", "RUNBOOK.md"]
 
 function ledgerDir(task) {
@@ -2603,21 +2603,6 @@ function renderLedger(task, box) {
     })
   }
   box.appendChild(row)
-
-  const coord = task.coordinator
-  // .entry.md 是 lead 的入口记录，不是 brief。
-  if (!coord || String(coord).endsWith(".entry")) return
-  const briefPath = "~/.config/openchamber/leads/" + coord + ".md"
-  // stat 是异步的：先画四个账本，命中文件再补按钮，不让整棵树等它；重绘换的是新节点，不会叠。
-  void statPath(briefPath).then((info) => {
-    if (!info || row.querySelector(".file.brief")) return
-    const chip = document.createElement("span")
-    chip.className = "file click brief"
-    chip.textContent = "brief"
-    chip.title = briefPath
-    chip.onclick = () => void openLedger("brief", briefPath)
-    row.appendChild(chip)
-  })
 }
 
 function renderBoard(task, box) {

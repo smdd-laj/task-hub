@@ -1,5 +1,17 @@
 # 发布材料（Task Hub）
 
+## Task Hub 1.9.11（2026-12-05）
+
+移除对 OpenChamber 原生负责人（lead）的依赖，看板回到只读 Task Hub 账本。
+
+- **账本行不再读 lead brief**：删掉 `renderLedger` 里探测 `~/.config/openchamber/leads/<coordinator>.md` 并补一个 `brief` 按钮的那段（`panel/src.js` 原 2607–2620）。账本行只留 HEAD / SUMMARY / DECISIONS / RUNBOOK 四项。
+- **收窄文件权限**：`package.json` 的 `filesystem` 去掉 `~/.config/openchamber/leads/*.md`，扩展不再读得到负责人简报目录。
+- **原因**：负责人机制尚不完善，用户决定先不用；看板不承担该能力的展示。
+
+## Task Hub 1.9.10（2026-12-05）
+
+新增看板图标 `icon.svg`（24×24、2px 描边），`contributes.panel.icon` 由 `links` 改为 `icon.svg`。
+
 ## Task Hub 1.9.9（2026-12-03）
 
 把新人安装包从「三个协调角色」扩到「协调 + 通用开发流水线」。
