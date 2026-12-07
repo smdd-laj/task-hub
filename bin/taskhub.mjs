@@ -111,10 +111,20 @@ function findOpencode() {
       if (fs.existsSync(p)) return p
     }
   }
-  return "opencode"
+  // 修复(2026-12-07)：以前这里返回字符串 "opencode"，shell:false 下必然 spawnSync ENOENT，
+  // 报错只剩一句「create-failed」，看不出是缺 CLI。现在显式返回 null，交调用方决定走 HTTP。
+  return null
 }
 
 const OPENCODE = findOpencode()
+
+// OpenChamber 自己监听的本机端口，来自 settings.json。内置的 OpenCode 只跑 server、
+// 不提供 `opencode api` 子命令，所以没有 CLI 时改走它的 HTTP API。
+function desktopPort() {
+  const settings = readJson(SETTINGS_FILE, null)
+  const port = Number(settings && settings.desktopLocalPort)
+  return Number.isFinite(port) && port > 0 ? port : 0
+}
 
 function run(cmdPath, args, opts = {}) {
   const res = spawnSync(cmdPath, args, {
@@ -137,19 +147,43 @@ function git(args, cwd, timeout = 120000) {
   return run("git", args, { cwd, timeout })
 }
 
-function createSession(directory, title, agent) {
-  if (!AGENTS.has(agent)) return { error: "bad-agent", detail: agent }
-  const payload = JSON.stringify({ title, location: { directory }, agent })
-  const out = run(OPENCODE, ["api", "POST", "/api/session", "-d", payload], { timeout: 60000 })
-  if (!out.ok) return { error: "create-failed", detail: (out.err || out.message || out.out).slice(0, 400) }
+async function httpCreateSession(directory, title, agent) {
+  const port = desktopPort()
+  if (!port) return { error: "no-port", detail: "settings.json 里没有 desktopLocalPort，且本机没有 opencode CLI" }
+  const url = `http://127.0.0.1:${port}/api/session`
   try {
-    const data = JSON.parse(out.out)
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title, location: { directory }, agent })
+    })
+    const text = await res.text()
+    if (!res.ok) return { error: "create-failed", detail: `HTTP ${res.status} ${text}`.slice(0, 400) }
+    const data = JSON.parse(text)
     const id = String((data.data || data).id || "")
     if (!/^ses_[A-Za-z0-9]+$/.test(id)) return { error: "create-failed", detail: "no session id" }
-    return { sessionId: id }
-  } catch {
-    return { error: "create-failed", detail: out.out.slice(0, 400) }
+    return { sessionId: id, via: "http" }
+  } catch (error) {
+    return { error: "create-failed", detail: `HTTP ${url}: ${String((error && error.message) || error)}`.slice(0, 400) }
   }
+}
+
+async function createSession(directory, title, agent) {
+  if (!AGENTS.has(agent)) return { error: "bad-agent", detail: agent }
+  if (OPENCODE) {
+    const payload = JSON.stringify({ title, location: { directory }, agent })
+    const out = run(OPENCODE, ["api", "POST", "/api/session", "-d", payload], { timeout: 60000 })
+    if (out.ok) {
+      try {
+        const data = JSON.parse(out.out)
+        const id = String((data.data || data).id || "")
+        if (/^ses_[A-Za-z0-9]+$/.test(id)) return { sessionId: id, via: "cli" }
+      } catch {}
+      return { error: "create-failed", detail: out.out.slice(0, 400) }
+    }
+    // CLI 存在但失败（如内置 server 不支持 api 子命令）时，不直接判死，回退 HTTP 再试一次。
+  }
+  return httpCreateSession(directory, title, agent)
 }
 
 function loadTasks() {
@@ -328,7 +362,7 @@ function cmdRepoList() {
   })
 }
 
-function cmdTaskCreate() {
+async function cmdTaskCreate() {
   const title = String(flags.title || "").trim()
   const goal = String(flags.goal || "").trim()
   const accept = String(flags.accept || "").trim()
@@ -373,7 +407,7 @@ function cmdTaskCreate() {
   const project = registerProject(dir, title + " \u00b7 " + id)
 
   const coordTitle = "\u534f\u8c03 \u00b7 " + title
-  const coord = createSession(dir, coordTitle, "信箱调度")
+  const coord = await createSession(dir, coordTitle, "信箱调度")
 
   const now = Date.now()
   const task = {
@@ -515,7 +549,7 @@ function cmdRepoRecord() {
   ok({ task: taskId, repo: repoArg, path: wtPath, branch, base, added: !exists, count: task.repos.length })
 }
 
-function cmdSessionCreate() {
+async function cmdSessionCreate() {
   const dir = path.normalize(expandHome(String(flags.dir || "")))
   const title = String(flags.title || "").trim()
   const agent = String(flags.agent || "分档开发主代理").trim()
@@ -523,9 +557,9 @@ function cmdSessionCreate() {
   if (!fs.existsSync(dir)) fail("dir-missing", dir)
   if (!title) fail("missing-title", "--title 必填")
   if (!AGENTS.has(agent)) fail("bad-agent", "只允许：" + [...AGENTS].join(" / "))
-  const res = createSession(dir, title, agent)
+  const res = await createSession(dir, title, agent)
   if (res.error) fail(res.error, res.detail)
-  ok({ sessionId: res.sessionId, directory: dir, title, agent })
+  ok({ sessionId: res.sessionId, directory: dir, title, agent, via: res.via || "cli" })
 }
 
 function cmdMemberAdd() {
@@ -549,6 +583,39 @@ function cmdMemberAdd() {
   task.updatedAt = Date.now()
   saveTasks(data)
   ok({ task: taskId, sessionId, role, members: task.members.length })
+}
+
+function cmdCoordinator() {
+  // 修复(2026-12-07)：以前没有任何命令能写 coordinator 字段，建任务失败后只能手改 tasks.json。
+  const taskId = String(flags.task || "").trim()
+  const sessionId = String(flags.session || "").trim()
+  const clear = flags.none === true || flags.clear === true
+  if (!taskId) fail("missing-fields", "--task 必填")
+  if (!clear && !/^ses_[A-Za-z0-9]+$/.test(sessionId)) fail("bad-session", sessionId || "(空；清空请用 --none)")
+  const data = loadTasks()
+  const task = findTask(data, taskId)
+  if (clear) {
+    task.coordinator = ""
+    task.updatedAt = Date.now()
+    saveTasks(data)
+    ok({ task: taskId, coordinator: "" })
+    return
+  }
+  task.coordinator = sessionId
+  // 协调会话必须同时是成员，否则巡检时看不到它自己，面板也不显示「协调」标签。
+  task.members = Array.isArray(task.members) ? task.members : []
+  if (!task.members.some((m) => m.sessionId === sessionId)) {
+    const title = String(flags.title || "").trim() || "协调 · " + (task.title || taskId)
+    task.members.push({
+      sessionId,
+      title,
+      directory: String(flags.dir || task.progressDir || "").replace(/^~/, HOME),
+      role: "main"
+    })
+  }
+  task.updatedAt = Date.now()
+  saveTasks(data)
+  ok({ task: taskId, coordinator: sessionId, members: task.members.length })
 }
 
 function cmdTaskShow() {
@@ -584,6 +651,7 @@ function help() {
     "  taskhub repo-record --task <id> --repo <alias> --path <abs> --branch feature/<slug> [--base master] [--dry-run]",
     "  taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]",
     "  taskhub member-add --task <id> --session <ses_x> --title <t> [--role main|helper] [--dir <abs>]",
+    "  taskhub coordinator --task <id> --session <ses_x> [--title <t>] [--dir <abs>] | --none   # 设定/清空协调会话（自动补进成员）",
     "  taskhub task-show --task <id>",
     "  taskhub board-gen --task <id> | --all [--dry-run] [--site DIR]   # 从账本(tasks.json + HEAD/SUMMARY + buckets.json)生成看板 status.js 与 panel-data 行",
     "",
@@ -600,10 +668,18 @@ const table = {
   "repo-record": cmdRepoRecord,
   "session-create": cmdSessionCreate,
   "member-add": cmdMemberAdd,
+  "coordinator": cmdCoordinator,
   "task-show": cmdTaskShow,
   "board-gen": cmdBoardGen,
 }
 
 if (cmd === "help" || cmd === "--help" || cmd === "-h") help()
-else if (table[cmd]) table[cmd]()
-else fail("unknown-command", cmd)
+else if (table[cmd]) {
+  // 修复(2026-12-07)：createSession 改成异步（CLI 失败要回退 HTTP），这里必须 await，
+  // 否则 ok() 拿到的是 Promise，输出会变成 {}。
+  try {
+    await table[cmd]()
+  } catch (error) {
+    fail("command-failed", String((error && error.stack) || error))
+  }
+} else fail("unknown-command", cmd)

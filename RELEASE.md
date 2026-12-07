@@ -1,5 +1,17 @@
 # 发布材料（Task Hub）
 
+## Task Hub 1.9.12（2026-12-07）
+
+修掉「建任务时协调会话建不出来」的根因，并补两个面板入口。
+
+- **`taskhub` 建会话不再依赖 opencode CLI**：`findOpencode()` 找不到时返回 `null`（以前返回字符串 `"opencode"`，`shell:false` 下必然 `spawnSync ENOENT`，报错只有一句 `create-failed`）。新增回退：CLI 不可用或失败时，POST 到 OpenChamber 自己的 `http://127.0.0.1:<desktopLocalPort>/api/session`（端口读 `settings.json`），输出带 `via: "cli" | "http"`。两条通道都生成真实会话 id；都失败才报错，不伪造 id。
+- **新增 `taskhub coordinator`**：`--task <id> --session <ses>` 写 `coordinator` 并自动补进 `members`（role=main），`--none` 清空。以前没有任何命令能写这个字段，建任务失败后只能手改 `tasks.json`。
+- **`taskhub` 主分发改为 `await`**：异步命令若漏 await，`ok()` 会拿到 Promise 并输出 `{}`。
+- **执行基线可清除**：执行 → 基线行新增 `×` 按钮，三次点击确认（`×` → `确认 1/3` → `确认 2/3` → 执行），6 秒无操作自动复位。只把 `repo.baseline` 还原为初始占位，不动 members、不删会话、不碰目录；原绑在该 worktree 的成员自动归到「并行」。
+- **并行分组可移除**：并行行新增同款三次确认按钮，把该目录下的成员从本任务名册摘掉（会话本身保留在侧栏）。并行行由成员目录推导，名册里没人就不再画出。
+- **并行措辞修正**：并行与基线是平级关系，去掉「从基线拉出，做完合回基线」，改为「并行工作区，与基线平级，无隶属关系」。
+- **「待回答」标签可跳转**：任务卡只显示短文本（多人时带数量），悬停显示完整会话名，点击跳到正在等答案的会话（协调会话在等待列表里时优先跳它）；键盘 Enter / 空格同样可用。
+
 ## Task Hub 1.9.11（2026-12-05）
 
 移除对 OpenChamber 原生负责人（lead）的依赖，看板回到只读 Task Hub 账本。

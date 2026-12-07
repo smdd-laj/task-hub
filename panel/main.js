@@ -1797,6 +1797,12 @@ ${GUEST_UI_LOOK_CSS}`;
       addSession: "Add session",
       delete: "Delete",
       confirm: "Click again",
+      clearBase: "Clear baseline",
+      clearBaseHint: "Remove this execution baseline. Member sessions stay and move to Parallel.",
+      clearBaseArmed: (n) => "Confirm " + n + "/3",
+      clearBaseDone: "Baseline cleared",
+      removeGroup: "Remove group",
+      removeGroupHint: "Remove these sessions from this task's roster. The sessions themselves are kept in the sidebar.",
       progress: "Progress folder",
       copyPath: "Copy path",
       copyDone: "Path copied",
@@ -1815,6 +1821,7 @@ ${GUEST_UI_LOOK_CSS}`;
       statusRunning: "running",
       failed: "failed",
       unknown: "\u2014",
+      waitJumpHint: (list) => "Waiting for an answer \u2014 click to open the session:\n" + list,
       lastTurn: "last",
       done: "done",
       noFolder: "no folder",
@@ -1983,6 +1990,12 @@ ${GUEST_UI_LOOK_CSS}`;
       addSession: "\u52A0\u4F1A\u8BDD",
       delete: "\u5220\u9664",
       confirm: "\u518D\u70B9\u5220\u9664",
+      clearBase: "\u6E05\u9664\u57FA\u7EBF",
+      clearBaseHint: "\u6E05\u9664\u8FD9\u6761\u6267\u884C\u57FA\u7EBF\u3002\u6210\u5458\u4F1A\u8BDD\u4FDD\u7559\uFF0C\u5F52\u5230\u300C\u5E76\u884C\u300D\u3002",
+      clearBaseArmed: (n) => "\u786E\u8BA4 " + n + "/3",
+      clearBaseDone: "\u5DF2\u6E05\u9664\u57FA\u7EBF",
+      removeGroup: "\u79FB\u9664\u5206\u7EC4",
+      removeGroupHint: "\u628A\u8FD9\u4E9B\u4F1A\u8BDD\u4ECE\u672C\u4EFB\u52A1\u540D\u518C\u79FB\u9664\u3002\u4F1A\u8BDD\u672C\u8EAB\u4E0D\u5220\uFF0C\u4ECD\u7559\u5728\u4FA7\u680F\u3002",
       progress: "\u8FDB\u5EA6\u76EE\u5F55",
       copyPath: "\u590D\u5236\u8DEF\u5F84",
       copyDone: "\u8DEF\u5F84\u5DF2\u590D\u5236",
@@ -2001,6 +2014,7 @@ ${GUEST_UI_LOOK_CSS}`;
       statusRunning: "\u8FD0\u884C\u4E2D",
       failed: "\u5931\u8D25",
       unknown: "\u2014",
+      waitJumpHint: (list) => "\u5F85\u56DE\u7B54 \u2014 \u70B9\u51FB\u6253\u5F00\u4F1A\u8BDD\uFF1A\n" + list,
       lastTurn: "\u4E0A\u8F6E",
       done: "\u5B8C\u6210",
       noFolder: "\u65E0\u76EE\u5F55",
@@ -2611,14 +2625,23 @@ ${GUEST_UI_LOOK_CSS}`;
   function taskStatus(task) {
     let waiting = 0;
     let running = 0;
+    const waiters = [];
     for (const member of task.members || []) {
       const live = liveOf(member);
-      if (live && (live.activity === "waiting-permission" || live.activity === "waiting-question")) waiting++;
-      else if (stateOf(member) === "running" || stateOf(member) === "running-child") running++;
+      if (live && (live.activity === "waiting-permission" || live.activity === "waiting-question")) {
+        waiting++;
+        waiters.push(member);
+        continue;
+      }
+      if (stateOf(member) === "running" || stateOf(member) === "running-child") running++;
     }
-    if (waiting) return { kind: "wait", waiting, running };
-    if (running) return { kind: "run", waiting, running };
-    return { kind: "idle", waiting, running };
+    if (waiting) return { kind: "wait", waiting, running, waiters };
+    if (running) return { kind: "run", waiting, running, waiters };
+    return { kind: "idle", waiting, running, waiters };
+  }
+  function memberLabel(member) {
+    const live = liveOf(member);
+    return String(member.alias || live && live.title || member.title || member.sessionId.slice(-6));
   }
   function lastMsOf(member) {
     const svc = S.service.get(member.sessionId);
@@ -3105,8 +3128,28 @@ ${GUEST_UI_LOOK_CSS}`;
       meta.textContent = String((task.members || []).length);
       if (status.kind === "wait") {
         const waitTag = document.createElement("span");
-        waitTag.className = "tag wait";
-        waitTag.textContent = t("statusWaiting");
+        waitTag.className = "tag wait clickable";
+        waitTag.textContent = status.waiting > 1 ? t("statusWaiting") + " " + status.waiting : t("statusWaiting");
+        const names = (status.waiters || []).map(memberLabel);
+        waitTag.title = names.length ? t("waitJumpHint")(names.map((n) => "\xB7 " + n).join("\n")) : t("statusWaiting");
+        if (names.length) {
+          waitTag.setAttribute("role", "button");
+          waitTag.tabIndex = 0;
+          const go = (event) => {
+            event.stopPropagation();
+            const ids = (status.waiters || []).map((m) => m.sessionId);
+            const target = ids.find((id) => id === task.coordinator) || ids[0];
+            if (!target) return;
+            void gotoSession(target).catch((error) => toast(String(error && error.code || "ERR"), "error"));
+          };
+          waitTag.onclick = go;
+          waitTag.onkeydown = (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              go(event);
+            }
+          };
+        }
         item.appendChild(waitTag);
       }
       item.appendChild(col);
@@ -3781,7 +3824,7 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   function parallelPurpose(repo, dir) {
     const hit = (repo.parallels || []).find((row) => normPath(row.path) === normPath(dir));
-    return hit && hit.purpose || "\u4ECE\u57FA\u7EBF\u62C9\u51FA\uFF0C\u505A\u5B8C\u5408\u56DE\u57FA\u7EBF\u3002";
+    return hit && hit.purpose || "\u5E76\u884C\u5DE5\u4F5C\u533A\uFF0C\u4E0E\u57FA\u7EBF\u5E73\u7EA7\uFF0C\u65E0\u96B6\u5C5E\u5173\u7CFB\u3002";
   }
   function treeSlot(task, title, kind, members, note, foldKey, purpose, directory) {
     const slot = document.createElement("div");
@@ -3817,6 +3860,12 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     const dir = absoluteDir(directory || "");
     if (dir) head.appendChild(slotAdd(task, foldKey, title, dir));
+    if (String(foldKey || "").endsWith(":base") && String(title || "").trim() && String(title).trim() !== "\u672A\u6307\u5B9A") {
+      head.appendChild(slotClearBase(task, foldKey, title));
+    }
+    if (String(foldKey || "").includes(":par:")) {
+      head.appendChild(slotClearButton(foldKey, title, () => clearParallelGroup(task, foldKey), { label: t("removeGroup"), hint: t("removeGroupHint") }));
+    }
     slot.appendChild(head);
     if (S.newFor === foldKey) slot.appendChild(newSessionEditor(task, title, members));
     if (!open) return slot;
@@ -3865,6 +3914,77 @@ ${GUEST_UI_LOOK_CSS}`;
       void renderDetail();
     };
     return add;
+  }
+  function slotClearButton(foldKey, title, onConfirm, labels = {}) {
+    const key = "clear:" + foldKey;
+    if (!S.clearBase) S.clearBase = /* @__PURE__ */ new Map();
+    const armed = S.clearBase.get(key) || 0;
+    const label = labels.label || t("clearBase");
+    const hint = labels.hint || t("clearBaseHint");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn" + (armed ? " danger" : "");
+    btn.textContent = armed ? t("clearBaseArmed")(armed) : "\xD7";
+    btn.title = armed ? hint : label + " \xB7 " + title;
+    btn.onclick = (event) => {
+      event.stopPropagation();
+      if (armed < 2) {
+        S.clearBase.set(key, armed + 1);
+        clearTimeout(S.clearBaseTimer);
+        S.clearBaseTimer = setTimeout(() => {
+          S.clearBase.clear();
+          void renderDetail();
+        }, 6e3);
+        void renderDetail();
+        return;
+      }
+      S.clearBase.delete(key);
+      void onConfirm();
+    };
+    return btn;
+  }
+  function slotClearBase(task, foldKey, title) {
+    return slotClearButton(foldKey, title, () => clearBaseline(task, foldKey));
+  }
+  async function clearParallelGroup(task, foldKey) {
+    const body = String(foldKey || "").replace(/^tree:[^:]*:slot:/, "");
+    const at = body.indexOf(":par:");
+    if (at < 0) return;
+    const repoKey = body.slice(0, at);
+    const dir = body.slice(at + ":par:".length);
+    if (!repoKey || !dir) return;
+    const target = normPath(dir);
+    const before = (task.members || []).length;
+    task.members = (task.members || []).filter((member) => normPath(memberDir(member)) !== target);
+    const removed = before - task.members.length;
+    if (!removed) {
+      toast(t("ackStale"), "error");
+      return;
+    }
+    if (task.coordinator && !task.members.some((m) => m.sessionId === task.coordinator)) task.coordinator = null;
+    await persist(task);
+    toast(t("clearBaseDone"), "success");
+    render();
+  }
+  async function clearBaseline(task, foldKey) {
+    const trimmed = String(foldKey || "").replace(/:base$/, "");
+    const repoKey = trimmed.split(":").slice(3).join(":");
+    const repos = boardRepos(task);
+    if (!repos || !repoKey) return;
+    const repo = repos.find((item) => String(item.key) === repoKey) || repos.find((item) => trimmed.endsWith(":" + item.key));
+    if (!repo) {
+      toast(t("ackStale"), "error");
+      return;
+    }
+    repo.baseline = {
+      branch: "\u672A\u6307\u5B9A",
+      path: "",
+      note: "\u8FD9\u4EF6\u4EFB\u52A1\u8FD8\u6CA1\u6709\u6307\u5B9A\u57FA\u7EBF",
+      purpose: "\u8FD9\u4EF6\u4EFB\u52A1\u7684\u57FA\u7EBF\u8FD8\u6CA1\u5B9A\u3002\u65B0\u5206\u652F\u4ECE\u8FD9\u91CC\u62C9\uFF0C\u505A\u5B8C\u5408\u56DE\u8FD9\u91CC\u3002"
+    };
+    await persist(task);
+    toast(t("clearBaseDone"), "success");
+    render();
   }
   function arrangeBoard(task) {
     const repos = boardRepos(task);
@@ -4287,7 +4407,7 @@ ${GUEST_UI_LOOK_CSS}`;
         const extras = laid.parallel[repo.key];
         if (extras) {
           for (const [dir, members] of extras) {
-            execBody.appendChild(treeSlot(task, pathTail(dir), "\u5E76\u884C", members, "\u4ECE\u57FA\u7EBF\u62C9\u51FA\uFF0C\u505A\u5B8C\u5408\u56DE\u57FA\u7EBF", "tree:" + task.id + ":slot:" + repo.key + ":par:" + dir, parallelPurpose(repo, dir), dir));
+            execBody.appendChild(treeSlot(task, pathTail(dir), "\u5E76\u884C", members, "", "tree:" + task.id + ":slot:" + repo.key + ":par:" + dir, parallelPurpose(repo, dir), dir));
           }
         }
         body.appendChild(execBody);

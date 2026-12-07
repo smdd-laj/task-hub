@@ -1,6 +1,6 @@
 {
   "name": "task-hub",
-  "version": "1.9.11",
+  "version": "1.9.12",
   "private": true,
   "license": "MIT",
   "description": "One task, many agent sessions, one shared progress folder.",

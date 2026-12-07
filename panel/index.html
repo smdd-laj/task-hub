@@ -111,6 +111,10 @@
   .dot.idle { background: var(--line); }
   .item.mine { box-shadow: inset 3px 0 0 var(--accent); }
   .tag.wait { background: #d97706; color: #fff; }
+  /* 修复(2026-12-07)：待回答标签可点，跳转到正在等答案的会话。 */
+  .tag.clickable { cursor: pointer; }
+  .tag.clickable:hover { filter: brightness(1.08); }
+  .tag.clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   /* 「等你定 N」：巡检写的待你拍板计数，用警示色，和「待回答」的橙色标签区分开。 */
   .tag.needs { color: var(--warning-text, #b26a00); border: 1px solid var(--warning-text, #b26a00); background: color-mix(in srgb, var(--warning-text, #b26a00) 12%, transparent); font-weight: 600; }
   @keyframes statusPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }

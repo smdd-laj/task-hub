@@ -32,11 +32,14 @@ const DICT = {
     search: "Search tasks", sort: "Sort", manual: "Manual", name: "Name", members: "Sessions",
     none: "No tasks yet", noMatch: "No matching tasks", pick: "Pick a task on the left",
     you: "You", edit: "Edit", addSession: "Add session", delete: "Delete", confirm: "Click again",
+    clearBase: "Clear baseline", clearBaseHint: "Remove this execution baseline. Member sessions stay and move to Parallel.", clearBaseArmed: (n) => "Confirm " + n + "/3", clearBaseDone: "Baseline cleared",
+    removeGroup: "Remove group", removeGroupHint: "Remove these sessions from this task's roster. The sessions themselves are kept in the sidebar.",
     progress: "Progress folder", copyPath: "Copy path", copyDone: "Path copied",
     webBoard: "Web board", webBoardHint: "Open this task's page on the board site", urlCopied: "URL copied",
     external: "external", unreadable: "External folder: the panel records and copies the path but does not read its files.",
     readFail: "Cannot read folder", noFile: "not found",
     running: "running", runningChild: "subagent", waiting: "waiting for answer", idle: "idle", statusWaiting: "waiting", statusRunning: "running", failed: "failed", unknown: "—",
+    waitJumpHint: (list) => "Waiting for an answer — click to open the session:\n" + list,
     lastTurn: "last", done: "done", noFolder: "no folder",
     roleMain: "main", roleHelper: "helper", roleNone: "unset", actions: "Actions",
     setMain: "Make main", setHelper: "Make helper",
@@ -158,10 +161,13 @@ const DICT = {
     search: "搜索任务", sort: "排序", manual: "手动", name: "名称", members: "会话数",
     none: "还没有任务", noMatch: "没有匹配的任务", pick: "左边选一件任务",
     you: "你在里面", edit: "编辑", addSession: "加会话", delete: "删除", confirm: "再点删除",
+    clearBase: "清除基线", clearBaseHint: "清除这条执行基线。成员会话保留，归到「并行」。", clearBaseArmed: (n) => "确认 " + n + "/3", clearBaseDone: "已清除基线",
+    removeGroup: "移除分组", removeGroupHint: "把这些会话从本任务名册移除。会话本身不删，仍留在侧栏。",
     progress: "进度目录", copyPath: "复制路径", copyDone: "路径已复制",
     webBoard: "网页看板", webBoardHint: "在浏览器打开这件任务的看板页", urlCopied: "网址已复制",
     external: "外部", unreadable: "外部目录：面板只记录和复制路径，不读取里面的文件。", readFail: "读不到目录", noFile: "文件不存在",
     running: "运行中", runningChild: "子代理", waiting: "待回答", idle: "空闲", statusWaiting: "待回答", statusRunning: "运行中", failed: "失败", unknown: "—",
+    waitJumpHint: (list) => "待回答 — 点击打开会话：\n" + list,
     lastTurn: "上轮", done: "完成", noFolder: "无目录",
     roleMain: "主线", roleHelper: "辅助", roleNone: "未标", actions: "操作",
     setMain: "设为主线", setHelper: "设为辅助",
@@ -769,17 +775,29 @@ function stateOf(member) {
 }
 
 // 一件任务的状态：有人等回答 > 有人在跑 > 空闲。
+// 修复(2026-12-07)：wait 时带出「正在等的是哪些成员」，卡片标签悬停可看完整名字、点击直达。
 function taskStatus(task) {
   let waiting = 0
   let running = 0
+  const waiters = []
   for (const member of task.members || []) {
     const live = liveOf(member)
-    if (live && (live.activity === "waiting-permission" || live.activity === "waiting-question")) waiting++
-    else if (stateOf(member) === "running" || stateOf(member) === "running-child") running++
+    if (live && (live.activity === "waiting-permission" || live.activity === "waiting-question")) {
+      waiting++
+      waiters.push(member)
+      continue
+    }
+    if (stateOf(member) === "running" || stateOf(member) === "running-child") running++
   }
-  if (waiting) return { kind: "wait", waiting, running }
-  if (running) return { kind: "run", waiting, running }
-  return { kind: "idle", waiting, running }
+  if (waiting) return { kind: "wait", waiting, running, waiters }
+  if (running) return { kind: "run", waiting, running, waiters }
+  return { kind: "idle", waiting, running, waiters }
+}
+
+// 成员的显示名：面板名的来源顺序与成员行一致（alias > 宿主标题 > 名册标题 > 短 id）。
+function memberLabel(member) {
+  const live = liveOf(member)
+  return String(member.alias || (live && live.title) || member.title || member.sessionId.slice(-6))
 }
 
 function lastMsOf(member) {
@@ -1387,8 +1405,30 @@ function renderList() {
     meta.textContent = String((task.members || []).length)
     if (status.kind === "wait") {
       const waitTag = document.createElement("span")
-      waitTag.className = "tag wait"
-      waitTag.textContent = t("statusWaiting")
+      waitTag.className = "tag wait clickable"
+      // 短文本：只有一个就是「待回答」，多个带数量；完整名单放 title，悬停可见。
+      waitTag.textContent = status.waiting > 1 ? t("statusWaiting") + " " + status.waiting : t("statusWaiting")
+      const names = (status.waiters || []).map(memberLabel)
+      waitTag.title = names.length ? t("waitJumpHint")(names.map((n) => "\u00b7 " + n).join("\n")) : t("statusWaiting")
+      if (names.length) {
+        waitTag.setAttribute("role", "button")
+        waitTag.tabIndex = 0
+        const go = (event) => {
+          event.stopPropagation()
+          const ids = (status.waiters || []).map((m) => m.sessionId)
+          // 多个时优先跳协调会话（决策通常在那里），否则跳第一个等待者。
+          const target = ids.find((id) => id === task.coordinator) || ids[0]
+          if (!target) return
+          void gotoSession(target).catch((error) => toast(String((error && error.code) || "ERR"), "error"))
+        }
+        waitTag.onclick = go
+        waitTag.onkeydown = (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault()
+            go(event)
+          }
+        }
+      }
       item.appendChild(waitTag)
     }
     // 巡检的「等你定」徽章：需要你拍板，和会话在等回答是两回事，单独一个标签。
@@ -2123,7 +2163,8 @@ function repoTitle(repo) {
 
 function parallelPurpose(repo, dir) {
   const hit = (repo.parallels || []).find((row) => normPath(row.path) === normPath(dir))
-  return (hit && hit.purpose) || "从基线拉出，做完合回基线。"
+  // 修复(2026-12-07)：并行工作区与基线平级，不存在从属关系，不再用「从基线拉出」的措辞。
+  return (hit && hit.purpose) || "并行工作区，与基线平级，无隶属关系。"
 }
 
 function treeSlot(task, title, kind, members, note, foldKey, purpose, directory) {
@@ -2161,6 +2202,17 @@ function treeSlot(task, title, kind, members, note, foldKey, purpose, directory)
   }
   const dir = absoluteDir(directory || "")
   if (dir) head.appendChild(slotAdd(task, foldKey, title, dir))
+  // 修复(2026-12-05)：执行基线一旦写入就只有赋值路径，面板没有移除入口（用户实拍反馈）。
+  // 只有基线槽位（foldKey 以 :base 结尾）且确实已指定分支时才出现，三次点击确认后清空。
+  // 注意 kind 传的是中文标签「基线」，不能用它判断，必须看 foldKey。
+  if (String(foldKey || "").endsWith(":base") && String(title || "").trim() && String(title).trim() !== "未指定") {
+    head.appendChild(slotClearBase(task, foldKey, title))
+  }
+  // 修复(2026-12-07)：并行分组以前无法移除；它由成员目录推出，所以「移除」= 把该目录下的成员
+  // 从本任务名册摘掉（会话不删）。同样三次点击确认。
+  if (String(foldKey || "").includes(":par:")) {
+    head.appendChild(slotClearButton(foldKey, title, () => clearParallelGroup(task, foldKey), { label: t("removeGroup"), hint: t("removeGroupHint") }))
+  }
   slot.appendChild(head)
   if (S.newFor === foldKey) slot.appendChild(newSessionEditor(task, title, members))
   if (!open) return slot
@@ -2210,6 +2262,89 @@ function slotAdd(task, key, title, directory) {
     void renderDetail()
   }
   return add
+}
+
+// 清除基线 / 移除并行分组共用：三次点击确认（第 1、2 次只推进计数，第 3 次才执行）。
+// labels 决定按钮文案：默认是「清除基线」，并行分组传「移除分组」。
+function slotClearButton(foldKey, title, onConfirm, labels = {}) {
+  const key = "clear:" + foldKey
+  if (!S.clearBase) S.clearBase = new Map()
+  const armed = S.clearBase.get(key) || 0
+  const label = labels.label || t("clearBase")
+  const hint = labels.hint || t("clearBaseHint")
+  const btn = document.createElement("button")
+  btn.type = "button"
+  btn.className = "btn" + (armed ? " danger" : "")
+  btn.textContent = armed ? t("clearBaseArmed")(armed) : "\u00d7"
+  btn.title = armed ? hint : label + " \u00b7 " + title
+  btn.onclick = (event) => {
+    event.stopPropagation()
+    if (armed < 2) {
+      S.clearBase.set(key, armed + 1)
+      clearTimeout(S.clearBaseTimer)
+      S.clearBaseTimer = setTimeout(() => {
+        S.clearBase.clear()
+        void renderDetail()
+      }, 6000)
+      void renderDetail()
+      return
+    }
+    S.clearBase.delete(key)
+    void onConfirm()
+  }
+  return btn
+}
+
+// 清除执行基线：只把 repo.baseline 还原成初始占位；不动 members、不删会话、不碰 worktree 目录。
+function slotClearBase(task, foldKey, title) {
+  return slotClearButton(foldKey, title, () => clearBaseline(task, foldKey))
+}
+
+// 移除一个「并行」分组：把该目录下的成员从本任务名册移除（会话本身不删，仍在侧栏）。
+// 并行行是从成员目录推导出来的，名册里没人就不会再画出来。
+async function clearParallelGroup(task, foldKey) {
+  // foldKey 形如 tree:<taskId>:slot:<repoKey>:par:<dir>
+  const body = String(foldKey || "").replace(/^tree:[^:]*:slot:/, "")
+  const at = body.indexOf(":par:")
+  if (at < 0) return
+  const repoKey = body.slice(0, at)
+  const dir = body.slice(at + ":par:".length)
+  if (!repoKey || !dir) return
+  const target = normPath(dir)
+  const before = (task.members || []).length
+  task.members = (task.members || []).filter((member) => normPath(memberDir(member)) !== target)
+  const removed = before - task.members.length
+  if (!removed) {
+    toast(t("ackStale"), "error")
+    return
+  }
+  if (task.coordinator && !task.members.some((m) => m.sessionId === task.coordinator)) task.coordinator = null
+  await persist(task)
+  toast(t("clearBaseDone"), "success")
+  render()
+}
+
+async function clearBaseline(task, foldKey) {
+  // foldKey 形如 tree:<taskId>:slot:<repoKey>:base。repoKey 本身可能含冒号或点（如 jonglfow-micro），
+  // 所以按固定位置取：去掉尾部 :base，再切掉前 3 段（tree / taskId / slot）。
+  const trimmed = String(foldKey || "").replace(/:base$/, "")
+  const repoKey = trimmed.split(":").slice(3).join(":")
+  const repos = boardRepos(task)
+  if (!repos || !repoKey) return
+  const repo = repos.find((item) => String(item.key) === repoKey) || repos.find((item) => trimmed.endsWith(":" + item.key))
+  if (!repo) {
+    toast(t("ackStale"), "error")
+    return
+  }
+  repo.baseline = {
+    branch: "\u672a\u6307\u5b9a",
+    path: "",
+    note: "\u8fd9\u4ef6\u4efb\u52a1\u8fd8\u6ca1\u6709\u6307\u5b9a\u57fa\u7ebf",
+    purpose: "\u8fd9\u4ef6\u4efb\u52a1\u7684\u57fa\u7ebf\u8fd8\u6ca1\u5b9a\u3002\u65b0\u5206\u652f\u4ece\u8fd9\u91cc\u62c9\uff0c\u505a\u5b8c\u5408\u56de\u8fd9\u91cc\u3002"
+  }
+  await persist(task)
+  toast(t("clearBaseDone"), "success")
+  render()
 }
 
 function arrangeBoard(task) {
@@ -2658,7 +2793,7 @@ function renderBoard(task, box) {
       const extras = laid.parallel[repo.key]
       if (extras) {
         for (const [dir, members] of extras) {
-          execBody.appendChild(treeSlot(task, pathTail(dir), "并行", members, "从基线拉出，做完合回基线", "tree:" + task.id + ":slot:" + repo.key + ":par:" + dir, parallelPurpose(repo, dir), dir))
+          execBody.appendChild(treeSlot(task, pathTail(dir), "并行", members, "", "tree:" + task.id + ":slot:" + repo.key + ":par:" + dir, parallelPurpose(repo, dir), dir))
         }
       }
       body.appendChild(execBody)
