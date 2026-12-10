@@ -56,6 +56,9 @@ const DICT = {
     needsInline: "Waiting on you: ",
     needsMore: (n) => "(+" + n + " more)",
     needsPanelTitle: "Waiting on you",
+    activeBadge: "Active",
+    activeBadgeHint: (list) => "Active sessions \u2014 click to open:\n" + list,
+    activePanelTitle: "Active sessions",
     markDone: "Done",
     markCancel: "Cancel",
     ackDoneToast: "Marked done",
@@ -184,6 +187,9 @@ const DICT = {
     needsInline: "待你定：",
     needsMore: (n) => "（还有 " + n + " 条）",
     needsPanelTitle: "待你决定",
+    activeBadge: "活跃",
+    activeBadgeHint: (list) => "活跃会话 — 点击打开：\n" + list,
+    activePanelTitle: "活跃会话",
     markDone: "完成",
     markCancel: "取消",
     ackDoneToast: "已标记完成",
@@ -794,6 +800,19 @@ function taskStatus(task) {
   return { kind: "idle", waiting, running, waiters }
 }
 
+// 任务卡右侧「活跃」按钮的取数：当前真正在跑的成员（含自己在跑子代理的父会话）。
+// 协调会话不算活跃目标——它的入口是标题点击与「打开协调会话」，不混进这里的跳转。
+function activeMembers(task) {
+  const list = []
+  for (const member of task.members || []) {
+    const state = stateOf(member)
+    if (state !== "running" && state !== "running-child") continue
+    if (member.sessionId === task.coordinator) continue
+    list.push(member)
+  }
+  return list
+}
+
 // 成员的显示名：面板名的来源顺序与成员行一致（alias > 宿主标题 > 名册标题 > 短 id）。
 function memberLabel(member) {
   const live = liveOf(member)
@@ -1400,9 +1419,6 @@ function renderList() {
       col.appendChild(line)
     }
     col.appendChild(idTag)
-    const meta = document.createElement("span")
-    meta.className = "item-meta"
-    meta.textContent = String((task.members || []).length)
     if (status.kind === "wait") {
       const waitTag = document.createElement("span")
       waitTag.className = "tag wait clickable"
@@ -1456,8 +1472,36 @@ function renderList() {
       }
       item.appendChild(badge)
     }
-    // 2026-11-05：跳协调会话改为点标题，列表项不再放「协」按钮。
-    item.appendChild(meta)
+    // 修复(2026-12-10)：卡片右侧的成员数改成「活跃」按钮——数字看不出谁在跑，
+    // 换成能直接进会话的入口。会话名与状态留在展开后的成员行里。
+    const active = activeMembers(task)
+    if (active.length) {
+      const activeTag = document.createElement("span")
+      activeTag.className = "tag clickable"
+      activeTag.textContent = t("activeBadge")
+      activeTag.title = t("activeBadgeHint")(active.map((m) => "\u00b7 " + memberLabel(m)).join("\n"))
+      activeTag.setAttribute("role", "button")
+      activeTag.tabIndex = 0
+      activeTag.style.cursor = "pointer"
+      const go = (event) => {
+        event.stopPropagation()
+        if (active.length === 1) {
+          void gotoSession(active[0].sessionId, { keepPanel: false }).catch((error) =>
+            toast(String((error && error.code) || "ERR"), "error")
+          )
+          return
+        }
+        openActivePanel(task, active)
+      }
+      activeTag.onclick = go
+      activeTag.onkeydown = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault()
+          go(event)
+        }
+      }
+      item.appendChild(activeTag)
+    }
     item.onclick = () => {
       S.selected = task.id
       S.deleting = null
@@ -1548,6 +1592,68 @@ function openNeedsPanel(task, rows) {
     })
     note.appendChild(open)
   }
+  note.appendChild(button(t("close"), "", closePanel))
+  box.append(head, body, note)
+  mask.appendChild(box)
+  document.body.appendChild(mask)
+  mask.onclick = (event) => {
+    if (event.target === mask) closePanel()
+  }
+  const onKey = (event) => {
+    if (event.key === "Escape") closePanel()
+  }
+  document.addEventListener("keydown", onKey)
+}
+
+// 「活跃会话」面板：一件任务有多个会话在跑时列出来，点一行直接进那个会话。
+// 只在卡片按钮有多于一个活跃成员时打开；状态按点击时的 stateOf 取，不缓存。
+function openActivePanel(task, members) {
+  const mask = document.createElement("div")
+  mask.className = "reader-mask"
+  const box = document.createElement("div")
+  box.className = "reader"
+  box.style.width = "min(560px, 92vw)"
+  const head = document.createElement("div")
+  head.className = "reader-head"
+  const title = document.createElement("span")
+  title.className = "reader-name"
+  title.textContent = t("activePanelTitle") + " \u00b7 " + (task.title || task.id)
+  head.appendChild(title)
+  const body = document.createElement("div")
+  body.className = "reader-body"
+  const note = document.createElement("div")
+  note.className = "reader-note"
+  note.style.display = "flex"
+  note.style.gap = "8px"
+  note.style.justifyContent = "flex-end"
+  const closePanel = () => {
+    mask.remove()
+    document.removeEventListener("keydown", onKey)
+  }
+  members.forEach((member, i) => {
+    const line = document.createElement("div")
+    line.style.display = "flex"
+    line.style.alignItems = "center"
+    line.style.gap = "8px"
+    line.style.cursor = "pointer"
+    if (i > 0) line.style.marginTop = "6px"
+    const name = document.createElement("span")
+    name.style.flex = "1"
+    name.style.minWidth = "0"
+    name.textContent = memberLabel(member)
+    const state = document.createElement("span")
+    state.className = "tag"
+    state.textContent = stateOf(member) === "running-child" ? t("runningChild") : t("statusRunning")
+    line.append(name, state)
+    line.onclick = (event) => {
+      event.stopPropagation()
+      closePanel()
+      void gotoSession(member.sessionId, { keepPanel: false }).catch((error) =>
+        toast(String((error && error.code) || "ERR"), "error")
+      )
+    }
+    body.appendChild(line)
+  })
   note.appendChild(button(t("close"), "", closePanel))
   box.append(head, body, note)
   mask.appendChild(box)

@@ -1856,6 +1856,9 @@ ${GUEST_UI_LOOK_CSS}`;
       needsInline: "Waiting on you: ",
       needsMore: (n) => "(+" + n + " more)",
       needsPanelTitle: "Waiting on you",
+      activeBadge: "Active",
+      activeBadgeHint: (list) => "Active sessions \u2014 click to open:\n" + list,
+      activePanelTitle: "Active sessions",
       markDone: "Done",
       markCancel: "Cancel",
       ackDoneToast: "Marked done",
@@ -2049,6 +2052,9 @@ ${GUEST_UI_LOOK_CSS}`;
       needsInline: "\u5F85\u4F60\u5B9A\uFF1A",
       needsMore: (n) => "\uFF08\u8FD8\u6709 " + n + " \u6761\uFF09",
       needsPanelTitle: "\u5F85\u4F60\u51B3\u5B9A",
+      activeBadge: "\u6D3B\u8DC3",
+      activeBadgeHint: (list) => "\u6D3B\u8DC3\u4F1A\u8BDD \u2014 \u70B9\u51FB\u6253\u5F00\uFF1A\n" + list,
+      activePanelTitle: "\u6D3B\u8DC3\u4F1A\u8BDD",
       markDone: "\u5B8C\u6210",
       markCancel: "\u53D6\u6D88",
       ackDoneToast: "\u5DF2\u6807\u8BB0\u5B8C\u6210",
@@ -2639,6 +2645,16 @@ ${GUEST_UI_LOOK_CSS}`;
     if (running) return { kind: "run", waiting, running, waiters };
     return { kind: "idle", waiting, running, waiters };
   }
+  function activeMembers(task) {
+    const list = [];
+    for (const member of task.members || []) {
+      const state = stateOf(member);
+      if (state !== "running" && state !== "running-child") continue;
+      if (member.sessionId === task.coordinator) continue;
+      list.push(member);
+    }
+    return list;
+  }
   function memberLabel(member) {
     const live = liveOf(member);
     return String(member.alias || live && live.title || member.title || member.sessionId.slice(-6));
@@ -3123,9 +3139,6 @@ ${GUEST_UI_LOOK_CSS}`;
         col.appendChild(line);
       }
       col.appendChild(idTag);
-      const meta = document.createElement("span");
-      meta.className = "item-meta";
-      meta.textContent = String((task.members || []).length);
       if (status.kind === "wait") {
         const waitTag = document.createElement("span");
         waitTag.className = "tag wait clickable";
@@ -3176,7 +3189,34 @@ ${GUEST_UI_LOOK_CSS}`;
         }
         item.appendChild(badge);
       }
-      item.appendChild(meta);
+      const active2 = activeMembers(task);
+      if (active2.length) {
+        const activeTag = document.createElement("span");
+        activeTag.className = "tag clickable";
+        activeTag.textContent = t("activeBadge");
+        activeTag.title = t("activeBadgeHint")(active2.map((m) => "\xB7 " + memberLabel(m)).join("\n"));
+        activeTag.setAttribute("role", "button");
+        activeTag.tabIndex = 0;
+        activeTag.style.cursor = "pointer";
+        const go = (event) => {
+          event.stopPropagation();
+          if (active2.length === 1) {
+            void gotoSession(active2[0].sessionId, { keepPanel: false }).catch(
+              (error) => toast(String(error && error.code || "ERR"), "error")
+            );
+            return;
+          }
+          openActivePanel(task, active2);
+        };
+        activeTag.onclick = go;
+        activeTag.onkeydown = (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            go(event);
+          }
+        };
+        item.appendChild(activeTag);
+      }
       item.onclick = () => {
         S.selected = task.id;
         S.deleting = null;
@@ -3263,6 +3303,65 @@ ${GUEST_UI_LOOK_CSS}`;
       });
       note.appendChild(open);
     }
+    note.appendChild(button2(t("close"), "", closePanel));
+    box.append(head, body, note);
+    mask.appendChild(box);
+    document.body.appendChild(mask);
+    mask.onclick = (event) => {
+      if (event.target === mask) closePanel();
+    };
+    const onKey = (event) => {
+      if (event.key === "Escape") closePanel();
+    };
+    document.addEventListener("keydown", onKey);
+  }
+  function openActivePanel(task, members) {
+    const mask = document.createElement("div");
+    mask.className = "reader-mask";
+    const box = document.createElement("div");
+    box.className = "reader";
+    box.style.width = "min(560px, 92vw)";
+    const head = document.createElement("div");
+    head.className = "reader-head";
+    const title = document.createElement("span");
+    title.className = "reader-name";
+    title.textContent = t("activePanelTitle") + " \xB7 " + (task.title || task.id);
+    head.appendChild(title);
+    const body = document.createElement("div");
+    body.className = "reader-body";
+    const note = document.createElement("div");
+    note.className = "reader-note";
+    note.style.display = "flex";
+    note.style.gap = "8px";
+    note.style.justifyContent = "flex-end";
+    const closePanel = () => {
+      mask.remove();
+      document.removeEventListener("keydown", onKey);
+    };
+    members.forEach((member, i) => {
+      const line = document.createElement("div");
+      line.style.display = "flex";
+      line.style.alignItems = "center";
+      line.style.gap = "8px";
+      line.style.cursor = "pointer";
+      if (i > 0) line.style.marginTop = "6px";
+      const name = document.createElement("span");
+      name.style.flex = "1";
+      name.style.minWidth = "0";
+      name.textContent = memberLabel(member);
+      const state = document.createElement("span");
+      state.className = "tag";
+      state.textContent = stateOf(member) === "running-child" ? t("runningChild") : t("statusRunning");
+      line.append(name, state);
+      line.onclick = (event) => {
+        event.stopPropagation();
+        closePanel();
+        void gotoSession(member.sessionId, { keepPanel: false }).catch(
+          (error) => toast(String(error && error.code || "ERR"), "error")
+        );
+      };
+      body.appendChild(line);
+    });
     note.appendChild(button2(t("close"), "", closePanel));
     box.append(head, body, note);
     mask.appendChild(box);
