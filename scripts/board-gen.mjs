@@ -312,6 +312,96 @@ function reposToLanes(repos) {
   return lanes;
 }
 
+/** 归一化目录：统一斜杠、大小写与尾斜杠，供 tasks.json 成员目录和 worktree 路径比较。 */
+function normDir(value) {
+  return String(value || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+/** 找出 tasks.json 成员中目录等于指定 worktree 的成员。 */
+function membersAt(task, dir) {
+  const key = normDir(dir);
+  if (!key) return [];
+  return (task && Array.isArray(task.members) ? task.members : []).filter(
+    (m) => normDir(m && m.directory) === key
+  );
+}
+
+/** buckets.lanes 按 sessionId 建索引，回退时保留原来的 steps / goal / note。 */
+function laneMapBySession(buckets) {
+  const map = new Map();
+  for (const lane of (buckets && Array.isArray(buckets.lanes) ? buckets.lanes : [])) {
+    if (lane && lane.sessionId) map.set(lane.sessionId, lane);
+  }
+  return map;
+}
+
+/** 把任务成员转换成 reposToLanes 需要的 seat，并沿用 bucket lane 的进度字段。 */
+function seatFromMember(member, lane) {
+  return {
+    role: (member && member.role) || "main",
+    sessionId: member.sessionId || "",
+    sessionName: (lane && lane.sessionName) || (member && (member.alias || member.title)) || "未命名",
+    goal: (lane && lane.goal) || "",
+    note: (lane && lane.note) || "",
+    steps: lane && Array.isArray(lane.steps) ? lane.steps : []
+  };
+}
+
+/** tasks.json 的 board.repos 是 App 面板用的；网页 status.js 在 buckets.repos 缺失时回退到这里。 */
+function reposFromTaskBoard(task, buckets) {
+  const board = task && task.board && Array.isArray(task.board.repos) ? task.board.repos : null;
+  if (!board || !board.length) return null;
+  const lanes = laneMapBySession(buckets);
+  return board.map((repo) => {
+    const longLived = (repo.longLived || []).map((seat) => {
+      const candidates = membersAt(task, seat.path || seat.worktree);
+      const member = candidates.find((m) => m && m.role === "main") || candidates[0];
+      const lane = member ? lanes.get(member.sessionId) : null;
+      let out = {
+        kind: seat.kind || "",
+        branch: seat.branch || "",
+        worktree: seat.path || seat.worktree || "",
+        note: (lane && lane.note) || seat.note || seat.purpose || ""
+      };
+      if (member) out = Object.assign(out, seatFromMember(member, lane));
+      return out;
+    });
+    const execution = [];
+    const baseline = repo.baseline || {};
+    if (baseline.branch) {
+      const sessions = membersAt(task, baseline.path).map((m) => seatFromMember(m, lanes.get(m.sessionId)));
+      execution.push({
+        branch: baseline.branch,
+        baseline: (repo.base || "").replace(/^origin\//, "") || "",
+        worktree: baseline.path || "",
+        sessions
+      });
+    }
+    return {
+      key: repo.key || "",
+      name: repo.name || repo.key || "",
+      longLived,
+      execution
+    };
+  });
+}
+
+/** 回退时按 sessionId 反查仓库 key，用于给 buckets.lanes 补页面分组所需的 repo 字段。 */
+function repoKeyBySession(repos) {
+  const map = new Map();
+  for (const repo of repos || []) {
+    for (const line of repo.execution || []) {
+      for (const seat of line.sessions || []) {
+        if (seat && seat.sessionId) map.set(seat.sessionId, repo.key);
+      }
+    }
+    for (const seat of repo.longLived || []) {
+      if (seat && seat.sessionId) map.set(seat.sessionId, repo.key);
+    }
+  }
+  return map;
+}
+
 function labelForDir(dir) {
   const s = String(dir || "").toLowerCase();
   const map = [
@@ -377,7 +467,9 @@ function buildStatus(task, { buckets, head, genAt, panelRow }) {
   const statusText = head.status || (buckets && buckets.headline) || task.goal || "";
   const headline = statusText.length > 700 ? statusText.slice(0, 700) + "…" : statusText;
 
-  const hasRepos = !!(buckets && Array.isArray(buckets.repos) && buckets.repos.length);
+  const bucketRepos = buckets && Array.isArray(buckets.repos) && buckets.repos.length ? buckets.repos : null;
+  const repoSource = bucketRepos || reposFromTaskBoard(task, buckets);
+  const hasRepos = !!(repoSource && repoSource.length);
   const out = {
     version: hasRepos ? 3 : buckets && buckets.version === 3 ? 3 : 2,
     guide: false,
@@ -391,8 +483,29 @@ function buildStatus(task, { buckets, head, genAt, panelRow }) {
   };
 
   if (hasRepos) {
-    out.repos = buckets.repos; // 原样保留三级分组数据
-    out.lanes = reposToLanes(buckets.repos); // 渲染层按 repo 收成三级
+    out.repos = repoSource;
+    if (bucketRepos) {
+      out.lanes = reposToLanes(repoSource); // 原样保留 buckets.repos 的三级分组行为
+    } else {
+      // 修复(2026-12-10)：buckets.repos 缺失时回退 tasks.json board.repos；保留 buckets.lanes 的步骤，
+      // 但每条 lane 都补 repo 键，否则站点 renderLanes() 会把已分组的线再画一遍。
+      const repoOfSession = repoKeyBySession(repoSource);
+      const fallbackRepo = (repoSource[0] && repoSource[0].key) || "";
+      const lanes = (buckets && Array.isArray(buckets.lanes) ? buckets.lanes : []).map((lane) => {
+        const copy = Object.assign({}, lane);
+        if (!copy.repo && copy.sessionId && repoOfSession.has(copy.sessionId)) copy.repo = repoOfSession.get(copy.sessionId);
+        if (!copy.repo) copy.repo = fallbackRepo;
+        return copy;
+      });
+      const seen = new Set(lanes.map((lane) => lane.sessionId).filter(Boolean));
+      for (const lane of reposToLanes(repoSource)) {
+        if (!seen.has(lane.sessionId)) {
+          lanes.push(lane);
+          seen.add(lane.sessionId);
+        }
+      }
+      out.lanes = lanes;
+    }
   } else if (buckets && Array.isArray(buckets.lanes) && buckets.lanes.length) {
     out.lanes = buckets.lanes;
   } else if (!buckets) {

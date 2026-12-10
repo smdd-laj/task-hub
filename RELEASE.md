@@ -1,5 +1,12 @@
 # 发布材料（Task Hub）
 
+## Task Hub 1.9.13（2026-12-10）
+
+网页看板生成器在任务缺少 `buckets.repos` 时回退读取 `tasks.json` 的 `board.repos`，不再只依赖 `buckets.json`；已有 `buckets.repos` 的任务行为不变。
+
+- **`scripts/board-gen.mjs`**：新增 `tasks.json.board.repos` → `status.js.repos` 的回退映射，把任务成员按目录映射为长期四格与执行会话；回退 lane 补 `repo` 分组键，避免站点 `renderLanes()` 重复渲染。
+- **已知限制**：站点 `board/task-board.js` 的 `LANE_LONG` 仍只静态覆盖 `jonglfow-micro` / `cashier`，其余仓库的长期四格需要前端另改；App 面板直接读 `tasks.json.board.repos`，不受影响。
+
 ## Task Hub 1.9.12（2026-12-07）
 
 修掉「建任务时协调会话建不出来」的根因，并补两个面板入口。
