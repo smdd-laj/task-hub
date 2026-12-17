@@ -26,7 +26,7 @@ npm link          # 或 npm install -g .
 taskhub help
 ```
 
-`taskhub` 是给协调会话用的受控命令：建任务、加项目、建 worktree、建会话、加成员。它只写 `~/.task-hub/`，不碰业务仓库。
+`taskhub` 是给协调会话用的受控命令：建任务、加项目、建 worktree、建会话、加成员。它只写 `~/.task-hub/`，不碰业务仓库。另有无副作用的只读命令 `list` / `check` / `doctor`。
 
 ## 3. 登记仓库
 
@@ -75,7 +75,7 @@ taskhub task-create --title "示例：把 X 接进来" --goal "做完什么" --a
 
 ```
 cashier
-  长期     主检出 / test / develop / release
+  主检出   master
   执行     未指定
   会话     协调 · 示例：把 X 接进来
 ```
@@ -96,6 +96,16 @@ taskhub board-add --task task-xxxxxx --repo micro
 ```
 
 它会读 `tasks.json`、`HEAD.md`、`SUMMARY.md` 和各会话的 progress，把成员分成在跑 / 可推进 / 等你定 / 已完成，只对可推进的发一条短催办，再把有出处的结论写回 `SUMMARY.md`。
+
+随时可跑的只读检查（不写文件、不 fetch、不切分支）：
+
+```bash
+taskhub list --active
+taskhub check --task task-xxxxxx
+taskhub doctor
+```
+
+`list` 列任务摘要；`check` 核对某件任务各仓主检出 / 基线 / 并行的 git 状态与成员归属；`doctor` 做全局体检（预算、孤儿目录、悬空路径、缺 base、buckets 残留 `repos` 等）。
 
 ## 7. 把仓库地址丢给 AI
 

@@ -12,7 +12,7 @@ const KEY_SELECTED = "taskhub.selected"
 const AUTO_KEY = "taskhub.auto"
 const AUTO_MS = 1500
 const NEEDS_KEY = "taskhub.needsonly"
-// 每件任务在站点上的固定地址是 <站点根>/task-<id>/，面板只拼这一处前缀，别散落各按钮。
+// 每件任务的看板详情地址是 <站点根>/board/#task-<id>（总览在 /board/），面板只拼这一处前缀，别散落各按钮。
 const BOARD_SITE = "http://www.liaojieagentwork.com:11239"
 // 巡检桶文件与 HEAD 卡点行都是「任务目录里的产物」，列表刷新很勤（1.5s），
 // 每件任务 10 秒内只读一次，避免每帧发 IO。
@@ -34,10 +34,15 @@ const DICT = {
     you: "You", edit: "Edit", addSession: "Add session", delete: "Delete", confirm: "Click again",
     clearBase: "Clear baseline", clearBaseHint: "Remove this execution baseline. Member sessions stay and move to Parallel.", clearBaseArmed: (n) => "Confirm " + n + "/3", clearBaseDone: "Baseline cleared",
     removeGroup: "Remove group", removeGroupHint: "Remove these sessions from this task's roster. The sessions themselves are kept in the sidebar.",
+    execEmpty: "No execution worktree yet. Set a baseline branch or open a session in a worktree.",
     progress: "Progress folder", copyPath: "Copy path", copyDone: "Path copied",
-    webBoard: "Web board", webBoardHint: "Open this task's page on the board site", urlCopied: "URL copied",
+    webBoard: "Web board", webBoardHint: "Open this task's detail in the board overview", urlCopied: "URL copied",
     external: "external", unreadable: "External folder: the panel records and copies the path but does not read its files.",
     readFail: "Cannot read folder", noFile: "not found",
+    tasksUnreadable: "Cannot read the task roster; loading stopped so it is not overwritten",
+    saveFailed: "Saving the task roster failed:",
+    taskTooLarge: "This task is too large to save (limit 60000 characters); shorten its notes or member list",
+    orderBad: "The roster changed elsewhere; the new order was not saved",
     running: "running", runningChild: "subagent", waiting: "waiting for answer", idle: "idle", statusWaiting: "waiting", statusRunning: "running", failed: "failed", unknown: "—",
     waitJumpHint: (list) => "Waiting for an answer — click to open the session:\n" + list,
     lastTurn: "last", done: "done", noFolder: "no folder",
@@ -91,13 +96,13 @@ const DICT = {
     converge: "Tidy",
     folders: "Folders",
     fileRole: (name) => {
-      if (name === "HEAD.md") return "Current state: where things stand, overwritten every round";
-      if (name === "SUMMARY.md") return "Timeline of settled conclusions";
-      if (name === "RUNBOOK.md") return "How to run it: environment, start, release, build, verify, pitfalls";
-      if (name === "DECISIONS.md") return "Long-lived decisions: why it is built this way";
-      if (name.startsWith("progress/")) return "Each session's own process log, one file per session";
-      if (name.startsWith("deliverables/")) return "Finished deliverables: test package, design, DMS draft, checklists";
-      if (name.startsWith("archive/")) return "Archived history, read only";
+      if (name === "HEAD.md") return "Current state: where things stand, overwritten every round (required)";
+      if (name === "SUMMARY.md") return "Timeline of settled conclusions (required)";
+      if (name === "RUNBOOK.md") return "How to run it: environment, start, release, build, verify, pitfalls (optional)";
+      if (name === "DECISIONS.md") return "Long-lived decisions: why it is built this way (optional)";
+      if (name.startsWith("progress/")) return "Each session's own process log, one file per session (required)";
+      if (name.startsWith("deliverables/")) return "Finished deliverables: test package, design, DMS draft, checklists (optional)";
+      if (name.startsWith("archive/")) return "Archived history, read only (optional)";
       return "";
     },
     convergeHint: (who) => "Ask " + who + " to shrink this file",
@@ -114,14 +119,14 @@ const DICT = {
       "For task \"" + title + "\" add helper sessions for the worktree of \"" + member + "\". Read " + dir + " first. " +
       "Keep each worktree to at most three sessions: one main line plus up to two helpers for small jobs such as reading code, checking a fact, or a quick question. " +
       "If that worktree has no helper yet, create one with session.create in the same directory, give it a title naming the worktree and the purpose, and send one short first message: task name, progress folder, its own progress-<last 6 of its id>.md, and what to do. " +
-      "Register it in tasks.json members with role: \"helper\" and log it in that worktree's .dispatch.json. If it already has three, say which ones to merge or close instead. Start every message with your own role (main or helper).",
+      "Register it in tasks.json members with role: \"helper\" and log it in ~/.task-hub/state/dispatch/<task-id>.json. If it already has three, say which ones to merge or close instead. Start every message with your own role (main or helper).",
     settle: "Collect and tidy",
     settleQueued: "Switched to the coordinator, the tidy-up brief is in its chat box",
     settlePrompt: (title, dir) =>
       "Tidy task \"" + title + "\" now, following rules/task-collab.md section 8, and report only after all four steps.\n\n" +
-      "1. Summarize: read " + dir + "/HEAD.md, SUMMARY.md, RUNBOOK.md and the recently changed progress-*.md; overwrite HEAD.md with the current state (<=40 lines: state / doing / blocked / next / sources). Do not append.\n" +
-      "2. Archive SUMMARY.md yourself when it exceeds 300 lines. For a progress-<id>.md over 400 lines, tell the session that owns it to compress and archive its own file; never rewrite another session's progress. Before archiving, lift reusable operating knowledge into RUNBOOK.md across seven buckets: deployment chain (repo to branch to pipeline to domain, rollback point), environment, git (baseline, worktree, merge order, conflicts), simulator or device runs, build, verification, pitfalls.\n" +
-      "3. Tidy: move finished deliverables scattered in the task folder (test package, design, DMS draft, config change log, checklists, pending replies, message drafts) into " + dir + "/deliverables/. Move only what is clearly a deliverable; list the uncertain ones for me. Delete nothing.\n" +
+      "1. Summarize: read " + dir + "/HEAD.md and SUMMARY.md, plus RUNBOOK.md and the recently changed progress-*.md when present; overwrite HEAD.md with the current state (<=40 lines: state / doing / blocked / next / sources). Do not append.\n" +
+      "2. Archive SUMMARY.md yourself when it exceeds 300 lines. For a progress-<id>.md over 400 lines, tell the session that owns it to compress and archive its own file; never rewrite another session's progress. Before archiving, lift reusable operating knowledge into RUNBOOK.md (create it when needed) across seven buckets: deployment chain (repo to branch to pipeline to domain, rollback point), environment, git (baseline, worktree, merge order, conflicts), simulator or device runs, build, verification, pitfalls.\n" +
+      "3. Tidy: move finished deliverables scattered in the task folder (test package, design, DMS draft, config change log, checklists, pending replies, message drafts) into " + dir + "/deliverables/ (create it when needed). Move only what is clearly a deliverable; list the uncertain ones for me. Delete nothing.\n" +
       "4. Report: one line on which files changed, how many lines were archived, and HEAD in three sentences; list anything that needs my decision separately.\n\n" +
       "Credentials: write where they live, never their value. Do not touch business code, do not commit, push or merge.",
     patrol: "Run a patrol",
@@ -138,7 +143,7 @@ const DICT = {
     phaseEmpty: "Nothing on this tab",
     phaseMoved: "Moved",
     patrolPrompt: (title, dir) =>
-      "Run one patrol round for task \"" + title + "\" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and " + dir + ", then HEAD.md, SUMMARY.md, RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with 【回话】 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ before you report. Report every member as \"name + full session id\". At the end of this round overwrite " + dir + "/buckets.json with {\"version\":1,\"updatedAt\":<ms>,\"counts\":{\"running\":n,\"canAdvance\":n,\"needsUser\":n,\"done\":n},\"needsUser\":[{\"title\":\"one line on what waits on me\"}]} so the panel can show it without opening the task; needsUser must list exactly what you are asking me. Before overwriting " + dir + "/buckets.json, read the existing file and keep its \"resolved\" array; do not list any needsUser entry whose title matches a resolved entry from the last 7 days, unless fresh evidence shows it is still unresolved (then note it in the title as \"previously marked, but ...\").",
+      "Run one patrol round for task \"" + title + "\" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and " + dir + ", then HEAD.md, SUMMARY.md, and when present RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with 【回话】 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ (create it if needed) before you report. Report every member as \"name + full session id\". At the end of this round overwrite " + dir + "/patrol.json with {\"version\":1,\"updatedAt\":<ms>,\"counts\":{\"running\":n,\"canAdvance\":n,\"needsUser\":n,\"done\":n},\"needsUser\":[{\"title\":\"one line on what waits on me\"}]} so the panel can show it without opening the task; needsUser must list exactly what you are asking me. Before overwriting " + dir + "/patrol.json, read the existing file and keep its \"resolved\" array; do not list any needsUser entry whose title matches a resolved entry from the last 7 days, unless fresh evidence shows it is still unresolved (then note it in the title as \"previously marked, but ...\"). Never overwrite or edit " + dir + "/buckets.json: it is the board-gen input (lanes progress); patrol counts go only to patrol.json.",
     summarize: "Ask coordinator", summaryQueued: "Switched to the coordinator, prompt is in its chat box",
     summaryPrompt: (title, dir) =>
       "Summarize task \"" + title + "\" now. Read " + dir + "/SUMMARY.md and every progress-*.md, then answer in six parts: 1) one-line status, 2) done, 3) in progress, 4) blocked / waiting on whom, 5) pitfalls hit so far with where they live, 6) next three actions. Append settled conclusions to SUMMARY.md with their source; leave open items in the progress files.",
@@ -166,9 +171,14 @@ const DICT = {
     you: "你在里面", edit: "编辑", addSession: "加会话", delete: "删除", confirm: "再点删除",
     clearBase: "清除基线", clearBaseHint: "清除这条执行基线。成员会话保留，归到「并行」。", clearBaseArmed: (n) => "确认 " + n + "/3", clearBaseDone: "已清除基线",
     removeGroup: "移除分组", removeGroupHint: "把这些会话从本任务名册移除。会话本身不删，仍留在侧栏。",
+    execEmpty: "还没建执行目录。先指定基线分支，或在某个 worktree 里开会话。",
     progress: "进度目录", copyPath: "复制路径", copyDone: "路径已复制",
-    webBoard: "网页看板", webBoardHint: "在浏览器打开这件任务的看板页", urlCopied: "网址已复制",
+    webBoard: "网页看板", webBoardHint: "在浏览器打开这件任务的看板详情页（/board/#task-<id>）", urlCopied: "网址已复制",
     external: "外部", unreadable: "外部目录：面板只记录和复制路径，不读取里面的文件。", readFail: "读不到目录", noFile: "文件不存在",
+    tasksUnreadable: "名册读取失败，已停止加载以免覆盖",
+    saveFailed: "保存名册失败：",
+    taskTooLarge: "这件任务太大，无法保存（上限 60000 字符），请精简说明或成员",
+    orderBad: "名册已在别处改动，这次的排序没有保存",
     running: "运行中", runningChild: "子代理", waiting: "待回答", idle: "空闲", statusWaiting: "待回答", statusRunning: "运行中", failed: "失败", unknown: "—",
     waitJumpHint: (list) => "待回答 — 点击打开会话：\n" + list,
     lastTurn: "上轮", done: "完成", noFolder: "无目录",
@@ -222,13 +232,13 @@ const DICT = {
     converge: "收",
     folders: "目录",
     fileRole: (name) => {
-      if (name === "HEAD.md") return "当前状态：现在到哪了，每轮覆盖写";
-      if (name === "SUMMARY.md") return "已定结论的时间线";
-      if (name === "RUNBOOK.md") return "怎么让它跑起来：环境、启动、发布、构建、验证、坑";
-      if (name === "DECISIONS.md") return "长期口径：为什么这么定";
-      if (name.startsWith("progress/")) return "各会话的过程日志，一个会话一份";
-      if (name.startsWith("deliverables/")) return "成品：提测资料、方案、工单草稿、清单";
-      if (name.startsWith("archive/")) return "历史原文，只读";
+      if (name === "HEAD.md") return "当前状态：现在到哪了，每轮覆盖写（必需）";
+      if (name === "SUMMARY.md") return "已定结论的时间线（必需）";
+      if (name === "RUNBOOK.md") return "怎么让它跑起来：环境、启动、发布、构建、验证、坑（可选）";
+      if (name === "DECISIONS.md") return "长期口径：为什么这么定（可选）";
+      if (name.startsWith("progress/")) return "各会话的过程日志，一个会话一份（必需）";
+      if (name.startsWith("deliverables/")) return "成品：提测资料、方案、工单草稿、清单（可选）";
+      if (name.startsWith("archive/")) return "历史原文，只读（可选）";
       return "";
     },
     convergeHint: (who) => "让" + who + "收敛这个文件",
@@ -245,15 +255,15 @@ const DICT = {
       "针对任务「" + title + "」，给「" + member + "」所在的 worktree 补充辅助会话。先读 " + dir + "。" +
       "每个 worktree 最多三个会话：一个主线推进会话，另有至多两个辅助会话，专门做查代码、核事实、小问询这类小活。" +
       "如果那个 worktree 还没有辅助会话，用 session.create 在它的同目录建一个：标题写明 worktree 名和用途；首条消息只写四样——任务名、进度目录、它自己的 progress-<id后6位>.md、要它做什么。" +
-      "建完写进 tasks.json 的 members，带 role: \"helper\"，并在该 worktree 的 .dispatch.json 记一行。已经满三个的，说明哪些该合并或结束，不要再加。" +
+      "建完写进 tasks.json 的 members，带 role: \"helper\"，并在 ~/.task-hub/state/dispatch/<task-id>.json 记一行。已经满三个的，说明哪些该合并或结束，不要再加。" +
       "你发出的每条消息第一行写明自己的角色（主线或辅助）。",
     settle: "让协调收拢",
     settleQueued: "已切到协调会话，收拢指令在它的输入框里",
     settlePrompt: (title, dir) =>
       "现在对任务「" + title + "」做一次收拢，按 rules/task-collab.md 第八节执行，四步做完再回报。\n\n" +
-      "1. 汇总：读 " + dir + "/HEAD.md、SUMMARY.md、RUNBOOK.md 和最近变化的 progress-*.md，把 HEAD.md 覆盖写成当前状态（≤160 行：状态 / 正在做 / 卡在哪 / 下一步 / 出处），不追加。\n" +
-      "2. 归档：SUMMARY.md 超过 300 行由你归档；某份 progress-<id>.md 超过 400 行的，通知写它的那个会话自己压缩归档，你不代改别人的 progress。归档前把可复用的操作知识提到 RUNBOOK.md，按七类扫：部署链条（仓→分支→流水线→域名，回滚点）、环境、git（基线/worktree/合并顺序/冲突）、模拟运行（模拟器/APK/设备号/登录）、构建、验证、踩坑。\n" +
-      "3. 整理：把散在任务目录里的成品（提测资料、方案、DMS 工单草稿、配置变更记录、清单、待发回复、沟通文本）移进 " + dir + "/deliverables/；只移动明确是成品的，拿不准的列出来问我，不删任何文件。\n" +
+      "1. 汇总：读 " + dir + "/HEAD.md、SUMMARY.md，有则读 RUNBOOK.md 和最近变化的 progress-*.md，把 HEAD.md 覆盖写成当前状态（≤160 行：状态 / 正在做 / 卡在哪 / 下一步 / 出处），不追加。\n" +
+      "2. 归档：SUMMARY.md 超过 300 行由你归档；某份 progress-<id>.md 超过 400 行的，通知写它的那个会话自己压缩归档，你不代改别人的 progress。归档前把可复用的操作知识提到 RUNBOOK.md（按需新建），按七类扫：部署链条（仓→分支→流水线→域名，回滚点）、环境、git（基线/worktree/合并顺序/冲突）、模拟运行（模拟器/APK/设备号/登录）、构建、验证、踩坑。\n" +
+      "3. 整理：把散在任务目录里的成品（提测资料、方案、DMS 工单草稿、配置变更记录、清单、待发回复、沟通文本）移进 " + dir + "/deliverables/（按需新建）；只移动明确是成品的，拿不准的列出来问我，不删任何文件。\n" +
       "4. 回报：一行说清改了哪些文件、归档了多少行、HEAD 现在的三句话；需要我拍板的单独列。\n\n" +
       "凭据只写位置不写值；不要动业务代码，不要提交、推送、合并。",
     patrol: "让协调巡检",
@@ -270,7 +280,7 @@ const DICT = {
     phaseEmpty: "这个页签里还没有任务",
     phaseMoved: "已归到这个页签",
     patrolPrompt: (title, dir) =>
-      "现在按信箱调度跑一轮巡检任务「" + title + "」。先读 C:\\Users\\HUAWEI\\.task-hub\\tasks.json 和 " + dir + "，再读 HEAD.md / SUMMARY.md / RUNBOOK.md / DECISIONS.md，以及本轮有变化的 progress 的最后三段。对每个成员分在跑 / 可推进 / 等你定 / 已完成；只给可推进的发一条四段式消息（新信息 / 一个可验收动作 / 停止条件 / 写回路径，带【回话】和 returnResult）；有出处的结论写进 SUMMARY.md；命中硬边界（生产改动、删数据、合并 master 或 release、对外发消息）才问我，口径与实现选择按记录自己定并写明依据。顺手把散落在目录里的成品移进 deliverables/。成员一律报「名称 + 完整 session id」。本轮收尾把四桶计数与等你定清单覆盖写到 " + dir + "/buckets.json，形如 {\"version\":1,\"updatedAt\":<毫秒>,\"counts\":{\"running\":0,\"canAdvance\":0,\"needsUser\":0,\"done\":0},\"needsUser\":[{\"title\":\"一句话卡点\"}]}，面板靠它不用点开就能看到；needsUser 只列你确实在问我的事。覆盖写 " + dir + "/buckets.json 前先读现有文件，保留它的 \"resolved\" 数组；needsUser 里凡与近 7 天 resolved 条目同标题的，不再列入，除非有新的证据表明仍未解决（那就在标题里注明「上次已标记，但…」）。",
+      "现在按信箱调度跑一轮巡检任务「" + title + "」。先读 C:\\Users\\HUAWEI\\.task-hub\\tasks.json 和 " + dir + "，再读 HEAD.md / SUMMARY.md，有则读 RUNBOOK.md / DECISIONS.md，以及本轮有变化的 progress 的最后三段。对每个成员分在跑 / 可推进 / 等你定 / 已完成；只给可推进的发一条四段式消息（新信息 / 一个可验收动作 / 停止条件 / 写回路径，带【回话】和 returnResult）；有出处的结论写进 SUMMARY.md；命中硬边界（生产改动、删数据、合并 master 或 release、对外发消息）才问我，口径与实现选择按记录自己定并写明依据。顺手把散落在目录里的成品移进 deliverables/（按需新建）。成员一律报「名称 + 完整 session id」。本轮收尾把四桶计数与等你定清单覆盖写到 " + dir + "/patrol.json，形如 {\"version\":1,\"updatedAt\":<毫秒>,\"counts\":{\"running\":0,\"canAdvance\":0,\"needsUser\":0,\"done\":0},\"needsUser\":[{\"title\":\"一句话卡点\"}]}，面板靠它不用点开就能看到；needsUser 只列你确实在问我的事。覆盖写 " + dir + "/patrol.json 前先读现有文件，保留它的 \"resolved\" 数组；needsUser 里凡与近 7 天 resolved 条目同标题的，不再列入，除非有新的证据表明仍未解决（那就在标题里注明「上次已标记，但…」）。不要去改 " + dir + "/buckets.json：它是看板生成器的输入（lanes 进度），巡检计数只写 patrol.json。",
     summarize: "让协调总结", summaryQueued: "已切到协调会话，提示词在它的输入框里",
     summaryPrompt: (title, dir) =>
       "现在总结任务「" + title + "」。先读 " + dir + "/SUMMARY.md 和所有 progress-*.md，然后按六段回答：1) 一句话现状 2) 已完成 3) 进行中 4) 卡住的地方与在等谁 5) 已经踩过的坑及各自位置 6) 接下来三步。把已定的结论带出处追加进 SUMMARY.md，未定的留在各 progress 文件里。",
@@ -378,10 +388,15 @@ async function writeJson(path, value) {
 
 /* ---------------- patrol buckets + head blocker ---------------- */
 
-// 巡检会话每轮收尾覆盖写 <progressDir>/buckets.json；面板只读，不自己判四桶。
-// 文件不存在、字段缺、类型不对都当没有：卡片不显示徽章，不报错。
-function parseBuckets(value) {
+// 巡检会话每轮收尾覆盖写 <progressDir>/patrol.json；面板只读，不自己判四桶。
+// 修复(2026-12-16)：buckets.json 是 board-gen 的输入（version 2/3，含 lanes），两套 schema 撞名；
+// 巡检计数改放 patrol.json；旧 version 1 的 buckets.json 仍兼容读取，但看板格式的 buckets.json 一律不当巡检计数、也不写回。
+function isBoardBuckets(value) {
+  return !!value && typeof value === "object" && (value.version === 2 || value.version === 3 || Array.isArray(value.lanes))
+}
+function parseBuckets(value, sourceFile) {
   if (!value || typeof value !== "object") return null
+  if (isBoardBuckets(value)) return null
   const raw = value.counts && typeof value.counts === "object" ? value.counts : {}
   const num = (v) => {
     const n = Number(v)
@@ -401,7 +416,8 @@ function parseBuckets(value) {
       needsUser,
       done: num(raw.done)
     },
-    needsUser: items
+    needsUser: items,
+    file: sourceFile || ""
   }
 }
 
@@ -464,12 +480,14 @@ async function loadSide(force) {
     // 修复(2026-11-27)：取路径统一成正斜杠，反斜杠路径会让 host.readFile 报 BAD_PATH。
     const dir = String(task.progressDir || "").replace(/\\/g, "/").replace(/\/+$/, "")
     const found = await Promise.all([
+      readJson(dir + "/patrol.json", null),
       readJson(dir + "/buckets.json", null),
       host.readFile(dir + "/HEAD.md").then((file) => String((file && file.content) || "")).catch(() => "")
     ])
-    const parsed = parseBuckets(found[0])
+    // 修复(2026-12-16)：巡检计数只认 patrol.json（新）或旧 version 1 的 buckets.json；看板格式 buckets.json 不当作计数。
+    const parsed = parseBuckets(found[0], "patrol.json") || parseBuckets(found[1], "buckets.json")
     if (parsed) buckets.set(task.id, parsed)
-    const line = headBlocked(found[1])
+    const line = headBlocked(found[2])
     if (line) heads.set(task.id, line)
   }))
   S.buckets = buckets
@@ -508,17 +526,103 @@ async function readSettings() {
   return { progressRoot: root }
 }
 
+/* 修复(2026-12-10)：名册读失败曾被当成空名册，回写时把整份 tasks.json 覆盖掉。
+   只有「文件不存在」算空名册；其余读错、解析失败、结构不对一律抛出，让调用方停手。 */
+function tasksUnreadableError(detail) {
+  const error = new Error("tasks.json unreadable: " + detail)
+  error.code = "tasks-unreadable"
+  return error
+}
+
+function fileMissing(error) {
+  const code = String((error && (error.code || error.name)) || "").toLowerCase()
+  const message = String((error && error.message) || error || "").toLowerCase()
+  if (code === "enoent" || code === "not_found") return true
+  return ["not found", "no such file", "无法找到", "文件不存在", "不存在"].some((hint) => message.includes(hint))
+}
+
 async function readTasks() {
-  const value = await readJson(FILE_TASKS, { version: 1, tasks: [] })
-  const list = Array.isArray(value.tasks) ? value.tasks : []
-  return list.filter((task) => task && typeof task.id === "string").map((task) => {
+  let content = ""
+  try {
+    const res = await host.readFile(FILE_TASKS)
+    content = res && typeof res.content === "string" ? res.content : ""
+  } catch (error) {
+    if (fileMissing(error)) return []
+    throw tasksUnreadableError(String((error && (error.code || error.message)) || error))
+  }
+  let value = null
+  try {
+    value = JSON.parse(content)
+  } catch {
+    throw tasksUnreadableError("parse")
+  }
+  if (!value || !Array.isArray(value.tasks)) throw tasksUnreadableError("shape")
+  return value.tasks.filter((task) => task && typeof task.id === "string").map((task) => {
     if (!Array.isArray(task.members)) task.members = []
     return task
   })
 }
 
-async function writeTasks(list) {
-  await writeJson(FILE_TASKS, { version: 1, tasks: list })
+/* 写名册只走服务：服务端负责读校验、当日备份与按 op 合并后原子替换，面板不再自己覆盖文件。
+   宿主的 service-request 只收字符串 body（≤64,000 字符），整册 compact 后已超限，
+   所以一次只发一条任务、一次删除或一份顺序；写请求串行，避免同一面板里后点先落。 */
+let rosterWriteChain = Promise.resolve()
+
+function rosterError(code, detail) {
+  const error = new Error("tasks/save " + code + (detail ? " " + detail : ""))
+  error.code = code
+  return error
+}
+
+async function sendRosterWrite(op) {
+  if (typeof host.serviceRequest !== "function") throw rosterError("no-service-api")
+  const body = JSON.stringify(op)
+  // 宿主上限 64,000；留 4,000 给 envelope，超了当场说清楚，别等宿主报 HOST_REJECTED。
+  if (body.length > 60000) throw rosterError("task-too-large", String(body.length))
+  const res = await withTimeout(
+    host.serviceRequest({ method: "POST", path: "/tasks/save", body }),
+    15000,
+    "tasks/save"
+  )
+  const text = typeof res?.body === "string" ? res.body : ""
+  let data = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    data = null
+  }
+  if (res && res.status >= 200 && res.status < 300 && data && data.ok === true) return
+  throw rosterError(String((data && data.error) || "write-failed"))
+}
+
+function writeTasks(op) {
+  const run = rosterWriteChain.then(() => sendRosterWrite(op))
+  rosterWriteChain = run.then(
+    () => {},
+    () => {}
+  )
+  return run
+}
+
+/* 写失败后以磁盘为准：把内存名册换回服务端那份，别让界面停在假成功上。 */
+async function reloadRoster() {
+  const list = await readTasks()
+  S.ids = list.map((task) => task.id)
+  S.tasks = new Map(list.map((task) => [task.id, task]))
+}
+
+async function failRoster(error) {
+  const code = String((error && error.code) || "ERR")
+  let message = t("saveFailed") + " " + code
+  if (code === "task-too-large") message = t("taskTooLarge")
+  if (code === "bad-order" || code === "count-shrink") message = t("orderBad")
+  toast(message, "error")
+  try {
+    await reloadRoster()
+    render()
+  } catch (reloadError) {
+    if (String((reloadError && reloadError.code) || "") === "tasks-unreadable") toast(t("tasksUnreadable"), "error")
+  }
 }
 
 /* ---------------- progress folder ---------------- */
@@ -650,7 +754,6 @@ function watchedDirs() {
     for (const repo of (task.board && task.board.repos) || []) {
       add(repo.root)
       if (repo.baseline) add(repo.baseline.path)
-      for (const slot of repo.longLived || []) add(slot.path)
       for (const row of repo.parallels || []) add(row.path)
     }
   }
@@ -969,7 +1072,7 @@ async function startHostSession(task, dir, title, text) {
     projectId: located.project.id,
     navigation: "preserve"
   }
-  // 主检出直接建。长期目录和工作区分支都要带 existing worktree，
+  // 主检出直接建。执行 worktree 和基线目录都要带 existing worktree，
   // 宿主才把会话挂到侧栏里这个目录下。不带的话侧栏只在主检出里找，点不开。
   if (located.worktree) payload.worktree = { kind: "existing", directory: absoluteDir(located.worktree) }
   if (text) payload.text = text
@@ -1180,7 +1283,10 @@ async function loadAll(force = false) {
     tickStates()
     if (!hadLive) void renderDetail()
   } catch (error) {
-    el("status").textContent = (error && error.code) || "ERR"
+    const code = String((error && error.code) || "ERR")
+    el("status").textContent = code
+    // 读不明白就停在原地：清空内存里的名册等于给下一次保存铺好覆盖的路。
+    if (code === "tasks-unreadable") toast(t("tasksUnreadable"), "error")
     void panelTiming("load error " + String((error && error.message) || error))
   }
 }
@@ -1189,15 +1295,29 @@ async function persist(task) {
   task.updatedAt = Date.now()
   if (!S.ids.includes(task.id)) S.ids.push(task.id)
   S.tasks.set(task.id, task)
-  await writeTasks(S.ids.map((id) => S.tasks.get(id)).filter(Boolean))
+  try {
+    await writeTasks({ op: "upsert", task })
+  } catch (error) {
+    await failRoster(error)
+    throw error
+  }
 }
 
 async function removeTask(id) {
   const task = S.tasks.get(id)
   const archived = task ? await archiveTaskDir(task) : { error: "no-task" }
+  const beforeIds = S.ids.slice()
   S.ids = S.ids.filter((x) => x !== id)
   S.tasks.delete(id)
-  await writeTasks(S.ids.map((taskId) => S.tasks.get(taskId)).filter(Boolean))
+  // 删任务是唯一允许名册变短的一次写：服务端按 remove 显式处理，不走整册的 count-shrink。
+  try {
+    await writeTasks({ op: "remove", id })
+  } catch (error) {
+    S.ids = beforeIds
+    if (task) S.tasks.set(id, task)
+    await failRoster(error)
+    return
+  }
   if (S.selected === id) S.selected = null
   if (task) {
     toast(
@@ -1255,7 +1375,7 @@ function visibleTasks() {
   const text = S.query.trim().toLowerCase()
   let list = S.ids.map((id) => S.tasks.get(id)).filter(Boolean)
   list = list.filter((task) => taskPhase(task) === (S.phase || "active"))
-  // 「只看等你定」按上一轮巡检的 buckets.json 过滤，没过巡检的任务一律隐藏。
+  // 「只看等你定」按上一轮巡检的 patrol.json（或旧 version 1 buckets.json）过滤，没过巡检的任务一律隐藏。
   if (S.needsOnly) list = list.filter((task) => needsCount(task) > 0)
   if (text) list = list.filter((task) => String(task.title || "").toLowerCase().includes(text))
   if (S.sort === "name") list.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")))
@@ -1667,12 +1787,22 @@ function openActivePanel(task, members) {
   document.addEventListener("keydown", onKey)
 }
 
-// 「等你定」单条手动处理：把一条待定项标记完成或取消，写回 buckets.json 并同步面板。
-// 协调会话下一轮巡检读 buckets.json 时保留它的 resolved 数组，近 7 天已处理的同标题条目不再重复列。
+// 「等你定」单条手动处理：把一条待定项标记完成或取消，写回 patrol.json（旧 version 1 buckets.json 也兼容）并同步面板。
+// 协调会话下一轮巡检读同一份文件时保留它的 resolved 数组，近 7 天已处理的同标题条目不再重复列。
+// 修复(2026-12-16)：绝不写回 version 2/3 的 buckets.json（board-gen 输入），否则会冲掉 lanes。
 async function ackNeedsItem(task, rowTitle, action) {
   const dir = String(task.progressDir || "").replace(/\\/g, "/").replace(/\/+$/, "")
-  const cur = await readJson(dir + "/buckets.json", null)
-  if (!cur || !Array.isArray(cur.needsUser)) {
+  const patrol = await readJson(dir + "/patrol.json", null)
+  let cur = patrol && Array.isArray(patrol.needsUser) && !isBoardBuckets(patrol) ? patrol : null
+  let targetFile = "patrol.json"
+  if (!cur) {
+    const legacy = await readJson(dir + "/buckets.json", null)
+    if (legacy && !isBoardBuckets(legacy) && Array.isArray(legacy.needsUser)) {
+      cur = legacy
+      targetFile = "buckets.json"
+    }
+  }
+  if (!cur) {
     toast(t("ackStale"), "error")
     return
   }
@@ -1702,8 +1832,8 @@ async function ackNeedsItem(task, rowTitle, action) {
   cur.counts = counts
   cur.resolved = resolved
   cur.updatedAt = Date.now()
-  await writeJson(dir + "/buckets.json", cur)
-  const parsed = parseBuckets(cur)
+  await writeJson(dir + "/" + targetFile, cur)
+  const parsed = parseBuckets(cur, targetFile)
   S.buckets.set(task.id, parsed)
   const remaining = parsed ? parsed.needsUser : []
   for (const node of document.querySelectorAll(".reader-mask")) node.remove()
@@ -2267,10 +2397,29 @@ function repoTitle(repo) {
   return labels[repo.key] || labels[normPath(repo.root)] || repo.name || repo.key || ""
 }
 
+// 修复(2026-12-11)：基线与并行 worktree 平级，不再单独占一层。repo.baseline 一直是常驻占位对象，
+// 只有 branch 写成真分支才算「已指定」；未指定时渲染、折叠键、归位槽位一律按不存在处理。
+function baselineDeclared(repo) {
+  const branch = String((repo && repo.baseline && repo.baseline.branch) || "").trim()
+  return Boolean(branch) && branch !== "未指定"
+}
+
 function parallelPurpose(repo, dir) {
   const hit = (repo.parallels || []).find((row) => normPath(row.path) === normPath(dir))
   // 修复(2026-12-07)：并行工作区与基线平级，不存在从属关系，不再用「从基线拉出」的措辞。
   return (hit && hit.purpose) || "并行工作区，与基线平级，无隶属关系。"
+}
+
+/* 修复(2026-12-11)：创建记录型 note（「已建：<全路径>（base …，HEAD …）」）曾被原样铺在基线下，
+   与行上的分支名、路径重复，用户实拍反馈「放在这里怪怪的」。这类不再占一行，只在行尾留一个 ⓘ
+   悬停看原文；用途型 note（「主检出只读」「本地建不出 release…」）照常显示。 */
+const CREATED_NOTE = /^(?:已建|已创建|已经建好|新建)[:：]/
+const HARD_PATH = /(?:^|[\s，,：:（(])[A-Za-z]:[\\/]/
+function splitNote(note) {
+  const text = String(note || "").trim()
+  if (!text) return { shown: "", hidden: "" }
+  if (CREATED_NOTE.test(text) || HARD_PATH.test(text)) return { shown: "", hidden: text }
+  return { shown: text, hidden: "" }
 }
 
 function treeSlot(task, title, kind, members, note, foldKey, purpose, directory) {
@@ -2297,6 +2446,15 @@ function treeSlot(task, title, kind, members, note, foldKey, purpose, directory)
     fold.appendChild(tag)
   }
   fold.onclick = () => treeToggle(foldKey)
+  const noteInfo = splitNote(note)
+  // 创建记录不占行，行尾留 ⓘ，悬停看「路径 + base + HEAD」原文。
+  if (noteInfo.hidden) {
+    const mark = document.createElement("span")
+    mark.className = "tree-note-mark"
+    mark.textContent = "\u24d8"
+    mark.title = noteInfo.hidden
+    fold.appendChild(mark)
+  }
   head.appendChild(fold)
   // 修复(2026-12-02)：槽位行漏画状态汇总，有会话在跑却不显示运行中
   if (members.length) {
@@ -2309,7 +2467,8 @@ function treeSlot(task, title, kind, members, note, foldKey, purpose, directory)
   const dir = absoluteDir(directory || "")
   if (dir) head.appendChild(slotAdd(task, foldKey, title, dir))
   // 修复(2026-12-05)：执行基线一旦写入就只有赋值路径，面板没有移除入口（用户实拍反馈）。
-  // 只有基线槽位（foldKey 以 :base 结尾）且确实已指定分支时才出现，三次点击确认后清空。
+  // 只有基线行（foldKey 以 :base 结尾）且确实已指定分支时才出现，三次点击确认后清空。
+  // 修复(2026-12-11)：基线行改成与并行 worktree 同级、未指定时不再渲染，本判断保留作防御。
   // 注意 kind 传的是中文标签「基线」，不能用它判断，必须看 foldKey。
   if (String(foldKey || "").endsWith(":base") && String(title || "").trim() && String(title).trim() !== "未指定") {
     head.appendChild(slotClearBase(task, foldKey, title))
@@ -2322,10 +2481,10 @@ function treeSlot(task, title, kind, members, note, foldKey, purpose, directory)
   slot.appendChild(head)
   if (S.newFor === foldKey) slot.appendChild(newSessionEditor(task, title, members))
   if (!open) return slot
-  if (note) {
+  if (noteInfo.shown) {
     const line = document.createElement("div")
     line.className = "tree-note"
-    line.textContent = note
+    line.textContent = noteInfo.shown
     slot.appendChild(line)
   }
   if (!members.length) {
@@ -2457,15 +2616,11 @@ function arrangeBoard(task) {
   const repos = boardRepos(task)
   const slots = []
   repos.forEach((repo) => {
-    ;(repo.longLived || []).forEach((slot, index) => {
-      slots.push({ repo: repo.key, kind: "long", index, path: slot.path || "" })
-    })
-    if (repo.baseline) slots.push({ repo: repo.key, kind: "base", index: 0, path: repo.baseline.path || "" })
-  })
-  const tails = {}
-  slots.forEach((slot) => {
-    const tail = pathTail(slot.path)
-    if (tail) tails[tail] = (tails[tail] || 0) + 1
+    // 2026-12-16：长期四格取消，每仓只留主检出（root + base）一格。
+    const root = String(repo.root || "").trim()
+    if (root) slots.push({ repo: repo.key, kind: "long", index: 0, path: root, main: true })
+    // 修复(2026-12-11)：未指定基线不再占槽位，基线与并行 worktree 同级；归位规则本身不变。
+    if (baselineDeclared(repo)) slots.push({ repo: repo.key, kind: "base", index: 0, path: repo.baseline.path || "" })
   })
   const used = new Set()
   const top = []
@@ -2496,19 +2651,18 @@ function arrangeBoard(task) {
   for (const member of task.members || []) {
     if (used.has(member)) continue
     const dir = normPath(memberDir(member))
-    if (!dir || dir.includes("/") || tails[dir] !== 1) continue
-    const hit = slots.find((slot) => pathTail(slot.path) === dir)
-    if (hit) put(hit, member)
-  }
-  for (const member of task.members || []) {
-    if (used.has(member)) continue
-    const dir = normPath(memberDir(member))
     if (!dir.includes("/")) continue
     const repo = repos.find((item) => {
       const root = normPath(item.root)
       return root && (dir === root || dir.startsWith(root + "/") || dir.startsWith(root + "--worktrees/"))
     })
     if (!repo) continue
+    const root = normPath(repo.root)
+    const tail = pathTail(dir)
+    const legacyLong = (tail === "test" || tail === "develop" || tail === "release") &&
+      (dir.startsWith(root + "--worktrees/") || dir.startsWith(root + "/.worktrees/")) &&
+      !(repo.parallels || []).some((row) => normPath(row.path) === dir)
+    if (legacyLong) continue
     if (!parallel[repo.key]) parallel[repo.key] = new Map()
     if (!parallel[repo.key].has(dir)) parallel[repo.key].set(dir, [])
     parallel[repo.key].get(dir).push(member)
@@ -2546,10 +2700,9 @@ function executionFoldKeys(task) {
     keys.push("tree:" + task.id + ":repo:" + repo.key)
     keys.push("tree:" + task.id + ":long:" + repo.key)
     keys.push("tree:" + task.id + ":exec:" + repo.key)
-    ;(repo.longLived || []).forEach((_, index) => {
-      keys.push("tree:" + task.id + ":slot:" + repo.key + ":long:" + index)
-    })
-    keys.push("tree:" + task.id + ":slot:" + repo.key + ":base")
+    if (String(repo.root || "").trim()) keys.push("tree:" + task.id + ":slot:" + repo.key + ":long:0")
+    // 修复(2026-12-11)：基线行未指定时不渲染，折叠键也只在已指定时入列，与渲染保持一致。
+    if (baselineDeclared(repo)) keys.push("tree:" + task.id + ":slot:" + repo.key + ":base")
     const extras = laid.parallel[repo.key]
     if (extras) {
       for (const dir of extras.keys()) keys.push("tree:" + task.id + ":slot:" + repo.key + ":par:" + dir)
@@ -2574,9 +2727,9 @@ function toggleExecution(task) {
 function repoExecKeys(task, repo, laid) {
   const keys = [
     "tree:" + task.id + ":repo:" + repo.key,
-    "tree:" + task.id + ":exec:" + repo.key,
-    "tree:" + task.id + ":slot:" + repo.key + ":base"
+    "tree:" + task.id + ":exec:" + repo.key
   ]
+  if (baselineDeclared(repo)) keys.push("tree:" + task.id + ":slot:" + repo.key + ":base")
   const extras = laid.parallel[repo.key]
   if (extras) {
     for (const dir of extras.keys()) keys.push("tree:" + task.id + ":slot:" + repo.key + ":par:" + dir)
@@ -2640,9 +2793,7 @@ function repoBar(task, repo, laid, repoOpen) {
 function folderMembers(laid, repo, which) {
   const list = []
   if (which !== "exec") {
-    ;(repo.longLived || []).forEach((_, index) => {
-      for (const member of laid.placed[repo.key + ":long:" + index] || []) list.push(member)
-    })
+    for (const member of laid.placed[repo.key + ":long:0"] || []) list.push(member)
   }
   if (which !== "long") {
     for (const member of laid.placed[repo.key + ":base:0"] || []) list.push(member)
@@ -2680,40 +2831,14 @@ function repoActivitySig(task, laid) {
   return repos.map((repo) => repoRank(placed, repo)).join(",")
 }
 
-function siblingWorktree(root, name) {
-  const norm = String(root || "").replace(/\\/g, "/").replace(/\/+$/, "")
-  const slash = norm.lastIndexOf("/")
-  if (slash < 0) return ""
-  return norm.slice(0, slash) + "/" + norm.slice(slash + 1) + "--worktrees/" + name
-}
-
-/* 长期四格跟已有任务同一套：主检出用仓库基线，test / develop / release 写在仓库旁边的长期目录。
-   不建 worktree。微服务的 release 本地建不出，路径留空并写明原因。 */
+/* 2026-12-16：长期四格取消，每仓只记主检出（root + base）、执行基线与并行 worktree；不建 worktree。 */
 function boardEntry(repo) {
   const root = String(repo.path || "").replace(/\\/g, "/")
-  const base = repo.base || "master"
-  const micro = repo.alias === "jonglfow-micro"
-  const slot = (kind, branch, path, purpose, note) => ({
-    kind, branch, path: path || "", note: note || "", purpose
-  })
   return {
     key: repo.alias,
     name: repo.label || repo.alias,
     root,
-    longLived: [
-      slot("main", base, root, "主检出只读。不在这里改代码，也不切分支。", "主检出只读"),
-      slot("test", "test", siblingWorktree(root, "test"), "长期测试目录。合进 test 只能在这个目录里做。目录还没建时不会自动创建。"),
-      slot("develop", "develop", siblingWorktree(root, "develop"), "长期开发目录。合进 develop 只能在这个目录里做。目录还没建时不会自动创建。"),
-      slot(
-        "release",
-        "release",
-        micro ? "" : siblingWorktree(root, "release"),
-        micro
-          ? "本地建不出 release 检出，因为 refs/heads/release 和已有的 release/* 撞名。合 release 走云效 MR。"
-          : "长期预发目录。合进 release 只能在这个目录里做。目录还没建时不会自动创建。",
-        micro ? "本地建不出：refs/heads/release 与 release/* 冲突。合 release 走云效 MR。" : ""
-      )
-    ],
+    base: repo.base || "master",
     baseline: {
       branch: "未指定",
       path: "",
@@ -2875,16 +3000,20 @@ function renderBoard(task, box) {
     body.className = "tree-body"
     const longKey = "tree:" + task.id + ":long:" + repo.key
     const longOpen = treeOpen(longKey, false)
-    body.appendChild(treeButton("长期", longKey, longOpen, "sub long", folderMembers(laid, repo, "long")))
+    body.appendChild(treeButton("主检出", longKey, longOpen, "sub long", folderMembers(laid, repo, "long")))
     if (longOpen) {
       const longBody = document.createElement("div")
       longBody.className = "tree-body"
-      ;(repo.longLived || []).forEach((slot, index) => {
-        const names = { main: "主检出", test: "test", develop: "develop", release: "release" }
-        const title = (names[slot.kind] || slot.kind || "") + " " + (slot.branch || "")
-        const members = laid.placed[repo.key + ":long:" + index] || []
-        longBody.appendChild(treeSlot(task, title.trim(), "", members, slot.note || "", "tree:" + task.id + ":slot:" + repo.key + ":long:" + index, slot.purpose || slot.note || "长期目录。这个位置不随这件任务删除。", slot.path))
-      })
+      const root = String(repo.root || "").trim()
+      if (root) {
+        const members = laid.placed[repo.key + ":long:0"] || []
+        longBody.appendChild(treeSlot(task, repo.base || "master", "主检出", members, "主检出只读。合长期分支时临时 detached，合完切回主分支。", "tree:" + task.id + ":slot:" + repo.key + ":long:0", "主检出只读。不在这里改代码。", root))
+      } else {
+        const empty = document.createElement("div")
+        empty.className = "tree-empty"
+        empty.textContent = t("execEmpty")
+        longBody.appendChild(empty)
+      }
       body.appendChild(longBody)
     }
     const execKey = "tree:" + task.id + ":exec:" + repo.key
@@ -2893,14 +3022,27 @@ function renderBoard(task, box) {
     if (execOpen) {
       const execBody = document.createElement("div")
       execBody.className = "tree-body"
-      const baseline = repo.baseline || { branch: "未指定", path: "", note: "这件任务还没有指定基线" }
-      const baseMembers = laid.placed[repo.key + ":base:0"] || []
-      execBody.appendChild(treeSlot(task, baseline.branch || "未指定", "基线", baseMembers, baseline.note || "", "tree:" + task.id + ":slot:" + repo.key + ":base", baseline.purpose || "这件任务的基线。新分支从这里拉，做完合回这里。", baseline.path))
+      // 修复(2026-12-11)：执行区不再有「基线 / 并行」两层，已指定的基线就是一个与并行同级的 worktree 行；
+      // 未指定基线时连占位行也不画，整组没有 worktree 时给一行灰字，避免展开后空白。
+      let execRows = 0
+      if (baselineDeclared(repo)) {
+        const baseline = repo.baseline
+        const baseMembers = laid.placed[repo.key + ":base:0"] || []
+        execBody.appendChild(treeSlot(task, baseline.branch, "基线", baseMembers, baseline.note || "", "tree:" + task.id + ":slot:" + repo.key + ":base", baseline.purpose || "这件任务的基线。新分支从这里拉，做完合回这里。", baseline.path))
+        execRows += 1
+      }
       const extras = laid.parallel[repo.key]
       if (extras) {
         for (const [dir, members] of extras) {
           execBody.appendChild(treeSlot(task, pathTail(dir), "并行", members, "", "tree:" + task.id + ":slot:" + repo.key + ":par:" + dir, parallelPurpose(repo, dir), dir))
+          execRows += 1
         }
+      }
+      if (!execRows) {
+        const empty = document.createElement("div")
+        empty.className = "tree-empty"
+        empty.textContent = t("execEmpty")
+        execBody.appendChild(empty)
       }
       body.appendChild(execBody)
     }
@@ -2989,7 +3131,7 @@ async function renderDetail() {
       S.repoPick = !S.repoPick
       S.repoChosen = new Set()
       void renderDetail()
-    }, "从仓库名单里加项目。加上就带长期目录：主检出、test、develop、release。不建 worktree，执行基线先空着。"),
+    }, "从仓库名单里加项目。加上就带主检出（root + base）；不建 worktree，执行基线先空着。"),
     button(t("addSession"), "accent", () => void openPicker(task), t("hintAdd")),
     moreBtn,
     del
@@ -3052,8 +3194,8 @@ async function renderDetail() {
     tag.textContent = t("external")
     prow.appendChild(tag)
   }
-  // 每件任务在站点上有固定页；host.openUrl 不可用或被拒时退回复制网址。
-  const boardUrl = BOARD_SITE + "/" + encodeURIComponent(task.id) + "/"
+  // 每件任务详情是 /board/#task-<id>；host.openUrl 不可用或被拒时退回复制网址。
+  const boardUrl = BOARD_SITE + "/board/#" + encodeURIComponent(task.id)
   prow.append(
     button(t("copyPath"), "", async () => {
       try {
@@ -3325,7 +3467,7 @@ async function renderFiles(task, box) {
     }
     if (boardRepos(task)) {
       const open = executionFoldKeys(task).some((key) => S.expanded.has(key))
-      const fold = button(open ? t("foldAll") : t("foldOpen"), "", () => toggleExecution(task), "收起后每个仓库只留项目名称，长期和执行一起折上。协调不动。")
+      const fold = button(open ? t("foldAll") : t("foldOpen"), "", () => toggleExecution(task), "收起后每个仓库只留项目名称，主检出一和执行一起折上。协调不动。")
       fold.classList.add("foldall")
       dirs.appendChild(fold)
     }
@@ -3467,9 +3609,17 @@ async function reorderTasks(fromId, toId) {
   const from = S.ids.indexOf(fromId)
   const to = S.ids.indexOf(toId)
   if (from < 0 || to < 0 || from === to) return
+  const beforeIds = S.ids.slice()
   S.ids.splice(from, 1)
   S.ids.splice(to, 0, fromId)
-  await writeTasks(S.ids.map((id) => S.tasks.get(id)).filter(Boolean))
+  try {
+    await writeTasks({ op: "order", ids: S.ids.slice() })
+  } catch (error) {
+    S.ids = beforeIds
+    await failRoster(error)
+    render()
+    return
+  }
   render()
 }
 
@@ -3656,7 +3806,13 @@ async function retryCoordinator(taskId, tries = 24) {
         if (!task.members.some((member) => member.sessionId === coord.id)) {
           task.members.push({ sessionId: coord.id, title: coordTitle, directory: task.id, role: "main" })
         }
-        await persist(task).catch(() => {})
+        // 修复(2026-12-11)：保存失败曾继续 render + 报「协调会话已建」，名册里没有这条协调成员，
+        // 后台重试下一轮会再建一个。persist 已 toast 并重读名册，这里直接收手。
+        try {
+          await persist(task)
+        } catch {
+          return
+        }
         render()
         toast(t("coordCreated"), "success")
         return

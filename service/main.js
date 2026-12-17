@@ -10,7 +10,7 @@
  * 每个请求带 Authorization: Bearer OPENCHAMBER_SERVICE_TOKEN，GET /health 就绪。
  */
 import http from "node:http"
-import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, renameSync, unlinkSync } from "node:fs"
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, renameSync, unlinkSync, copyFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, dirname } from "node:path"
 import { execFile } from "node:child_process"
@@ -25,6 +25,8 @@ const CLI_POLL_MS = 4000
 const LOG_DIR = join(homedir(), ".task-hub")
 const LOG_FILE = join(LOG_DIR, "service.log")
 const SCHEDULES_FILE = join(LOG_DIR, "schedules.json")
+// 面板与别的工具共用同一份名册；面板改它一律经 POST /tasks/save，由这里校验后再落盘。
+const TASKS_FILE = join(LOG_DIR, "tasks.json")
 const OPENCHAMBER_SETTINGS = join(homedir(), ".config", "openchamber", "settings.json")
 const TASKS_ROOT = join(homedir(), ".task-hub", "tasks")
 
@@ -263,6 +265,139 @@ function readBody(req, limit = 256 * 1024) {
     req.on("close", () => done(null))
     req.on("error", () => done(null))
   })
+}
+
+/* ---------------- task roster ---------------- */
+
+// 面板经宿主的 service-request 发来的 body 只能是字符串，且宿主上限 64,000 字符。
+// 单条任务留出余量后单独限 60,000，超了直接 413，别让宿主先报一个看不懂的 HOST_REJECTED。
+const TASK_BODY_MAX = 60000
+const TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+function rosterFail(status, error, detail) {
+  return { status, error, detail: detail ? String(detail).slice(0, 200) : "" }
+}
+
+/** 读名册。只有「文件不存在」算空名册；读错、解析失败、结构不对一律拒绝写盘。 */
+function readRoster() {
+  let text = null
+  try {
+    text = readFileSync(TASKS_FILE, "utf8")
+  } catch (error) {
+    if (error && error.code === "ENOENT") return { text: null, tasks: [] }
+    return rosterFail(409, "tasks-unreadable", (error && error.message) || error)
+  }
+  let parsed = null
+  try {
+    parsed = JSON.parse(text)
+  } catch {}
+  if (!parsed || !Array.isArray(parsed.tasks)) return rosterFail(409, "tasks-unreadable", "shape")
+  return { text, tasks: parsed.tasks }
+}
+
+/** 当日首次写前留备份，再写临时文件 rename 替换；半截文件不会留在名册位置。 */
+function writeRoster(tasks, existingText) {
+  try {
+    mkdirSync(LOG_DIR, { recursive: true })
+  } catch {}
+  if (existingText !== null && existingText !== undefined) {
+    const day = new Date().toISOString().slice(0, 10).replace(/-/g, "")
+    const backup = TASKS_FILE + ".bak-daily-" + day
+    if (!existsSync(backup)) {
+      try {
+        copyFileSync(TASKS_FILE, backup)
+      } catch (error) {
+        return rosterFail(500, "backup-failed", (error && error.message) || error)
+      }
+    }
+  }
+  const tmp = TASKS_FILE + ".tmp-" + process.pid
+  try {
+    writeFileSync(tmp, JSON.stringify({ version: 1, tasks }, null, 2) + "\n", "utf8")
+    renameSync(tmp, TASKS_FILE)
+  } catch (error) {
+    try {
+      unlinkSync(tmp)
+    } catch {}
+    return rosterFail(500, "write-failed", (error && error.message) || error)
+  }
+  return {}
+}
+
+/** 单条任务的结构校验：只挡明显写坏的载荷，不收紧存量字段。 */
+function validTask(task) {
+  if (!task || typeof task !== "object" || Array.isArray(task)) return "task"
+  if (typeof task.id !== "string" || !TASK_ID_RE.test(task.id) || task.id.length > 120) return "id"
+  let size = 0
+  try {
+    size = JSON.stringify(task).length
+  } catch {
+    return "task"
+  }
+  if (size > TASK_BODY_MAX) return "size"
+  if (task.title != null && (typeof task.title !== "string" || task.title.length > 500)) return "title"
+  if (task.progressDir != null && (typeof task.progressDir !== "string" || task.progressDir.length > 500)) return "progressDir"
+  if (task.coordinator != null && (typeof task.coordinator !== "string" || task.coordinator.length > 200)) return "coordinator"
+  if (task.status != null && (typeof task.status !== "string" || task.status.length > 20)) return "status"
+  if (task.members != null) {
+    if (!Array.isArray(task.members) || task.members.length > 200) return "members"
+    for (const member of task.members) {
+      if (!member || typeof member !== "object" || Array.isArray(member)) return "member"
+      if (typeof member.sessionId !== "string" || !member.sessionId || member.sessionId.length > 200) return "member.sessionId"
+      if (member.title != null && (typeof member.title !== "string" || member.title.length > 500)) return "member.title"
+      if (member.directory != null && (typeof member.directory !== "string" || member.directory.length > 500)) return "member.directory"
+      if (member.role != null && member.role !== "" && member.role !== "main" && member.role !== "helper") return "member.role"
+    }
+  }
+  return ""
+}
+
+/**
+ * 把一次保存合并进服务端刚读到的名册。面板只发一条任务/一次删除/一份顺序，
+ * 这样面板哪怕停在旧快照，也只会影响它动过的那一条，不会整册覆盖。
+ */
+function applyRosterOp(existing, body) {
+  const op = typeof body.op === "string" ? body.op : Array.isArray(body.tasks) ? "replace" : ""
+  if (op === "upsert") {
+    const bad = validTask(body.task)
+    if (bad === "size") return { error: rosterFail(413, "task-too-large", body.task && body.task.id) }
+    if (bad) return { error: rosterFail(400, "bad-task", bad) }
+    const task = body.task
+    const at = existing.findIndex((row) => row && row.id === task.id)
+    const tasks = existing.slice()
+    if (at >= 0) tasks[at] = task
+    else tasks.push(task)
+    return { tasks, op, id: task.id }
+  }
+  if (op === "remove") {
+    const id = typeof body.id === "string" ? body.id.trim() : ""
+    if (!TASK_ID_RE.test(id) || id.length > 120) return { error: rosterFail(400, "bad-task", "id") }
+    const tasks = existing.filter((row) => !(row && row.id === id))
+    return { tasks, op, id, removed: existing.length - tasks.length }
+  }
+  if (op === "order") {
+    const ids = body.ids
+    if (!Array.isArray(ids) || ids.length > 2000) return { error: rosterFail(400, "bad-order", "ids") }
+    const byId = new Map()
+    for (const row of existing) if (row && typeof row.id === "string") byId.set(row.id, row)
+    const seen = new Set()
+    for (const id of ids) {
+      if (typeof id !== "string" || !byId.has(id) || seen.has(id)) return { error: rosterFail(409, "bad-order", id) }
+      seen.add(id)
+    }
+    // 面板没看到的新任务留在末尾，不因为一次排序被丢掉。
+    const tasks = ids.map((id) => byId.get(id)).concat(existing.filter((row) => !seen.has(row && row.id)))
+    return { tasks, op }
+  }
+  if (op === "replace") {
+    if (!Array.isArray(body.tasks)) return { error: rosterFail(400, "bad-body", "tasks") }
+    const allowShrink = Boolean(body.allowShrink)
+    if (existing.length && body.tasks.length < existing.length && !allowShrink) {
+      return { error: rosterFail(409, "count-shrink", existing.length + " -> " + body.tasks.length) }
+    }
+    return { tasks: body.tasks, op, allowShrink }
+  }
+  return { error: rosterFail(400, "bad-op", op) }
 }
 
 function projectIdFor(dir) {
@@ -658,6 +793,54 @@ const server = http.createServer(async (req, res) => {
     const result = registerProject(dir, label)
     res.writeHead(result.error ? 500 : 200, { "content-type": "application/json" })
     res.end(JSON.stringify(result))
+    return
+  }
+
+  // 面板保存名册的唯一入口。2026-12-10 事故：面板读失败当成空名册，直接把
+  // ~/.task-hub/tasks.json 从 17 条覆盖成 1 条。读不明白就 409 停手，写之前留当日备份，再原子替换。
+  // 2026-12-11：宿主 service-request 的 body 只收字符串且上限 64,000 字符，整册已装不下，
+  // 面板改发 op=upsert/remove/order 的小载荷，服务端按磁盘现状合并；无 op 的整册 body 保留兼容。
+  if (url.pathname === "/tasks/save" && req.method === "POST") {
+    const raw = await readBody(req)
+    let body = null
+    try {
+      body = raw ? JSON.parse(raw) : null
+    } catch {
+      body = null
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      log("tasks/save bad-body")
+      res.writeHead(400, { "content-type": "application/json" })
+      res.end('{"error":"bad-body"}')
+      return
+    }
+    const roster = readRoster()
+    if (roster.error) {
+      log(`tasks/save refused ${roster.error} ${roster.detail}`)
+      res.writeHead(roster.status, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: roster.error }))
+      return
+    }
+    const applied = applyRosterOp(roster.tasks, body)
+    if (applied.error) {
+      log(`tasks/save refused ${applied.error.error} ${applied.error.detail}`)
+      res.writeHead(applied.error.status, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: applied.error.error }))
+      return
+    }
+    const written = writeRoster(applied.tasks, roster.text)
+    if (written.error) {
+      log(`tasks/save ${written.error} ${written.detail}`)
+      res.writeHead(written.status, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: written.error }))
+      return
+    }
+    const extra = applied.op === "remove" ? ` removed=${applied.removed}` : ""
+    log(`tasks/save ok op=${applied.op} count=${applied.tasks.length}${extra}`)
+    res.writeHead(200, { "content-type": "application/json" })
+    const payload = { ok: true, op: applied.op, count: applied.tasks.length }
+    if (applied.op === "remove") payload.removed = applied.removed
+    res.end(JSON.stringify(payload))
     return
   }
 

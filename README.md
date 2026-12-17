@@ -22,7 +22,13 @@ taskhub task-create --title "..." --goal "..." --accept "..." --repos cashier
 ```
 
 Restart OpenChamber, open the Task Hub panel, and you should see three levels:
-repository → long-lived / execution slots → sessions.
+repository → main checkout / execution slots → sessions.
+
+Read-only checks (no files written, no fetch): `taskhub list [--active]` lists task
+summaries, `taskhub check --task <id>` verifies each repo's main checkout, baseline
+and parallel worktrees plus member attribution, and `taskhub doctor` runs a global
+audit (budgets, orphan folders, dangling worktree paths, missing base, stale
+`buckets.repos`, ...).
 
 Full steps: [docs/QUICKSTART.zh-CN.md](docs/QUICKSTART.zh-CN.md) (extension
 permissions, `repos.json`, installing the agents, first task, the prompt to hand
@@ -48,9 +54,11 @@ supports `--dry-run`.
 
 - **Tasks with several sessions.** Add sessions from any project that is open in
   OpenChamber. Reorder them by dragging; the order is saved.
-- **One shared progress folder per task.** `README.md` (the brief), `SUMMARY.md`
-  (settled conclusions) and one `progress-<last6>.md` per session. The panel
-  shows whether each file exists and how big it is.
+- **One shared progress folder per task.** Required: `HEAD.md` (current state),
+  `SUMMARY.md` (settled conclusions) and `progress/progress-*.md` (one per
+  session). Optional when needed: `DECISIONS.md`, `RUNBOOK.md`, `deliverables/`
+  and `archive/`. Patrol counts live in `patrol.json`. The panel shows whether
+  each file exists and how big it is.
 - **Live status.** Running, waiting for you, idle or unreachable, from the same
   activity the sidebar shows.
 - **Jump to a session.** Click a session name to open that chat.
@@ -62,7 +70,8 @@ Everything lives under `~/.task-hub/`:
 
 - `tasks.json` — the board itself: one entry per task with its sessions. The panel and any agent read and write this same file, so a terminal, a skill or another tool can work on it too.
 - `settings.json` — the progress root.
-- `<task id>/` — that task's progress folder (`README.md`, `SUMMARY.md`, `progress-*.md`).
+- `<task id>/` — that task's progress folder (required `HEAD.md`, `SUMMARY.md`, `progress/`; optional `DECISIONS.md`, `RUNBOOK.md`, `deliverables/`, `archive/`; `patrol.json` for patrol counts).
+- `state/dispatch/<task-id>.json` — coordinator dispatch records (moved out of the task folder on 2026-12-16).
 
 ## Status
 

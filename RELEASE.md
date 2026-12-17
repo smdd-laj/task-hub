@@ -1,5 +1,85 @@
 # 发布材料（Task Hub）
 
+## Task Hub 1.9.21（2026-12-16）
+
+HTML 看板大改：统一数据源 `board/board-data.js` + 单页总览 `/board/` + 废 26 份任务页独立渲染（改跳转壳，不删文件）。
+
+- **`board-gen` 唯一数据源**（`scripts/board-gen.mjs`）：新增生成 `<站点根>/board/board-data.js`（`window.BOARD_DATA`，`tasks[]` 同 status.js 形状并新增 `members:{total,active}` 账本口径、`flows/links` 根绝对）；`--all` 按全量 `allLedgerIds` 划分 legacy 行（含 `hasPage`）；`--task` 缺失/坏 board-data 直接抛错要求先 `--all`，写前 `vm.Script` 验语法、写后 `evalWindow` 回读断言不缩表（按 `existing.tasks.filter(id ∈ allLedgerIds)` 比对）。删 `ensureIndex`，`board-gen` 不再写任何 `<task-id>/index.html`。`status.js` 继续生成（兼容保留，头注释改口径）。`panel-data.js` tasks 行加 `href: "/board/#<id>"`、`links` 自指链接重写为 `/board/#<id>`（更深路径不动），写前语法校验、写后回读断言、原地写保硬链接。`absLink` 归一相对链接为根绝对；`autoFlows` href 改根绝对 `/task-<id>/flow-*.html`；`buildStatus` 增 `members`。
+- **站点**：新增 `board/index.html`（SPA 壳）、`board/overview.js`（总览卡 + 单 hashchange 路由 + 挂载 TaskBoard）、`board/overview.css`；`board/task-board.js` 重构为 `window.TaskBoard = { render(root,s,opts), stepsOf, currentStep, isShipped, active() }`，`render` 返回 `{showPage, showFlow, dispose}`，单 resize 监听 + dispose 清监听/ResizeObserver/root、嵌入模式不碰 hash/history、自动初始化双条件（`TASK_STATUS && !BOARD_DATA`）。旧 `/<task-id>/` 24 页改跳转壳（`#flow-N` 映射）；`_template/` 改纯静态说明页；`README-panel.md` 同步；`panel-data.js` 重生成；根 `index.html` 卡片链接改 `/board/#<id>` + 总览入口 + 新维护规则。
+- **面板**：`panel/src.js` 网页看板地址改 `/board/#task-<id>`，`panel/main.js` 重建。
+- **规则/人设/技能**：`tasks/AGENTS.md`、`agent/信箱调度.md`、`agent/看板操作.md`、`rules/html-delivery.md`、技能 `task-hub` / `task-board` 与仓内 `integrations/opencode/` 3 份源副本同步新 URL / 新数据源 / 新口径。
+- **版本**：`1.9.21`。重载扩展并重启服务后生效。
+
+## Task Hub 1.9.20（2026-12-16）
+
+网页看板渲染层小改 + `board-gen` 自动字段中改 + 拆开 `buckets.json` 两种 schema 冲突。
+
+- **`board-gen` 自动生成字段**（`scripts/board-gen.mjs`）：
+  - `branches`：从 `tasks.json` 的 `board.repos` baseline/parallels 取 `repo/branch/purpose`；`tip` 用只读 `git log -1 --format=%h`，`against/againstState` 用 `git merge-base --is-ancestor`（`origin/test` 优先，其次 `origin/<base>`），带超时、目录不存在/命令失败留空值或「未核」、不抛错、不 fetch 不切分支。
+  - `aside`：由 `attributeMembers` 自动生成（任务目录会话 + 未归属成员，带原因与目录）。
+  - `flows`：扫站点 `<task-id>/flow-*.html` 生成 `{label, href}`（相对路径）。
+  - `blocked / next / doing` 只从 `HEAD.md` 派生，`buckets.json` 同名字段废弃忽略；`done` 保留手写；`links` 保留并补「综合面板」。
+  - `phase` 归一：只输出 进行中 / 待确认 / 已完成，旧长句按关键词映射，认不出回退任务状态。
+  - `buckets.json` 瘦身为只写要人判断的 `lanes`（goal/note/steps）、`done`、`links`；首次提取也只落这些键。
+- **站点看板渲染层**（`board/task-board.js` + `board/task-board.css`）：页头下新增「一眼条」先列 卡住 / 下一步（卡住标红）；仓库折叠标题带卡住/当前步的步名与会话，含 blocked/current 的仓库与主检出默认展开；空 `branches / flows / aside` 不输出整节、空 flows 不出「流程图」页签；空 `steps` 不画 5 个空灰格；footer 维护说明折叠；`#board` 最大宽 1400px 居中，`.blk-note` 放宽到 4 行；26 个任务页 `?v=13` 升 `?v=14`。
+- **拆 `buckets.json` schema 冲突**（方案 A + 巡检输出独立文件）：`panel/src.js` 的 `parseBuckets` 不再把看板格式（version 2/3 或含 `lanes`）当巡检计数；巡检计数改写 `<progressDir>/patrol.json`，面板优先读它、兼容旧 version 1 `buckets.json`；`ackNeedsItem` 只写 patrol.json（或旧 version 1 buckets），绝不覆盖 version 2/3 的 `buckets.json`；中英文巡检提示词去掉「覆盖写 buckets.json」改为写 `patrol.json` 并明确禁止改 buckets.json。
+- **文档同步**：站点 `README-panel.md`、`_template/index.html`、`_template/status.js` 注释、`docs/WORKFLOW.zh-CN.md` 改写 buckets / 手写 status.js 旧口径。
+- **版本**：`1.9.20`。重载扩展并重启服务后生效。
+
+## Task Hub 1.9.19（2026-12-16）
+
+新增三个只读命令 `list` / `check` / `doctor`；任务目录口径改为**七件套降可选**（强制三件 `HEAD.md` / `SUMMARY.md` / `progress/`，其余按需），`.dispatch.json` 挪到 `~/.task-hub/state/dispatch/<task-id>.json`。
+
+- **`taskhub list [--active]`**：只读读 `tasks.json`，输出任务摘要 `{id,title,status,coordinator,members 数,updatedAt,progressDir}`；`--active` 只列 `status` 为 `active` 的任务。返回 `{ok,total,tasks}`，不写任何文件。
+- **`taskhub check --task <id>`**：只读 git 核对 + 成员归属。每仓输出 `main`（root 是否存在且为 git 根、branch 是否等于 base、HEAD、detached、dirty/dirtyCount）/ `baseline`（声明与否、path、是否存在、是否 linked worktree、当前分支、HEAD、dirty）/ `parallels[]` / 可选 `worktrees`（`worktree list --porcelain`）；成员复用 `attributeMembers` 目录归属（unassigned 带 reason）；`issues[]` 为 `{code,severity,task,repo,path,detail}`，`summary` 给 errors/warnings/infos 计数。只跑 `rev-parse`、`symbolic-ref --short HEAD`、`git --no-optional-locks status --porcelain=v1 -uno`、`worktree list --porcelain`，每条带超时，不 fetch、不 switch、不写 worktree、不写 `tasks.json`；路径缺失给结构化 finding 不抛错。
+- **`taskhub doctor`**：全局只读体检，`findings[]` 为 `{code,severity,target,detail}`，`summary` 给 errors/warnings/infos。覆盖：预算超限（HEAD ≤160 行/8KB、SUMMARY ≤300/40KB、progress ≤400/40KB、RUNBOOK ≤200/30KB）、孤儿任务目录、名册目录缺失、成员相对 directory / 缺 directory / 缺 role、legacy-long-lived、baseline==root、baseline 写了 branch 但 path 空、悬空 worktree 路径（baseline / parallels / root）、缺 base、无 board 任务、`buckets.json` 残留 `repos` 键、任务目录残留 `.dispatch.json`。
+- **七件套口径**：强制三件 = `HEAD.md` / `SUMMARY.md` / `progress/`；按需可选 = `DECISIONS.md` / `RUNBOOK.md` / `deliverables/` / `archive/`。文档与面板提示词同步。
+- **调度状态路径**：`.dispatch.json` 改放 `~/.task-hub/state/dispatch/<task-id>.json`（任务目录里 0 份、无代码读取，不迁移）；`docs/WORKFLOW.zh-CN.md` 与面板提示词同步。
+- **版本**：`1.9.19`。重载扩展并重启服务后生效。
+
+## Task Hub 1.9.18（2026-12-16）
+
+长期 worktree 取消 + 仓库/工作树单一账本 + 会话自动归属 + `overview` 紧凑视图。
+
+- **长期 worktree 取消**：`taskhub worktree-create --long-lived` 停用（返回 `long-lived-removed`）；`board-add`/面板「加项目」不再写 `test/develop/release` 四格，每仓只记主检出 `root`+`base`。合并长期分支改在仓库主检出临时 `git switch --detach origin/<branch>`，合完切回主分支。
+- **单一账本**：`tasks.json` 的 `board.repos` 为唯一真源，新增 `base`，删 `longLived` 与 `task.repos`；`worktree-create`/`repo-record` 共用 `recordWorktree` 写 `board.repos`（基线未指定且首条→基线，否则 `parallels[]` 带 `path/branch/base/purpose`）；`board-add --baseline` 对同 path 的 parallel 去重。`buckets.repos` 不再读；`buckets.lanes` 仅按 `sessionId` 叠加 `goal/note/steps/sessionName`。
+- **会话自动归属**：`members.directory` 规范为绝对路径（`member-add` 缺省修成任务目录绝对路径、拒绝相对 `--dir`）；`board-gen`/`overview`/面板共用目录归一与归位规则（root→主检出、`baseline.path`→基线、`<root>--worktrees/*`→并行；尾段 `test/develop/release` 的旧长期目录与相对目录列为未归属）。
+- **概览命令**：新增 `taskhub overview --task <id>`（只读），按仓输出 `root/base/main/baseline/parallels` 与挂着会话，并列出未归属会话及原因。
+- **网页看板**：`board-gen` 生成的 `repos[].longLived` 只保留 1 条 `main`，`execution` 画基线与并行（按 `members.directory` 自动挂人）；站点 `board/task-board.js` 清掉 `LANE_LONG` 静态兜底，优先按 `status.js` 的 `repos[]` 渲染（`renderRepo`），折叠标题改「主检出」。
+- **版本**：`1.9.18`。重载扩展并重启服务后生效。
+
+## Task Hub 1.9.17（2026-12-11）
+
+执行基线行下的「已建：<全路径>（base …，HEAD …）」不再常驻成灰行，收进行尾的 ⓘ 悬停。
+
+- **问题**：`tasks.json` 的 `baseline.note` 曾被写成创建记录（整条 worktree 路径 + base + HEAD），面板 `treeSlot` 对非空 note 一律画一行灰字，与行上的分支名、路径重复，用户实拍反馈「放在这里怪怪的」。
+- **面板兜底**（`panel/src.js`）：新增 `splitNote()`。note 以「已建 / 已创建 / 已经建好 / 新建」开头，或含 `X:/`、`X:\` 这类绝对路径的，按创建记录处理——不占行，只在行尾留 `ⓘ`，`title` 里放原文；用途型 note（`主检出只读`、`本地建不出 release…`、`分支已指定，目录还没建`）与含 URL 的 note 照常显示，不误伤。
+- **样式**（`panel/index.html`）：新增 `.tree-note-mark`，小号提示色、`cursor: help`。
+- **口径**（`rules/task-collab.md`）：`baseline.note` / `parallels[].note` 只写用途或约束，不写创建记录；路径、分支、base、HEAD 以 `path` / `branch` 为准。
+- **数据**：`task-ido7nf` 两处 `baseline.note` 已清空（micro 与 union-management 各一条）。
+- **版本**：`1.9.17`。重载扩展并重启服务后生效。
+
+## Task Hub 1.9.16（2026-12-11）
+
+执行区不再有单独的「基线」层：已指定的基线 worktree 与并行 worktree 同级平铺，未指定基线不再画「未指定 · 基线」占位行。
+
+- **面板渲染**（`panel/src.js`）：新增 `baselineDeclared()` 判据（`repo.baseline.branch` 非空且不是「未指定」）。未指定时不画基线行，`arrangeBoard` 也不再给它归位槽位；已指定时基线行与并行行同级，标题取分支名、标签仍为「基线」，`×` 清除按钮位置与三次确认行为不变，键仍是 `slot:<repo>:base`。
+- **空执行组提示**：某仓库既没有已指定基线、也没有并行目录时，执行组显示一行灰字（`execEmpty`，中英文案各一条），不再展开成空白。
+- **折叠键对齐**：`executionFoldKeys` / `repoExecKeys` 只在基线已指定时加入 `slot:<repo>:base` 键。键名本身没改，`clearBaseline` 的 `:base` 解析与面板既有的展开状态都不受影响。
+- **网页看板**（`scripts/board-gen.mjs`）：`reposFromTaskBoard()` 改用同一判据，未指定基线不再生成 `branch: "未指定"` 的 execution 行；已指定时输出形状不变（`branch` / `baseline` / `worktree` / `sessions` 照旧），站点 `board/task-board.js` 的空状态文案自然生效，站点文件不动。
+- **文档**：README.zh-CN、docs/AGENT-PROMPT.zh-CN、docs/WORKFLOW.zh-CN 里「执行基线」这一层的描述改为「执行 worktree，基线与并行同级」。
+- **版本**：`1.9.16`。重载扩展并重启服务后生效。
+
+## Task Hub 1.9.15（2026-12-11）
+
+修掉面板保存名册失败：面板把请求体当对象发给宿主，宿主 `service-request` 只收 ≤64,000 字符的字符串，整册名册 compact 后也已 68.6K，保存请求在宿主侧就被拒，`tasks.json` 一直没写进去。
+
+- **面板改发小载荷**：`writeTasks` 改为 `op=upsert`（一条任务）/ `op=remove`（一次删除）/ `op=order`（一份 id 顺序），`body` 用 `JSON.stringify` 成字符串，单次低于 60,000 字符才发；写请求串行执行，避免同一面板里后点先落。
+- **服务端按 op 合并**：`POST /tasks/save` 先重读 `tasks.json`，再按 op 合并后写盘；`upsert` 原位替换或追加，`remove` 幂等（未命中返回 `removed: 0`），`order` 只调整顺序、未提及的任务留在末尾。单条任务 >60,000 字符回 413 `task-too-large`，坏载荷回 400 `bad-task`/`bad-order`。
+- **保留旧整册 API**：无 `op` 且带 `tasks` 的 body 仍走原整册替换与 `count-shrink` 保护，兼容旧调用与回归。
+- **失败不再假装成功**：保存失败时 toast 错误码，并把内存名册重读回磁盘版本；删除与排序失败时先回滚本地状态再重读。
+- **版本**：`1.9.15`。重载扩展并重启服务后生效。
+
 ## Task Hub 1.9.14（2026-12-10）
 
 任务卡右侧不再显示成员数，改为「活跃」按钮，点一下进正在跑的会话。

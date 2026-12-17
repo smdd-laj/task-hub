@@ -1803,16 +1803,21 @@ ${GUEST_UI_LOOK_CSS}`;
       clearBaseDone: "Baseline cleared",
       removeGroup: "Remove group",
       removeGroupHint: "Remove these sessions from this task's roster. The sessions themselves are kept in the sidebar.",
+      execEmpty: "No execution worktree yet. Set a baseline branch or open a session in a worktree.",
       progress: "Progress folder",
       copyPath: "Copy path",
       copyDone: "Path copied",
       webBoard: "Web board",
-      webBoardHint: "Open this task's page on the board site",
+      webBoardHint: "Open this task's detail in the board overview",
       urlCopied: "URL copied",
       external: "external",
       unreadable: "External folder: the panel records and copies the path but does not read its files.",
       readFail: "Cannot read folder",
       noFile: "not found",
+      tasksUnreadable: "Cannot read the task roster; loading stopped so it is not overwritten",
+      saveFailed: "Saving the task roster failed:",
+      taskTooLarge: "This task is too large to save (limit 60000 characters); shorten its notes or member list",
+      orderBad: "The roster changed elsewhere; the new order was not saved",
       running: "running",
       runningChild: "subagent",
       waiting: "waiting for answer",
@@ -1891,13 +1896,13 @@ ${GUEST_UI_LOOK_CSS}`;
       converge: "Tidy",
       folders: "Folders",
       fileRole: (name) => {
-        if (name === "HEAD.md") return "Current state: where things stand, overwritten every round";
-        if (name === "SUMMARY.md") return "Timeline of settled conclusions";
-        if (name === "RUNBOOK.md") return "How to run it: environment, start, release, build, verify, pitfalls";
-        if (name === "DECISIONS.md") return "Long-lived decisions: why it is built this way";
-        if (name.startsWith("progress/")) return "Each session's own process log, one file per session";
-        if (name.startsWith("deliverables/")) return "Finished deliverables: test package, design, DMS draft, checklists";
-        if (name.startsWith("archive/")) return "Archived history, read only";
+        if (name === "HEAD.md") return "Current state: where things stand, overwritten every round (required)";
+        if (name === "SUMMARY.md") return "Timeline of settled conclusions (required)";
+        if (name === "RUNBOOK.md") return "How to run it: environment, start, release, build, verify, pitfalls (optional)";
+        if (name === "DECISIONS.md") return "Long-lived decisions: why it is built this way (optional)";
+        if (name.startsWith("progress/")) return "Each session's own process log, one file per session (required)";
+        if (name.startsWith("deliverables/")) return "Finished deliverables: test package, design, DMS draft, checklists (optional)";
+        if (name.startsWith("archive/")) return "Archived history, read only (optional)";
         return "";
       },
       convergeHint: (who) => "Ask " + who + " to shrink this file",
@@ -1916,10 +1921,10 @@ ${GUEST_UI_LOOK_CSS}`;
       sent: "Sent",
       sendFailed: "Session created, first message was not sent",
       orphan: "Created but not saved to the roster",
-      fillPrompt: (title, dir, member) => 'For task "' + title + '" add helper sessions for the worktree of "' + member + '". Read ' + dir + ` first. Keep each worktree to at most three sessions: one main line plus up to two helpers for small jobs such as reading code, checking a fact, or a quick question. If that worktree has no helper yet, create one with session.create in the same directory, give it a title naming the worktree and the purpose, and send one short first message: task name, progress folder, its own progress-<last 6 of its id>.md, and what to do. Register it in tasks.json members with role: "helper" and log it in that worktree's .dispatch.json. If it already has three, say which ones to merge or close instead. Start every message with your own role (main or helper).`,
+      fillPrompt: (title, dir, member) => 'For task "' + title + '" add helper sessions for the worktree of "' + member + '". Read ' + dir + ' first. Keep each worktree to at most three sessions: one main line plus up to two helpers for small jobs such as reading code, checking a fact, or a quick question. If that worktree has no helper yet, create one with session.create in the same directory, give it a title naming the worktree and the purpose, and send one short first message: task name, progress folder, its own progress-<last 6 of its id>.md, and what to do. Register it in tasks.json members with role: "helper" and log it in ~/.task-hub/state/dispatch/<task-id>.json. If it already has three, say which ones to merge or close instead. Start every message with your own role (main or helper).',
       settle: "Collect and tidy",
       settleQueued: "Switched to the coordinator, the tidy-up brief is in its chat box",
-      settlePrompt: (title, dir) => 'Tidy task "' + title + '" now, following rules/task-collab.md section 8, and report only after all four steps.\n\n1. Summarize: read ' + dir + "/HEAD.md, SUMMARY.md, RUNBOOK.md and the recently changed progress-*.md; overwrite HEAD.md with the current state (<=40 lines: state / doing / blocked / next / sources). Do not append.\n2. Archive SUMMARY.md yourself when it exceeds 300 lines. For a progress-<id>.md over 400 lines, tell the session that owns it to compress and archive its own file; never rewrite another session's progress. Before archiving, lift reusable operating knowledge into RUNBOOK.md across seven buckets: deployment chain (repo to branch to pipeline to domain, rollback point), environment, git (baseline, worktree, merge order, conflicts), simulator or device runs, build, verification, pitfalls.\n3. Tidy: move finished deliverables scattered in the task folder (test package, design, DMS draft, config change log, checklists, pending replies, message drafts) into " + dir + "/deliverables/. Move only what is clearly a deliverable; list the uncertain ones for me. Delete nothing.\n4. Report: one line on which files changed, how many lines were archived, and HEAD in three sentences; list anything that needs my decision separately.\n\nCredentials: write where they live, never their value. Do not touch business code, do not commit, push or merge.",
+      settlePrompt: (title, dir) => 'Tidy task "' + title + '" now, following rules/task-collab.md section 8, and report only after all four steps.\n\n1. Summarize: read ' + dir + "/HEAD.md and SUMMARY.md, plus RUNBOOK.md and the recently changed progress-*.md when present; overwrite HEAD.md with the current state (<=40 lines: state / doing / blocked / next / sources). Do not append.\n2. Archive SUMMARY.md yourself when it exceeds 300 lines. For a progress-<id>.md over 400 lines, tell the session that owns it to compress and archive its own file; never rewrite another session's progress. Before archiving, lift reusable operating knowledge into RUNBOOK.md (create it when needed) across seven buckets: deployment chain (repo to branch to pipeline to domain, rollback point), environment, git (baseline, worktree, merge order, conflicts), simulator or device runs, build, verification, pitfalls.\n3. Tidy: move finished deliverables scattered in the task folder (test package, design, DMS draft, config change log, checklists, pending replies, message drafts) into " + dir + "/deliverables/ (create it when needed). Move only what is clearly a deliverable; list the uncertain ones for me. Delete nothing.\n4. Report: one line on which files changed, how many lines were archived, and HEAD in three sentences; list anything that needs my decision separately.\n\nCredentials: write where they live, never their value. Do not touch business code, do not commit, push or merge.",
       patrol: "Run a patrol",
       foldAll: "Collapse sessions",
       foldOpen: "Expand sessions",
@@ -1933,7 +1938,7 @@ ${GUEST_UI_LOOK_CSS}`;
       phase_dropped: "Dropped",
       phaseEmpty: "Nothing on this tab",
       phaseMoved: "Moved",
-      patrolPrompt: (title, dir) => 'Run one patrol round for task "' + title + '" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and ' + dir + ', then HEAD.md, SUMMARY.md, RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with \u3010\u56DE\u8BDD\u3011 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ before you report. Report every member as "name + full session id". At the end of this round overwrite ' + dir + '/buckets.json with {"version":1,"updatedAt":<ms>,"counts":{"running":n,"canAdvance":n,"needsUser":n,"done":n},"needsUser":[{"title":"one line on what waits on me"}]} so the panel can show it without opening the task; needsUser must list exactly what you are asking me. Before overwriting ' + dir + '/buckets.json, read the existing file and keep its "resolved" array; do not list any needsUser entry whose title matches a resolved entry from the last 7 days, unless fresh evidence shows it is still unresolved (then note it in the title as "previously marked, but ...").',
+      patrolPrompt: (title, dir) => 'Run one patrol round for task "' + title + '" as the coordinator. Read C:\\Users\\HUAWEI\\.task-hub\\tasks.json and ' + dir + ', then HEAD.md, SUMMARY.md, and when present RUNBOOK.md and DECISIONS.md, plus only the last three sections of the progress files that changed this round. Sort every member into running / can-advance / needs-user / done. Send only the can-advance ones a four-part message (new info / one checkable action / stop condition / which file to write, with \u3010\u56DE\u8BDD\u3011 and returnResult). Append sourced conclusions to SUMMARY.md. Ask me only on hard boundaries (production change, deleting data, merging master or release, messaging outside systems); settle wording and implementation choices from the records yourself and say what you decided. Move loose deliverables into deliverables/ (create it if needed) before you report. Report every member as "name + full session id". At the end of this round overwrite ' + dir + '/patrol.json with {"version":1,"updatedAt":<ms>,"counts":{"running":n,"canAdvance":n,"needsUser":n,"done":n},"needsUser":[{"title":"one line on what waits on me"}]} so the panel can show it without opening the task; needsUser must list exactly what you are asking me. Before overwriting ' + dir + '/patrol.json, read the existing file and keep its "resolved" array; do not list any needsUser entry whose title matches a resolved entry from the last 7 days, unless fresh evidence shows it is still unresolved (then note it in the title as "previously marked, but ..."). Never overwrite or edit ' + dir + "/buckets.json: it is the board-gen input (lanes progress); patrol counts go only to patrol.json.",
       summarize: "Ask coordinator",
       summaryQueued: "Switched to the coordinator, prompt is in its chat box",
       summaryPrompt: (title, dir) => 'Summarize task "' + title + '" now. Read ' + dir + "/SUMMARY.md and every progress-*.md, then answer in six parts: 1) one-line status, 2) done, 3) in progress, 4) blocked / waiting on whom, 5) pitfalls hit so far with where they live, 6) next three actions. Append settled conclusions to SUMMARY.md with their source; leave open items in the progress files.",
@@ -1999,16 +2004,21 @@ ${GUEST_UI_LOOK_CSS}`;
       clearBaseDone: "\u5DF2\u6E05\u9664\u57FA\u7EBF",
       removeGroup: "\u79FB\u9664\u5206\u7EC4",
       removeGroupHint: "\u628A\u8FD9\u4E9B\u4F1A\u8BDD\u4ECE\u672C\u4EFB\u52A1\u540D\u518C\u79FB\u9664\u3002\u4F1A\u8BDD\u672C\u8EAB\u4E0D\u5220\uFF0C\u4ECD\u7559\u5728\u4FA7\u680F\u3002",
+      execEmpty: "\u8FD8\u6CA1\u5EFA\u6267\u884C\u76EE\u5F55\u3002\u5148\u6307\u5B9A\u57FA\u7EBF\u5206\u652F\uFF0C\u6216\u5728\u67D0\u4E2A worktree \u91CC\u5F00\u4F1A\u8BDD\u3002",
       progress: "\u8FDB\u5EA6\u76EE\u5F55",
       copyPath: "\u590D\u5236\u8DEF\u5F84",
       copyDone: "\u8DEF\u5F84\u5DF2\u590D\u5236",
       webBoard: "\u7F51\u9875\u770B\u677F",
-      webBoardHint: "\u5728\u6D4F\u89C8\u5668\u6253\u5F00\u8FD9\u4EF6\u4EFB\u52A1\u7684\u770B\u677F\u9875",
+      webBoardHint: "\u5728\u6D4F\u89C8\u5668\u6253\u5F00\u8FD9\u4EF6\u4EFB\u52A1\u7684\u770B\u677F\u8BE6\u60C5\u9875\uFF08/board/#task-<id>\uFF09",
       urlCopied: "\u7F51\u5740\u5DF2\u590D\u5236",
       external: "\u5916\u90E8",
       unreadable: "\u5916\u90E8\u76EE\u5F55\uFF1A\u9762\u677F\u53EA\u8BB0\u5F55\u548C\u590D\u5236\u8DEF\u5F84\uFF0C\u4E0D\u8BFB\u53D6\u91CC\u9762\u7684\u6587\u4EF6\u3002",
       readFail: "\u8BFB\u4E0D\u5230\u76EE\u5F55",
       noFile: "\u6587\u4EF6\u4E0D\u5B58\u5728",
+      tasksUnreadable: "\u540D\u518C\u8BFB\u53D6\u5931\u8D25\uFF0C\u5DF2\u505C\u6B62\u52A0\u8F7D\u4EE5\u514D\u8986\u76D6",
+      saveFailed: "\u4FDD\u5B58\u540D\u518C\u5931\u8D25\uFF1A",
+      taskTooLarge: "\u8FD9\u4EF6\u4EFB\u52A1\u592A\u5927\uFF0C\u65E0\u6CD5\u4FDD\u5B58\uFF08\u4E0A\u9650 60000 \u5B57\u7B26\uFF09\uFF0C\u8BF7\u7CBE\u7B80\u8BF4\u660E\u6216\u6210\u5458",
+      orderBad: "\u540D\u518C\u5DF2\u5728\u522B\u5904\u6539\u52A8\uFF0C\u8FD9\u6B21\u7684\u6392\u5E8F\u6CA1\u6709\u4FDD\u5B58",
       running: "\u8FD0\u884C\u4E2D",
       runningChild: "\u5B50\u4EE3\u7406",
       waiting: "\u5F85\u56DE\u7B54",
@@ -2087,13 +2097,13 @@ ${GUEST_UI_LOOK_CSS}`;
       converge: "\u6536",
       folders: "\u76EE\u5F55",
       fileRole: (name) => {
-        if (name === "HEAD.md") return "\u5F53\u524D\u72B6\u6001\uFF1A\u73B0\u5728\u5230\u54EA\u4E86\uFF0C\u6BCF\u8F6E\u8986\u76D6\u5199";
-        if (name === "SUMMARY.md") return "\u5DF2\u5B9A\u7ED3\u8BBA\u7684\u65F6\u95F4\u7EBF";
-        if (name === "RUNBOOK.md") return "\u600E\u4E48\u8BA9\u5B83\u8DD1\u8D77\u6765\uFF1A\u73AF\u5883\u3001\u542F\u52A8\u3001\u53D1\u5E03\u3001\u6784\u5EFA\u3001\u9A8C\u8BC1\u3001\u5751";
-        if (name === "DECISIONS.md") return "\u957F\u671F\u53E3\u5F84\uFF1A\u4E3A\u4EC0\u4E48\u8FD9\u4E48\u5B9A";
-        if (name.startsWith("progress/")) return "\u5404\u4F1A\u8BDD\u7684\u8FC7\u7A0B\u65E5\u5FD7\uFF0C\u4E00\u4E2A\u4F1A\u8BDD\u4E00\u4EFD";
-        if (name.startsWith("deliverables/")) return "\u6210\u54C1\uFF1A\u63D0\u6D4B\u8D44\u6599\u3001\u65B9\u6848\u3001\u5DE5\u5355\u8349\u7A3F\u3001\u6E05\u5355";
-        if (name.startsWith("archive/")) return "\u5386\u53F2\u539F\u6587\uFF0C\u53EA\u8BFB";
+        if (name === "HEAD.md") return "\u5F53\u524D\u72B6\u6001\uFF1A\u73B0\u5728\u5230\u54EA\u4E86\uFF0C\u6BCF\u8F6E\u8986\u76D6\u5199\uFF08\u5FC5\u9700\uFF09";
+        if (name === "SUMMARY.md") return "\u5DF2\u5B9A\u7ED3\u8BBA\u7684\u65F6\u95F4\u7EBF\uFF08\u5FC5\u9700\uFF09";
+        if (name === "RUNBOOK.md") return "\u600E\u4E48\u8BA9\u5B83\u8DD1\u8D77\u6765\uFF1A\u73AF\u5883\u3001\u542F\u52A8\u3001\u53D1\u5E03\u3001\u6784\u5EFA\u3001\u9A8C\u8BC1\u3001\u5751\uFF08\u53EF\u9009\uFF09";
+        if (name === "DECISIONS.md") return "\u957F\u671F\u53E3\u5F84\uFF1A\u4E3A\u4EC0\u4E48\u8FD9\u4E48\u5B9A\uFF08\u53EF\u9009\uFF09";
+        if (name.startsWith("progress/")) return "\u5404\u4F1A\u8BDD\u7684\u8FC7\u7A0B\u65E5\u5FD7\uFF0C\u4E00\u4E2A\u4F1A\u8BDD\u4E00\u4EFD\uFF08\u5FC5\u9700\uFF09";
+        if (name.startsWith("deliverables/")) return "\u6210\u54C1\uFF1A\u63D0\u6D4B\u8D44\u6599\u3001\u65B9\u6848\u3001\u5DE5\u5355\u8349\u7A3F\u3001\u6E05\u5355\uFF08\u53EF\u9009\uFF09";
+        if (name.startsWith("archive/")) return "\u5386\u53F2\u539F\u6587\uFF0C\u53EA\u8BFB\uFF08\u53EF\u9009\uFF09";
         return "";
       },
       convergeHint: (who) => "\u8BA9" + who + "\u6536\u655B\u8FD9\u4E2A\u6587\u4EF6",
@@ -2112,10 +2122,10 @@ ${GUEST_UI_LOOK_CSS}`;
       sent: "\u5DF2\u53D1\u51FA",
       sendFailed: "\u4F1A\u8BDD\u5DF2\u5EFA\uFF0C\u9996\u6761\u6D88\u606F\u6CA1\u53D1\u51FA\u53BB",
       orphan: "\u4F1A\u8BDD\u5DF2\u5EFA\uFF0C\u4F46\u6CA1\u5199\u8FDB\u540D\u518C",
-      fillPrompt: (title, dir, member) => "\u9488\u5BF9\u4EFB\u52A1\u300C" + title + "\u300D\uFF0C\u7ED9\u300C" + member + "\u300D\u6240\u5728\u7684 worktree \u8865\u5145\u8F85\u52A9\u4F1A\u8BDD\u3002\u5148\u8BFB " + dir + '\u3002\u6BCF\u4E2A worktree \u6700\u591A\u4E09\u4E2A\u4F1A\u8BDD\uFF1A\u4E00\u4E2A\u4E3B\u7EBF\u63A8\u8FDB\u4F1A\u8BDD\uFF0C\u53E6\u6709\u81F3\u591A\u4E24\u4E2A\u8F85\u52A9\u4F1A\u8BDD\uFF0C\u4E13\u95E8\u505A\u67E5\u4EE3\u7801\u3001\u6838\u4E8B\u5B9E\u3001\u5C0F\u95EE\u8BE2\u8FD9\u7C7B\u5C0F\u6D3B\u3002\u5982\u679C\u90A3\u4E2A worktree \u8FD8\u6CA1\u6709\u8F85\u52A9\u4F1A\u8BDD\uFF0C\u7528 session.create \u5728\u5B83\u7684\u540C\u76EE\u5F55\u5EFA\u4E00\u4E2A\uFF1A\u6807\u9898\u5199\u660E worktree \u540D\u548C\u7528\u9014\uFF1B\u9996\u6761\u6D88\u606F\u53EA\u5199\u56DB\u6837\u2014\u2014\u4EFB\u52A1\u540D\u3001\u8FDB\u5EA6\u76EE\u5F55\u3001\u5B83\u81EA\u5DF1\u7684 progress-<id\u540E6\u4F4D>.md\u3001\u8981\u5B83\u505A\u4EC0\u4E48\u3002\u5EFA\u5B8C\u5199\u8FDB tasks.json \u7684 members\uFF0C\u5E26 role: "helper"\uFF0C\u5E76\u5728\u8BE5 worktree \u7684 .dispatch.json \u8BB0\u4E00\u884C\u3002\u5DF2\u7ECF\u6EE1\u4E09\u4E2A\u7684\uFF0C\u8BF4\u660E\u54EA\u4E9B\u8BE5\u5408\u5E76\u6216\u7ED3\u675F\uFF0C\u4E0D\u8981\u518D\u52A0\u3002\u4F60\u53D1\u51FA\u7684\u6BCF\u6761\u6D88\u606F\u7B2C\u4E00\u884C\u5199\u660E\u81EA\u5DF1\u7684\u89D2\u8272\uFF08\u4E3B\u7EBF\u6216\u8F85\u52A9\uFF09\u3002',
+      fillPrompt: (title, dir, member) => "\u9488\u5BF9\u4EFB\u52A1\u300C" + title + "\u300D\uFF0C\u7ED9\u300C" + member + "\u300D\u6240\u5728\u7684 worktree \u8865\u5145\u8F85\u52A9\u4F1A\u8BDD\u3002\u5148\u8BFB " + dir + '\u3002\u6BCF\u4E2A worktree \u6700\u591A\u4E09\u4E2A\u4F1A\u8BDD\uFF1A\u4E00\u4E2A\u4E3B\u7EBF\u63A8\u8FDB\u4F1A\u8BDD\uFF0C\u53E6\u6709\u81F3\u591A\u4E24\u4E2A\u8F85\u52A9\u4F1A\u8BDD\uFF0C\u4E13\u95E8\u505A\u67E5\u4EE3\u7801\u3001\u6838\u4E8B\u5B9E\u3001\u5C0F\u95EE\u8BE2\u8FD9\u7C7B\u5C0F\u6D3B\u3002\u5982\u679C\u90A3\u4E2A worktree \u8FD8\u6CA1\u6709\u8F85\u52A9\u4F1A\u8BDD\uFF0C\u7528 session.create \u5728\u5B83\u7684\u540C\u76EE\u5F55\u5EFA\u4E00\u4E2A\uFF1A\u6807\u9898\u5199\u660E worktree \u540D\u548C\u7528\u9014\uFF1B\u9996\u6761\u6D88\u606F\u53EA\u5199\u56DB\u6837\u2014\u2014\u4EFB\u52A1\u540D\u3001\u8FDB\u5EA6\u76EE\u5F55\u3001\u5B83\u81EA\u5DF1\u7684 progress-<id\u540E6\u4F4D>.md\u3001\u8981\u5B83\u505A\u4EC0\u4E48\u3002\u5EFA\u5B8C\u5199\u8FDB tasks.json \u7684 members\uFF0C\u5E26 role: "helper"\uFF0C\u5E76\u5728 ~/.task-hub/state/dispatch/<task-id>.json \u8BB0\u4E00\u884C\u3002\u5DF2\u7ECF\u6EE1\u4E09\u4E2A\u7684\uFF0C\u8BF4\u660E\u54EA\u4E9B\u8BE5\u5408\u5E76\u6216\u7ED3\u675F\uFF0C\u4E0D\u8981\u518D\u52A0\u3002\u4F60\u53D1\u51FA\u7684\u6BCF\u6761\u6D88\u606F\u7B2C\u4E00\u884C\u5199\u660E\u81EA\u5DF1\u7684\u89D2\u8272\uFF08\u4E3B\u7EBF\u6216\u8F85\u52A9\uFF09\u3002',
       settle: "\u8BA9\u534F\u8C03\u6536\u62E2",
       settleQueued: "\u5DF2\u5207\u5230\u534F\u8C03\u4F1A\u8BDD\uFF0C\u6536\u62E2\u6307\u4EE4\u5728\u5B83\u7684\u8F93\u5165\u6846\u91CC",
-      settlePrompt: (title, dir) => "\u73B0\u5728\u5BF9\u4EFB\u52A1\u300C" + title + "\u300D\u505A\u4E00\u6B21\u6536\u62E2\uFF0C\u6309 rules/task-collab.md \u7B2C\u516B\u8282\u6267\u884C\uFF0C\u56DB\u6B65\u505A\u5B8C\u518D\u56DE\u62A5\u3002\n\n1. \u6C47\u603B\uFF1A\u8BFB " + dir + "/HEAD.md\u3001SUMMARY.md\u3001RUNBOOK.md \u548C\u6700\u8FD1\u53D8\u5316\u7684 progress-*.md\uFF0C\u628A HEAD.md \u8986\u76D6\u5199\u6210\u5F53\u524D\u72B6\u6001\uFF08\u2264160 \u884C\uFF1A\u72B6\u6001 / \u6B63\u5728\u505A / \u5361\u5728\u54EA / \u4E0B\u4E00\u6B65 / \u51FA\u5904\uFF09\uFF0C\u4E0D\u8FFD\u52A0\u3002\n2. \u5F52\u6863\uFF1ASUMMARY.md \u8D85\u8FC7 300 \u884C\u7531\u4F60\u5F52\u6863\uFF1B\u67D0\u4EFD progress-<id>.md \u8D85\u8FC7 400 \u884C\u7684\uFF0C\u901A\u77E5\u5199\u5B83\u7684\u90A3\u4E2A\u4F1A\u8BDD\u81EA\u5DF1\u538B\u7F29\u5F52\u6863\uFF0C\u4F60\u4E0D\u4EE3\u6539\u522B\u4EBA\u7684 progress\u3002\u5F52\u6863\u524D\u628A\u53EF\u590D\u7528\u7684\u64CD\u4F5C\u77E5\u8BC6\u63D0\u5230 RUNBOOK.md\uFF0C\u6309\u4E03\u7C7B\u626B\uFF1A\u90E8\u7F72\u94FE\u6761\uFF08\u4ED3\u2192\u5206\u652F\u2192\u6D41\u6C34\u7EBF\u2192\u57DF\u540D\uFF0C\u56DE\u6EDA\u70B9\uFF09\u3001\u73AF\u5883\u3001git\uFF08\u57FA\u7EBF/worktree/\u5408\u5E76\u987A\u5E8F/\u51B2\u7A81\uFF09\u3001\u6A21\u62DF\u8FD0\u884C\uFF08\u6A21\u62DF\u5668/APK/\u8BBE\u5907\u53F7/\u767B\u5F55\uFF09\u3001\u6784\u5EFA\u3001\u9A8C\u8BC1\u3001\u8E29\u5751\u3002\n3. \u6574\u7406\uFF1A\u628A\u6563\u5728\u4EFB\u52A1\u76EE\u5F55\u91CC\u7684\u6210\u54C1\uFF08\u63D0\u6D4B\u8D44\u6599\u3001\u65B9\u6848\u3001DMS \u5DE5\u5355\u8349\u7A3F\u3001\u914D\u7F6E\u53D8\u66F4\u8BB0\u5F55\u3001\u6E05\u5355\u3001\u5F85\u53D1\u56DE\u590D\u3001\u6C9F\u901A\u6587\u672C\uFF09\u79FB\u8FDB " + dir + "/deliverables/\uFF1B\u53EA\u79FB\u52A8\u660E\u786E\u662F\u6210\u54C1\u7684\uFF0C\u62FF\u4E0D\u51C6\u7684\u5217\u51FA\u6765\u95EE\u6211\uFF0C\u4E0D\u5220\u4EFB\u4F55\u6587\u4EF6\u3002\n4. \u56DE\u62A5\uFF1A\u4E00\u884C\u8BF4\u6E05\u6539\u4E86\u54EA\u4E9B\u6587\u4EF6\u3001\u5F52\u6863\u4E86\u591A\u5C11\u884C\u3001HEAD \u73B0\u5728\u7684\u4E09\u53E5\u8BDD\uFF1B\u9700\u8981\u6211\u62CD\u677F\u7684\u5355\u72EC\u5217\u3002\n\n\u51ED\u636E\u53EA\u5199\u4F4D\u7F6E\u4E0D\u5199\u503C\uFF1B\u4E0D\u8981\u52A8\u4E1A\u52A1\u4EE3\u7801\uFF0C\u4E0D\u8981\u63D0\u4EA4\u3001\u63A8\u9001\u3001\u5408\u5E76\u3002",
+      settlePrompt: (title, dir) => "\u73B0\u5728\u5BF9\u4EFB\u52A1\u300C" + title + "\u300D\u505A\u4E00\u6B21\u6536\u62E2\uFF0C\u6309 rules/task-collab.md \u7B2C\u516B\u8282\u6267\u884C\uFF0C\u56DB\u6B65\u505A\u5B8C\u518D\u56DE\u62A5\u3002\n\n1. \u6C47\u603B\uFF1A\u8BFB " + dir + "/HEAD.md\u3001SUMMARY.md\uFF0C\u6709\u5219\u8BFB RUNBOOK.md \u548C\u6700\u8FD1\u53D8\u5316\u7684 progress-*.md\uFF0C\u628A HEAD.md \u8986\u76D6\u5199\u6210\u5F53\u524D\u72B6\u6001\uFF08\u2264160 \u884C\uFF1A\u72B6\u6001 / \u6B63\u5728\u505A / \u5361\u5728\u54EA / \u4E0B\u4E00\u6B65 / \u51FA\u5904\uFF09\uFF0C\u4E0D\u8FFD\u52A0\u3002\n2. \u5F52\u6863\uFF1ASUMMARY.md \u8D85\u8FC7 300 \u884C\u7531\u4F60\u5F52\u6863\uFF1B\u67D0\u4EFD progress-<id>.md \u8D85\u8FC7 400 \u884C\u7684\uFF0C\u901A\u77E5\u5199\u5B83\u7684\u90A3\u4E2A\u4F1A\u8BDD\u81EA\u5DF1\u538B\u7F29\u5F52\u6863\uFF0C\u4F60\u4E0D\u4EE3\u6539\u522B\u4EBA\u7684 progress\u3002\u5F52\u6863\u524D\u628A\u53EF\u590D\u7528\u7684\u64CD\u4F5C\u77E5\u8BC6\u63D0\u5230 RUNBOOK.md\uFF08\u6309\u9700\u65B0\u5EFA\uFF09\uFF0C\u6309\u4E03\u7C7B\u626B\uFF1A\u90E8\u7F72\u94FE\u6761\uFF08\u4ED3\u2192\u5206\u652F\u2192\u6D41\u6C34\u7EBF\u2192\u57DF\u540D\uFF0C\u56DE\u6EDA\u70B9\uFF09\u3001\u73AF\u5883\u3001git\uFF08\u57FA\u7EBF/worktree/\u5408\u5E76\u987A\u5E8F/\u51B2\u7A81\uFF09\u3001\u6A21\u62DF\u8FD0\u884C\uFF08\u6A21\u62DF\u5668/APK/\u8BBE\u5907\u53F7/\u767B\u5F55\uFF09\u3001\u6784\u5EFA\u3001\u9A8C\u8BC1\u3001\u8E29\u5751\u3002\n3. \u6574\u7406\uFF1A\u628A\u6563\u5728\u4EFB\u52A1\u76EE\u5F55\u91CC\u7684\u6210\u54C1\uFF08\u63D0\u6D4B\u8D44\u6599\u3001\u65B9\u6848\u3001DMS \u5DE5\u5355\u8349\u7A3F\u3001\u914D\u7F6E\u53D8\u66F4\u8BB0\u5F55\u3001\u6E05\u5355\u3001\u5F85\u53D1\u56DE\u590D\u3001\u6C9F\u901A\u6587\u672C\uFF09\u79FB\u8FDB " + dir + "/deliverables/\uFF08\u6309\u9700\u65B0\u5EFA\uFF09\uFF1B\u53EA\u79FB\u52A8\u660E\u786E\u662F\u6210\u54C1\u7684\uFF0C\u62FF\u4E0D\u51C6\u7684\u5217\u51FA\u6765\u95EE\u6211\uFF0C\u4E0D\u5220\u4EFB\u4F55\u6587\u4EF6\u3002\n4. \u56DE\u62A5\uFF1A\u4E00\u884C\u8BF4\u6E05\u6539\u4E86\u54EA\u4E9B\u6587\u4EF6\u3001\u5F52\u6863\u4E86\u591A\u5C11\u884C\u3001HEAD \u73B0\u5728\u7684\u4E09\u53E5\u8BDD\uFF1B\u9700\u8981\u6211\u62CD\u677F\u7684\u5355\u72EC\u5217\u3002\n\n\u51ED\u636E\u53EA\u5199\u4F4D\u7F6E\u4E0D\u5199\u503C\uFF1B\u4E0D\u8981\u52A8\u4E1A\u52A1\u4EE3\u7801\uFF0C\u4E0D\u8981\u63D0\u4EA4\u3001\u63A8\u9001\u3001\u5408\u5E76\u3002",
       patrol: "\u8BA9\u534F\u8C03\u5DE1\u68C0",
       foldAll: "\u4E00\u952E\u6536\u8D77",
       foldOpen: "\u4E00\u952E\u5C55\u5F00",
@@ -2129,7 +2139,7 @@ ${GUEST_UI_LOOK_CSS}`;
       phase_dropped: "\u5DF2\u5E9F\u5F03",
       phaseEmpty: "\u8FD9\u4E2A\u9875\u7B7E\u91CC\u8FD8\u6CA1\u6709\u4EFB\u52A1",
       phaseMoved: "\u5DF2\u5F52\u5230\u8FD9\u4E2A\u9875\u7B7E",
-      patrolPrompt: (title, dir) => "\u73B0\u5728\u6309\u4FE1\u7BB1\u8C03\u5EA6\u8DD1\u4E00\u8F6E\u5DE1\u68C0\u4EFB\u52A1\u300C" + title + "\u300D\u3002\u5148\u8BFB C:\\Users\\HUAWEI\\.task-hub\\tasks.json \u548C " + dir + "\uFF0C\u518D\u8BFB HEAD.md / SUMMARY.md / RUNBOOK.md / DECISIONS.md\uFF0C\u4EE5\u53CA\u672C\u8F6E\u6709\u53D8\u5316\u7684 progress \u7684\u6700\u540E\u4E09\u6BB5\u3002\u5BF9\u6BCF\u4E2A\u6210\u5458\u5206\u5728\u8DD1 / \u53EF\u63A8\u8FDB / \u7B49\u4F60\u5B9A / \u5DF2\u5B8C\u6210\uFF1B\u53EA\u7ED9\u53EF\u63A8\u8FDB\u7684\u53D1\u4E00\u6761\u56DB\u6BB5\u5F0F\u6D88\u606F\uFF08\u65B0\u4FE1\u606F / \u4E00\u4E2A\u53EF\u9A8C\u6536\u52A8\u4F5C / \u505C\u6B62\u6761\u4EF6 / \u5199\u56DE\u8DEF\u5F84\uFF0C\u5E26\u3010\u56DE\u8BDD\u3011\u548C returnResult\uFF09\uFF1B\u6709\u51FA\u5904\u7684\u7ED3\u8BBA\u5199\u8FDB SUMMARY.md\uFF1B\u547D\u4E2D\u786C\u8FB9\u754C\uFF08\u751F\u4EA7\u6539\u52A8\u3001\u5220\u6570\u636E\u3001\u5408\u5E76 master \u6216 release\u3001\u5BF9\u5916\u53D1\u6D88\u606F\uFF09\u624D\u95EE\u6211\uFF0C\u53E3\u5F84\u4E0E\u5B9E\u73B0\u9009\u62E9\u6309\u8BB0\u5F55\u81EA\u5DF1\u5B9A\u5E76\u5199\u660E\u4F9D\u636E\u3002\u987A\u624B\u628A\u6563\u843D\u5728\u76EE\u5F55\u91CC\u7684\u6210\u54C1\u79FB\u8FDB deliverables/\u3002\u6210\u5458\u4E00\u5F8B\u62A5\u300C\u540D\u79F0 + \u5B8C\u6574 session id\u300D\u3002\u672C\u8F6E\u6536\u5C3E\u628A\u56DB\u6876\u8BA1\u6570\u4E0E\u7B49\u4F60\u5B9A\u6E05\u5355\u8986\u76D6\u5199\u5230 " + dir + '/buckets.json\uFF0C\u5F62\u5982 {"version":1,"updatedAt":<\u6BEB\u79D2>,"counts":{"running":0,"canAdvance":0,"needsUser":0,"done":0},"needsUser":[{"title":"\u4E00\u53E5\u8BDD\u5361\u70B9"}]}\uFF0C\u9762\u677F\u9760\u5B83\u4E0D\u7528\u70B9\u5F00\u5C31\u80FD\u770B\u5230\uFF1BneedsUser \u53EA\u5217\u4F60\u786E\u5B9E\u5728\u95EE\u6211\u7684\u4E8B\u3002\u8986\u76D6\u5199 ' + dir + '/buckets.json \u524D\u5148\u8BFB\u73B0\u6709\u6587\u4EF6\uFF0C\u4FDD\u7559\u5B83\u7684 "resolved" \u6570\u7EC4\uFF1BneedsUser \u91CC\u51E1\u4E0E\u8FD1 7 \u5929 resolved \u6761\u76EE\u540C\u6807\u9898\u7684\uFF0C\u4E0D\u518D\u5217\u5165\uFF0C\u9664\u975E\u6709\u65B0\u7684\u8BC1\u636E\u8868\u660E\u4ECD\u672A\u89E3\u51B3\uFF08\u90A3\u5C31\u5728\u6807\u9898\u91CC\u6CE8\u660E\u300C\u4E0A\u6B21\u5DF2\u6807\u8BB0\uFF0C\u4F46\u2026\u300D\uFF09\u3002',
+      patrolPrompt: (title, dir) => "\u73B0\u5728\u6309\u4FE1\u7BB1\u8C03\u5EA6\u8DD1\u4E00\u8F6E\u5DE1\u68C0\u4EFB\u52A1\u300C" + title + "\u300D\u3002\u5148\u8BFB C:\\Users\\HUAWEI\\.task-hub\\tasks.json \u548C " + dir + "\uFF0C\u518D\u8BFB HEAD.md / SUMMARY.md\uFF0C\u6709\u5219\u8BFB RUNBOOK.md / DECISIONS.md\uFF0C\u4EE5\u53CA\u672C\u8F6E\u6709\u53D8\u5316\u7684 progress \u7684\u6700\u540E\u4E09\u6BB5\u3002\u5BF9\u6BCF\u4E2A\u6210\u5458\u5206\u5728\u8DD1 / \u53EF\u63A8\u8FDB / \u7B49\u4F60\u5B9A / \u5DF2\u5B8C\u6210\uFF1B\u53EA\u7ED9\u53EF\u63A8\u8FDB\u7684\u53D1\u4E00\u6761\u56DB\u6BB5\u5F0F\u6D88\u606F\uFF08\u65B0\u4FE1\u606F / \u4E00\u4E2A\u53EF\u9A8C\u6536\u52A8\u4F5C / \u505C\u6B62\u6761\u4EF6 / \u5199\u56DE\u8DEF\u5F84\uFF0C\u5E26\u3010\u56DE\u8BDD\u3011\u548C returnResult\uFF09\uFF1B\u6709\u51FA\u5904\u7684\u7ED3\u8BBA\u5199\u8FDB SUMMARY.md\uFF1B\u547D\u4E2D\u786C\u8FB9\u754C\uFF08\u751F\u4EA7\u6539\u52A8\u3001\u5220\u6570\u636E\u3001\u5408\u5E76 master \u6216 release\u3001\u5BF9\u5916\u53D1\u6D88\u606F\uFF09\u624D\u95EE\u6211\uFF0C\u53E3\u5F84\u4E0E\u5B9E\u73B0\u9009\u62E9\u6309\u8BB0\u5F55\u81EA\u5DF1\u5B9A\u5E76\u5199\u660E\u4F9D\u636E\u3002\u987A\u624B\u628A\u6563\u843D\u5728\u76EE\u5F55\u91CC\u7684\u6210\u54C1\u79FB\u8FDB deliverables/\uFF08\u6309\u9700\u65B0\u5EFA\uFF09\u3002\u6210\u5458\u4E00\u5F8B\u62A5\u300C\u540D\u79F0 + \u5B8C\u6574 session id\u300D\u3002\u672C\u8F6E\u6536\u5C3E\u628A\u56DB\u6876\u8BA1\u6570\u4E0E\u7B49\u4F60\u5B9A\u6E05\u5355\u8986\u76D6\u5199\u5230 " + dir + '/patrol.json\uFF0C\u5F62\u5982 {"version":1,"updatedAt":<\u6BEB\u79D2>,"counts":{"running":0,"canAdvance":0,"needsUser":0,"done":0},"needsUser":[{"title":"\u4E00\u53E5\u8BDD\u5361\u70B9"}]}\uFF0C\u9762\u677F\u9760\u5B83\u4E0D\u7528\u70B9\u5F00\u5C31\u80FD\u770B\u5230\uFF1BneedsUser \u53EA\u5217\u4F60\u786E\u5B9E\u5728\u95EE\u6211\u7684\u4E8B\u3002\u8986\u76D6\u5199 ' + dir + '/patrol.json \u524D\u5148\u8BFB\u73B0\u6709\u6587\u4EF6\uFF0C\u4FDD\u7559\u5B83\u7684 "resolved" \u6570\u7EC4\uFF1BneedsUser \u91CC\u51E1\u4E0E\u8FD1 7 \u5929 resolved \u6761\u76EE\u540C\u6807\u9898\u7684\uFF0C\u4E0D\u518D\u5217\u5165\uFF0C\u9664\u975E\u6709\u65B0\u7684\u8BC1\u636E\u8868\u660E\u4ECD\u672A\u89E3\u51B3\uFF08\u90A3\u5C31\u5728\u6807\u9898\u91CC\u6CE8\u660E\u300C\u4E0A\u6B21\u5DF2\u6807\u8BB0\uFF0C\u4F46\u2026\u300D\uFF09\u3002\u4E0D\u8981\u53BB\u6539 ' + dir + "/buckets.json\uFF1A\u5B83\u662F\u770B\u677F\u751F\u6210\u5668\u7684\u8F93\u5165\uFF08lanes \u8FDB\u5EA6\uFF09\uFF0C\u5DE1\u68C0\u8BA1\u6570\u53EA\u5199 patrol.json\u3002",
       summarize: "\u8BA9\u534F\u8C03\u603B\u7ED3",
       summaryQueued: "\u5DF2\u5207\u5230\u534F\u8C03\u4F1A\u8BDD\uFF0C\u63D0\u793A\u8BCD\u5728\u5B83\u7684\u8F93\u5165\u6846\u91CC",
       summaryPrompt: (title, dir) => "\u73B0\u5728\u603B\u7ED3\u4EFB\u52A1\u300C" + title + "\u300D\u3002\u5148\u8BFB " + dir + "/SUMMARY.md \u548C\u6240\u6709 progress-*.md\uFF0C\u7136\u540E\u6309\u516D\u6BB5\u56DE\u7B54\uFF1A1) \u4E00\u53E5\u8BDD\u73B0\u72B6 2) \u5DF2\u5B8C\u6210 3) \u8FDB\u884C\u4E2D 4) \u5361\u4F4F\u7684\u5730\u65B9\u4E0E\u5728\u7B49\u8C01 5) \u5DF2\u7ECF\u8E29\u8FC7\u7684\u5751\u53CA\u5404\u81EA\u4F4D\u7F6E 6) \u63A5\u4E0B\u6765\u4E09\u6B65\u3002\u628A\u5DF2\u5B9A\u7684\u7ED3\u8BBA\u5E26\u51FA\u5904\u8FFD\u52A0\u8FDB SUMMARY.md\uFF0C\u672A\u5B9A\u7684\u7559\u5728\u5404 progress \u6587\u4EF6\u91CC\u3002",
@@ -2285,8 +2295,12 @@ ${GUEST_UI_LOOK_CSS}`;
   async function writeJson(path, value) {
     await host.writeFile(path, JSON.stringify(value, null, 2) + "\n");
   }
-  function parseBuckets(value) {
+  function isBoardBuckets(value) {
+    return !!value && typeof value === "object" && (value.version === 2 || value.version === 3 || Array.isArray(value.lanes));
+  }
+  function parseBuckets(value, sourceFile) {
     if (!value || typeof value !== "object") return null;
+    if (isBoardBuckets(value)) return null;
     const raw = value.counts && typeof value.counts === "object" ? value.counts : {};
     const num = (v2) => {
       const n = Number(v2);
@@ -2302,7 +2316,8 @@ ${GUEST_UI_LOOK_CSS}`;
         needsUser,
         done: num(raw.done)
       },
-      needsUser: items
+      needsUser: items,
+      file: sourceFile || ""
     };
   }
   function needsCount(task) {
@@ -2349,12 +2364,13 @@ ${GUEST_UI_LOOK_CSS}`;
     await Promise.all(tasks.map(async (task) => {
       const dir = String(task.progressDir || "").replace(/\\/g, "/").replace(/\/+$/, "");
       const found = await Promise.all([
+        readJson(dir + "/patrol.json", null),
         readJson(dir + "/buckets.json", null),
         host.readFile(dir + "/HEAD.md").then((file) => String(file && file.content || "")).catch(() => "")
       ]);
-      const parsed = parseBuckets(found[0]);
+      const parsed = parseBuckets(found[0], "patrol.json") || parseBuckets(found[1], "buckets.json");
       if (parsed) buckets.set(task.id, parsed);
-      const line = headBlocked(found[1]);
+      const line = headBlocked(found[2]);
       if (line) heads.set(task.id, line);
     }));
     S.buckets = buckets;
@@ -2387,16 +2403,90 @@ ${GUEST_UI_LOOK_CSS}`;
     const root = typeof value.progressRoot === "string" && value.progressRoot.startsWith("~/") ? value.progressRoot.replace(/\/+$/, "") : DEFAULT_ROOT;
     return { progressRoot: root };
   }
+  function tasksUnreadableError(detail) {
+    const error = new Error("tasks.json unreadable: " + detail);
+    error.code = "tasks-unreadable";
+    return error;
+  }
+  function fileMissing(error) {
+    const code = String(error && (error.code || error.name) || "").toLowerCase();
+    const message = String(error && error.message || error || "").toLowerCase();
+    if (code === "enoent" || code === "not_found") return true;
+    return ["not found", "no such file", "\u65E0\u6CD5\u627E\u5230", "\u6587\u4EF6\u4E0D\u5B58\u5728", "\u4E0D\u5B58\u5728"].some((hint) => message.includes(hint));
+  }
   async function readTasks() {
-    const value = await readJson(FILE_TASKS, { version: 1, tasks: [] });
-    const list = Array.isArray(value.tasks) ? value.tasks : [];
-    return list.filter((task) => task && typeof task.id === "string").map((task) => {
+    let content = "";
+    try {
+      const res = await host.readFile(FILE_TASKS);
+      content = res && typeof res.content === "string" ? res.content : "";
+    } catch (error) {
+      if (fileMissing(error)) return [];
+      throw tasksUnreadableError(String(error && (error.code || error.message) || error));
+    }
+    let value = null;
+    try {
+      value = JSON.parse(content);
+    } catch {
+      throw tasksUnreadableError("parse");
+    }
+    if (!value || !Array.isArray(value.tasks)) throw tasksUnreadableError("shape");
+    return value.tasks.filter((task) => task && typeof task.id === "string").map((task) => {
       if (!Array.isArray(task.members)) task.members = [];
       return task;
     });
   }
-  async function writeTasks(list) {
-    await writeJson(FILE_TASKS, { version: 1, tasks: list });
+  var rosterWriteChain = Promise.resolve();
+  function rosterError(code, detail) {
+    const error = new Error("tasks/save " + code + (detail ? " " + detail : ""));
+    error.code = code;
+    return error;
+  }
+  async function sendRosterWrite(op) {
+    if (typeof host.serviceRequest !== "function") throw rosterError("no-service-api");
+    const body = JSON.stringify(op);
+    if (body.length > 6e4) throw rosterError("task-too-large", String(body.length));
+    const res = await withTimeout(
+      host.serviceRequest({ method: "POST", path: "/tasks/save", body }),
+      15e3,
+      "tasks/save"
+    );
+    const text = typeof res?.body === "string" ? res.body : "";
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (res && res.status >= 200 && res.status < 300 && data && data.ok === true) return;
+    throw rosterError(String(data && data.error || "write-failed"));
+  }
+  function writeTasks(op) {
+    const run = rosterWriteChain.then(() => sendRosterWrite(op));
+    rosterWriteChain = run.then(
+      () => {
+      },
+      () => {
+      }
+    );
+    return run;
+  }
+  async function reloadRoster() {
+    const list = await readTasks();
+    S.ids = list.map((task) => task.id);
+    S.tasks = new Map(list.map((task) => [task.id, task]));
+  }
+  async function failRoster(error) {
+    const code = String(error && error.code || "ERR");
+    let message = t("saveFailed") + " " + code;
+    if (code === "task-too-large") message = t("taskTooLarge");
+    if (code === "bad-order" || code === "count-shrink") message = t("orderBad");
+    toast(message, "error");
+    try {
+      await reloadRoster();
+      render();
+    } catch (reloadError) {
+      if (String(reloadError && reloadError.code || "") === "tasks-unreadable") toast(t("tasksUnreadable"), "error");
+    }
   }
   function readable(task) {
     return typeof task.progressDir === "string" && task.progressDir.startsWith("~/");
@@ -2510,7 +2600,6 @@ ${GUEST_UI_LOOK_CSS}`;
       for (const repo of task.board && task.board.repos || []) {
         add(repo.root);
         if (repo.baseline) add(repo.baseline.path);
-        for (const slot of repo.longLived || []) add(slot.path);
         for (const row of repo.parallels || []) add(row.path);
       }
     }
@@ -2929,7 +3018,9 @@ ${GUEST_UI_LOOK_CSS}`;
       tickStates();
       if (!hadLive) void renderDetail();
     } catch (error) {
-      el2("status").textContent = error && error.code || "ERR";
+      const code = String(error && error.code || "ERR");
+      el2("status").textContent = code;
+      if (code === "tasks-unreadable") toast(t("tasksUnreadable"), "error");
       void panelTiming("load error " + String(error && error.message || error));
     }
   }
@@ -2937,14 +3028,27 @@ ${GUEST_UI_LOOK_CSS}`;
     task.updatedAt = Date.now();
     if (!S.ids.includes(task.id)) S.ids.push(task.id);
     S.tasks.set(task.id, task);
-    await writeTasks(S.ids.map((id) => S.tasks.get(id)).filter(Boolean));
+    try {
+      await writeTasks({ op: "upsert", task });
+    } catch (error) {
+      await failRoster(error);
+      throw error;
+    }
   }
   async function removeTask(id) {
     const task = S.tasks.get(id);
     const archived = task ? await archiveTaskDir(task) : { error: "no-task" };
+    const beforeIds = S.ids.slice();
     S.ids = S.ids.filter((x) => x !== id);
     S.tasks.delete(id);
-    await writeTasks(S.ids.map((taskId) => S.tasks.get(taskId)).filter(Boolean));
+    try {
+      await writeTasks({ op: "remove", id });
+    } catch (error) {
+      S.ids = beforeIds;
+      if (task) S.tasks.set(id, task);
+      await failRoster(error);
+      return;
+    }
     if (S.selected === id) S.selected = null;
     if (task) {
       toast(
@@ -3376,8 +3480,17 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   async function ackNeedsItem(task, rowTitle, action) {
     const dir = String(task.progressDir || "").replace(/\\/g, "/").replace(/\/+$/, "");
-    const cur = await readJson(dir + "/buckets.json", null);
-    if (!cur || !Array.isArray(cur.needsUser)) {
+    const patrol = await readJson(dir + "/patrol.json", null);
+    let cur = patrol && Array.isArray(patrol.needsUser) && !isBoardBuckets(patrol) ? patrol : null;
+    let targetFile = "patrol.json";
+    if (!cur) {
+      const legacy = await readJson(dir + "/buckets.json", null);
+      if (legacy && !isBoardBuckets(legacy) && Array.isArray(legacy.needsUser)) {
+        cur = legacy;
+        targetFile = "buckets.json";
+      }
+    }
+    if (!cur) {
       toast(t("ackStale"), "error");
       return;
     }
@@ -3407,8 +3520,8 @@ ${GUEST_UI_LOOK_CSS}`;
     cur.counts = counts;
     cur.resolved = resolved;
     cur.updatedAt = Date.now();
-    await writeJson(dir + "/buckets.json", cur);
-    const parsed = parseBuckets(cur);
+    await writeJson(dir + "/" + targetFile, cur);
+    const parsed = parseBuckets(cur, targetFile);
     S.buckets.set(task.id, parsed);
     const remaining = parsed ? parsed.needsUser : [];
     for (const node of document.querySelectorAll(".reader-mask")) node.remove();
@@ -3921,9 +4034,21 @@ ${GUEST_UI_LOOK_CSS}`;
     const labels = S.labels || {};
     return labels[repo.key] || labels[normPath(repo.root)] || repo.name || repo.key || "";
   }
+  function baselineDeclared(repo) {
+    const branch = String(repo && repo.baseline && repo.baseline.branch || "").trim();
+    return Boolean(branch) && branch !== "\u672A\u6307\u5B9A";
+  }
   function parallelPurpose(repo, dir) {
     const hit = (repo.parallels || []).find((row) => normPath(row.path) === normPath(dir));
     return hit && hit.purpose || "\u5E76\u884C\u5DE5\u4F5C\u533A\uFF0C\u4E0E\u57FA\u7EBF\u5E73\u7EA7\uFF0C\u65E0\u96B6\u5C5E\u5173\u7CFB\u3002";
+  }
+  var CREATED_NOTE = /^(?:已建|已创建|已经建好|新建)[:：]/;
+  var HARD_PATH = /(?:^|[\s，,：:（(])[A-Za-z]:[\\/]/;
+  function splitNote(note) {
+    const text = String(note || "").trim();
+    if (!text) return { shown: "", hidden: "" };
+    if (CREATED_NOTE.test(text) || HARD_PATH.test(text)) return { shown: "", hidden: text };
+    return { shown: text, hidden: "" };
   }
   function treeSlot(task, title, kind, members, note, foldKey, purpose, directory) {
     const slot = document.createElement("div");
@@ -3949,6 +4074,14 @@ ${GUEST_UI_LOOK_CSS}`;
       fold.appendChild(tag);
     }
     fold.onclick = () => treeToggle(foldKey);
+    const noteInfo = splitNote(note);
+    if (noteInfo.hidden) {
+      const mark = document.createElement("span");
+      mark.className = "tree-note-mark";
+      mark.textContent = "\u24D8";
+      mark.title = noteInfo.hidden;
+      fold.appendChild(mark);
+    }
     head.appendChild(fold);
     if (members.length) {
       const state = document.createElement("span");
@@ -3968,10 +4101,10 @@ ${GUEST_UI_LOOK_CSS}`;
     slot.appendChild(head);
     if (S.newFor === foldKey) slot.appendChild(newSessionEditor(task, title, members));
     if (!open) return slot;
-    if (note) {
+    if (noteInfo.shown) {
       const line = document.createElement("div");
       line.className = "tree-note";
-      line.textContent = note;
+      line.textContent = noteInfo.shown;
       slot.appendChild(line);
     }
     if (!members.length) {
@@ -4089,16 +4222,9 @@ ${GUEST_UI_LOOK_CSS}`;
     const repos = boardRepos(task);
     const slots = [];
     repos.forEach((repo) => {
-      ;
-      (repo.longLived || []).forEach((slot, index) => {
-        slots.push({ repo: repo.key, kind: "long", index, path: slot.path || "" });
-      });
-      if (repo.baseline) slots.push({ repo: repo.key, kind: "base", index: 0, path: repo.baseline.path || "" });
-    });
-    const tails = {};
-    slots.forEach((slot) => {
-      const tail = pathTail(slot.path);
-      if (tail) tails[tail] = (tails[tail] || 0) + 1;
+      const root = String(repo.root || "").trim();
+      if (root) slots.push({ repo: repo.key, kind: "long", index: 0, path: root, main: true });
+      if (baselineDeclared(repo)) slots.push({ repo: repo.key, kind: "base", index: 0, path: repo.baseline.path || "" });
     });
     const used = /* @__PURE__ */ new Set();
     const top = [];
@@ -4131,19 +4257,16 @@ ${GUEST_UI_LOOK_CSS}`;
     for (const member of task.members || []) {
       if (used.has(member)) continue;
       const dir = normPath(memberDir(member));
-      if (!dir || dir.includes("/") || tails[dir] !== 1) continue;
-      const hit = slots.find((slot) => pathTail(slot.path) === dir);
-      if (hit) put(hit, member);
-    }
-    for (const member of task.members || []) {
-      if (used.has(member)) continue;
-      const dir = normPath(memberDir(member));
       if (!dir.includes("/")) continue;
       const repo = repos.find((item) => {
-        const root = normPath(item.root);
-        return root && (dir === root || dir.startsWith(root + "/") || dir.startsWith(root + "--worktrees/"));
+        const root2 = normPath(item.root);
+        return root2 && (dir === root2 || dir.startsWith(root2 + "/") || dir.startsWith(root2 + "--worktrees/"));
       });
       if (!repo) continue;
+      const root = normPath(repo.root);
+      const tail = pathTail(dir);
+      const legacyLong = (tail === "test" || tail === "develop" || tail === "release") && (dir.startsWith(root + "--worktrees/") || dir.startsWith(root + "/.worktrees/")) && !(repo.parallels || []).some((row) => normPath(row.path) === dir);
+      if (legacyLong) continue;
       if (!parallel[repo.key]) parallel[repo.key] = /* @__PURE__ */ new Map();
       if (!parallel[repo.key].has(dir)) parallel[repo.key].set(dir, []);
       parallel[repo.key].get(dir).push(member);
@@ -4179,10 +4302,8 @@ ${GUEST_UI_LOOK_CSS}`;
       keys.push("tree:" + task.id + ":repo:" + repo.key);
       keys.push("tree:" + task.id + ":long:" + repo.key);
       keys.push("tree:" + task.id + ":exec:" + repo.key);
-      (repo.longLived || []).forEach((_, index) => {
-        keys.push("tree:" + task.id + ":slot:" + repo.key + ":long:" + index);
-      });
-      keys.push("tree:" + task.id + ":slot:" + repo.key + ":base");
+      if (String(repo.root || "").trim()) keys.push("tree:" + task.id + ":slot:" + repo.key + ":long:0");
+      if (baselineDeclared(repo)) keys.push("tree:" + task.id + ":slot:" + repo.key + ":base");
       const extras = laid.parallel[repo.key];
       if (extras) {
         for (const dir of extras.keys()) keys.push("tree:" + task.id + ":slot:" + repo.key + ":par:" + dir);
@@ -4205,9 +4326,9 @@ ${GUEST_UI_LOOK_CSS}`;
   function repoExecKeys(task, repo, laid) {
     const keys = [
       "tree:" + task.id + ":repo:" + repo.key,
-      "tree:" + task.id + ":exec:" + repo.key,
-      "tree:" + task.id + ":slot:" + repo.key + ":base"
+      "tree:" + task.id + ":exec:" + repo.key
     ];
+    if (baselineDeclared(repo)) keys.push("tree:" + task.id + ":slot:" + repo.key + ":base");
     const extras = laid.parallel[repo.key];
     if (extras) {
       for (const dir of extras.keys()) keys.push("tree:" + task.id + ":slot:" + repo.key + ":par:" + dir);
@@ -4266,10 +4387,7 @@ ${GUEST_UI_LOOK_CSS}`;
   function folderMembers(laid, repo, which) {
     const list = [];
     if (which !== "exec") {
-      ;
-      (repo.longLived || []).forEach((_, index) => {
-        for (const member of laid.placed[repo.key + ":long:" + index] || []) list.push(member);
-      });
+      for (const member of laid.placed[repo.key + ":long:0"] || []) list.push(member);
     }
     if (which !== "long") {
       for (const member of laid.placed[repo.key + ":base:0"] || []) list.push(member);
@@ -4299,39 +4417,13 @@ ${GUEST_UI_LOOK_CSS}`;
     const placed = laid || arrangeBoard(task);
     return repos.map((repo) => repoRank(placed, repo)).join(",");
   }
-  function siblingWorktree(root, name) {
-    const norm = String(root || "").replace(/\\/g, "/").replace(/\/+$/, "");
-    const slash = norm.lastIndexOf("/");
-    if (slash < 0) return "";
-    return norm.slice(0, slash) + "/" + norm.slice(slash + 1) + "--worktrees/" + name;
-  }
   function boardEntry(repo) {
     const root = String(repo.path || "").replace(/\\/g, "/");
-    const base = repo.base || "master";
-    const micro = repo.alias === "jonglfow-micro";
-    const slot = (kind, branch, path, purpose, note) => ({
-      kind,
-      branch,
-      path: path || "",
-      note: note || "",
-      purpose
-    });
     return {
       key: repo.alias,
       name: repo.label || repo.alias,
       root,
-      longLived: [
-        slot("main", base, root, "\u4E3B\u68C0\u51FA\u53EA\u8BFB\u3002\u4E0D\u5728\u8FD9\u91CC\u6539\u4EE3\u7801\uFF0C\u4E5F\u4E0D\u5207\u5206\u652F\u3002", "\u4E3B\u68C0\u51FA\u53EA\u8BFB"),
-        slot("test", "test", siblingWorktree(root, "test"), "\u957F\u671F\u6D4B\u8BD5\u76EE\u5F55\u3002\u5408\u8FDB test \u53EA\u80FD\u5728\u8FD9\u4E2A\u76EE\u5F55\u91CC\u505A\u3002\u76EE\u5F55\u8FD8\u6CA1\u5EFA\u65F6\u4E0D\u4F1A\u81EA\u52A8\u521B\u5EFA\u3002"),
-        slot("develop", "develop", siblingWorktree(root, "develop"), "\u957F\u671F\u5F00\u53D1\u76EE\u5F55\u3002\u5408\u8FDB develop \u53EA\u80FD\u5728\u8FD9\u4E2A\u76EE\u5F55\u91CC\u505A\u3002\u76EE\u5F55\u8FD8\u6CA1\u5EFA\u65F6\u4E0D\u4F1A\u81EA\u52A8\u521B\u5EFA\u3002"),
-        slot(
-          "release",
-          "release",
-          micro ? "" : siblingWorktree(root, "release"),
-          micro ? "\u672C\u5730\u5EFA\u4E0D\u51FA release \u68C0\u51FA\uFF0C\u56E0\u4E3A refs/heads/release \u548C\u5DF2\u6709\u7684 release/* \u649E\u540D\u3002\u5408 release \u8D70\u4E91\u6548 MR\u3002" : "\u957F\u671F\u9884\u53D1\u76EE\u5F55\u3002\u5408\u8FDB release \u53EA\u80FD\u5728\u8FD9\u4E2A\u76EE\u5F55\u91CC\u505A\u3002\u76EE\u5F55\u8FD8\u6CA1\u5EFA\u65F6\u4E0D\u4F1A\u81EA\u52A8\u521B\u5EFA\u3002",
-          micro ? "\u672C\u5730\u5EFA\u4E0D\u51FA\uFF1Arefs/heads/release \u4E0E release/* \u51B2\u7A81\u3002\u5408 release \u8D70\u4E91\u6548 MR\u3002" : ""
-        )
-      ],
+      base: repo.base || "master",
       baseline: {
         branch: "\u672A\u6307\u5B9A",
         path: "",
@@ -4482,16 +4574,20 @@ ${GUEST_UI_LOOK_CSS}`;
       body.className = "tree-body";
       const longKey = "tree:" + task.id + ":long:" + repo.key;
       const longOpen = treeOpen(longKey, false);
-      body.appendChild(treeButton("\u957F\u671F", longKey, longOpen, "sub long", folderMembers(laid, repo, "long")));
+      body.appendChild(treeButton("\u4E3B\u68C0\u51FA", longKey, longOpen, "sub long", folderMembers(laid, repo, "long")));
       if (longOpen) {
         const longBody = document.createElement("div");
         longBody.className = "tree-body";
-        (repo.longLived || []).forEach((slot, index) => {
-          const names = { main: "\u4E3B\u68C0\u51FA", test: "test", develop: "develop", release: "release" };
-          const title = (names[slot.kind] || slot.kind || "") + " " + (slot.branch || "");
-          const members = laid.placed[repo.key + ":long:" + index] || [];
-          longBody.appendChild(treeSlot(task, title.trim(), "", members, slot.note || "", "tree:" + task.id + ":slot:" + repo.key + ":long:" + index, slot.purpose || slot.note || "\u957F\u671F\u76EE\u5F55\u3002\u8FD9\u4E2A\u4F4D\u7F6E\u4E0D\u968F\u8FD9\u4EF6\u4EFB\u52A1\u5220\u9664\u3002", slot.path));
-        });
+        const root = String(repo.root || "").trim();
+        if (root) {
+          const members = laid.placed[repo.key + ":long:0"] || [];
+          longBody.appendChild(treeSlot(task, repo.base || "master", "\u4E3B\u68C0\u51FA", members, "\u4E3B\u68C0\u51FA\u53EA\u8BFB\u3002\u5408\u957F\u671F\u5206\u652F\u65F6\u4E34\u65F6 detached\uFF0C\u5408\u5B8C\u5207\u56DE\u4E3B\u5206\u652F\u3002", "tree:" + task.id + ":slot:" + repo.key + ":long:0", "\u4E3B\u68C0\u51FA\u53EA\u8BFB\u3002\u4E0D\u5728\u8FD9\u91CC\u6539\u4EE3\u7801\u3002", root));
+        } else {
+          const empty = document.createElement("div");
+          empty.className = "tree-empty";
+          empty.textContent = t("execEmpty");
+          longBody.appendChild(empty);
+        }
         body.appendChild(longBody);
       }
       const execKey = "tree:" + task.id + ":exec:" + repo.key;
@@ -4500,14 +4596,25 @@ ${GUEST_UI_LOOK_CSS}`;
       if (execOpen) {
         const execBody = document.createElement("div");
         execBody.className = "tree-body";
-        const baseline = repo.baseline || { branch: "\u672A\u6307\u5B9A", path: "", note: "\u8FD9\u4EF6\u4EFB\u52A1\u8FD8\u6CA1\u6709\u6307\u5B9A\u57FA\u7EBF" };
-        const baseMembers = laid.placed[repo.key + ":base:0"] || [];
-        execBody.appendChild(treeSlot(task, baseline.branch || "\u672A\u6307\u5B9A", "\u57FA\u7EBF", baseMembers, baseline.note || "", "tree:" + task.id + ":slot:" + repo.key + ":base", baseline.purpose || "\u8FD9\u4EF6\u4EFB\u52A1\u7684\u57FA\u7EBF\u3002\u65B0\u5206\u652F\u4ECE\u8FD9\u91CC\u62C9\uFF0C\u505A\u5B8C\u5408\u56DE\u8FD9\u91CC\u3002", baseline.path));
+        let execRows = 0;
+        if (baselineDeclared(repo)) {
+          const baseline = repo.baseline;
+          const baseMembers = laid.placed[repo.key + ":base:0"] || [];
+          execBody.appendChild(treeSlot(task, baseline.branch, "\u57FA\u7EBF", baseMembers, baseline.note || "", "tree:" + task.id + ":slot:" + repo.key + ":base", baseline.purpose || "\u8FD9\u4EF6\u4EFB\u52A1\u7684\u57FA\u7EBF\u3002\u65B0\u5206\u652F\u4ECE\u8FD9\u91CC\u62C9\uFF0C\u505A\u5B8C\u5408\u56DE\u8FD9\u91CC\u3002", baseline.path));
+          execRows += 1;
+        }
         const extras = laid.parallel[repo.key];
         if (extras) {
           for (const [dir, members] of extras) {
             execBody.appendChild(treeSlot(task, pathTail(dir), "\u5E76\u884C", members, "", "tree:" + task.id + ":slot:" + repo.key + ":par:" + dir, parallelPurpose(repo, dir), dir));
+            execRows += 1;
           }
+        }
+        if (!execRows) {
+          const empty = document.createElement("div");
+          empty.className = "tree-empty";
+          empty.textContent = t("execEmpty");
+          execBody.appendChild(empty);
         }
         body.appendChild(execBody);
       }
@@ -4593,7 +4700,7 @@ ${GUEST_UI_LOOK_CSS}`;
         S.repoPick = !S.repoPick;
         S.repoChosen = /* @__PURE__ */ new Set();
         void renderDetail();
-      }, "\u4ECE\u4ED3\u5E93\u540D\u5355\u91CC\u52A0\u9879\u76EE\u3002\u52A0\u4E0A\u5C31\u5E26\u957F\u671F\u76EE\u5F55\uFF1A\u4E3B\u68C0\u51FA\u3001test\u3001develop\u3001release\u3002\u4E0D\u5EFA worktree\uFF0C\u6267\u884C\u57FA\u7EBF\u5148\u7A7A\u7740\u3002"),
+      }, "\u4ECE\u4ED3\u5E93\u540D\u5355\u91CC\u52A0\u9879\u76EE\u3002\u52A0\u4E0A\u5C31\u5E26\u4E3B\u68C0\u51FA\uFF08root + base\uFF09\uFF1B\u4E0D\u5EFA worktree\uFF0C\u6267\u884C\u57FA\u7EBF\u5148\u7A7A\u7740\u3002"),
       button2(t("addSession"), "accent", () => void openPicker(task), t("hintAdd")),
       moreBtn,
       del
@@ -4654,7 +4761,7 @@ ${GUEST_UI_LOOK_CSS}`;
       tag.textContent = t("external");
       prow.appendChild(tag);
     }
-    const boardUrl = BOARD_SITE + "/" + encodeURIComponent(task.id) + "/";
+    const boardUrl = BOARD_SITE + "/board/#" + encodeURIComponent(task.id);
     prow.append(
       button2(t("copyPath"), "", async () => {
         try {
@@ -4835,7 +4942,7 @@ ${GUEST_UI_LOOK_CSS}`;
       }
       if (boardRepos(task)) {
         const open = executionFoldKeys(task).some((key) => S.expanded.has(key));
-        const fold = button2(open ? t("foldAll") : t("foldOpen"), "", () => toggleExecution(task), "\u6536\u8D77\u540E\u6BCF\u4E2A\u4ED3\u5E93\u53EA\u7559\u9879\u76EE\u540D\u79F0\uFF0C\u957F\u671F\u548C\u6267\u884C\u4E00\u8D77\u6298\u4E0A\u3002\u534F\u8C03\u4E0D\u52A8\u3002");
+        const fold = button2(open ? t("foldAll") : t("foldOpen"), "", () => toggleExecution(task), "\u6536\u8D77\u540E\u6BCF\u4E2A\u4ED3\u5E93\u53EA\u7559\u9879\u76EE\u540D\u79F0\uFF0C\u4E3B\u68C0\u51FA\u4E00\u548C\u6267\u884C\u4E00\u8D77\u6298\u4E0A\u3002\u534F\u8C03\u4E0D\u52A8\u3002");
         fold.classList.add("foldall");
         dirs.appendChild(fold);
       }
@@ -4961,9 +5068,17 @@ ${GUEST_UI_LOOK_CSS}`;
     const from = S.ids.indexOf(fromId);
     const to = S.ids.indexOf(toId);
     if (from < 0 || to < 0 || from === to) return;
+    const beforeIds = S.ids.slice();
     S.ids.splice(from, 1);
     S.ids.splice(to, 0, fromId);
-    await writeTasks(S.ids.map((id) => S.tasks.get(id)).filter(Boolean));
+    try {
+      await writeTasks({ op: "order", ids: S.ids.slice() });
+    } catch (error) {
+      S.ids = beforeIds;
+      await failRoster(error);
+      render();
+      return;
+    }
     render();
   }
   async function reorder(task, fromId, toId) {
@@ -5126,8 +5241,11 @@ ${GUEST_UI_LOOK_CSS}`;
           if (!task.members.some((member) => member.sessionId === coord.id)) {
             task.members.push({ sessionId: coord.id, title: coordTitle, directory: task.id, role: "main" });
           }
-          await persist(task).catch(() => {
-          });
+          try {
+            await persist(task);
+          } catch {
+            return;
+          }
           render();
           toast(t("coordCreated"), "success");
           return;

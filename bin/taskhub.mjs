@@ -12,7 +12,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
-import { runBoardGen } from "../scripts/board-gen.mjs"
+import { runBoardGen, overviewTask, listTasks, checkTask, doctor } from "../scripts/board-gen.mjs"
 
 const HOME = process.env.USERPROFILE || os.homedir()
 const TASKS_ROOT = path.join(HOME, ".task-hub", "tasks")
@@ -255,34 +255,15 @@ function posixPath(value) {
   return String(value || "").replace(/\\/g, "/")
 }
 
-function boardSlot(kind, branch, slotPath, purpose, note) {
-  return { kind, branch, path: posixPath(slotPath), note: note || "", purpose }
-}
-
-/** 与面板「加项目」同一套：长期四格必有，执行基线先空着。不建 worktree。 */
+/** 与面板「加项目」同一套：仓库条 + 主检出（root/base），执行基线先空着。不建 worktree。 */
 function makeBoardEntry(repo) {
   const root = path.normalize(repo.path)
   const base = repo.base || "master"
-  const micro = repo.alias === "jonglfow-micro"
-  const sibling = (name) => worktreePathFor(root, name)
   return {
     key: repo.alias,
     name: repo.label || repo.alias,
     root: posixPath(root),
-    longLived: [
-      boardSlot("main", base, root, "主检出只读。不在这里改代码，也不切分支。", "主检出只读"),
-      boardSlot("test", "test", sibling("test"), "长期测试目录。合进 test 只能在这个目录里做。目录还没建时不会自动创建。", ""),
-      boardSlot("develop", "develop", sibling("develop"), "长期开发目录。合进 develop 只能在这个目录里做。目录还没建时不会自动创建。", ""),
-      boardSlot(
-        "release",
-        "release",
-        micro ? "" : sibling("release"),
-        micro
-          ? "本地建不出 release 检出，因为 refs/heads/release 和已有的 release/* 撞名。合 release 走云效 MR。"
-          : "长期预发目录。合进 release 只能在这个目录里做。目录还没建时不会自动创建。",
-        micro ? "本地建不出：refs/heads/release 与 release/* 冲突。合 release 走云效 MR。" : ""
-      )
-    ],
+    base,
     baseline: {
       branch: "未指定",
       path: "",
@@ -331,6 +312,9 @@ function attachBoard(task, aliases, flags) {
     if (existing) {
       if (baseline && (!existing.baseline || !existing.baseline.branch || existing.baseline.branch === "未指定")) {
         existing.baseline = baseline
+        if (baseline.path) {
+          existing.parallels = (existing.parallels || []).filter((row) => posixPath(row.path).toLowerCase() !== baseline.path.toLowerCase())
+        }
         updated.push(repo.alias)
       } else skipped.push(repo.alias)
       continue
@@ -341,6 +325,49 @@ function attachBoard(task, aliases, flags) {
     added.push(repo.alias)
   }
   return { added, updated, skipped }
+}
+
+/** 把已建/已 recorder 的执行 worktree 写进 board.repos 唯一账本（2026-12-16 合并 task.repos）。 */
+function recordWorktree(task, repo, row) {
+  if (!task.board || typeof task.board !== "object") task.board = { repos: [] }
+  if (!Array.isArray(task.board.repos)) task.board.repos = []
+  const alias = repo.alias || path.basename(repo.path || "")
+  let entry = task.board.repos.find((item) => item.key === alias)
+  if (!entry) {
+    entry = makeBoardEntry({ alias, label: repo.label, path: repo.path, base: repo.base })
+    task.board.repos.push(entry)
+  }
+  entry.root = entry.root || posixPath(path.normalize(repo.path || ""))
+  entry.base = entry.base || repo.base || "master"
+  const rowPath = posixPath(path.normalize(String(row.path || "")))
+  const eq = (a, b) => posixPath(a).toLowerCase() === posixPath(b).toLowerCase()
+  const declared = Boolean(entry.baseline && entry.baseline.branch && entry.baseline.branch !== "未指定")
+  if (!declared) {
+    entry.baseline = {
+      branch: row.branch,
+      path: rowPath,
+      note: "",
+      purpose: "这件任务的基线。新分支从这里拉，做完合回这里。"
+    }
+    entry.parallels = (entry.parallels || []).filter((item) => !eq(item.path, rowPath))
+    return { entry, kind: "baseline" }
+  }
+  if (eq(entry.baseline.path, rowPath) || entry.baseline.branch === row.branch) {
+    if (!entry.baseline.path) entry.baseline.path = rowPath
+    entry.parallels = (entry.parallels || []).filter((item) => !eq(item.path, rowPath))
+    return { entry, kind: "baseline-updated" }
+  }
+  entry.parallels = Array.isArray(entry.parallels) ? entry.parallels : []
+  const at = entry.parallels.findIndex((item) => eq(item.path, rowPath))
+  const item = {
+    path: rowPath,
+    branch: row.branch,
+    base: row.base || "",
+    purpose: (at >= 0 && entry.parallels[at].purpose) || "并行工作区，与基线平级，无隶属关系。"
+  }
+  if (at >= 0) entry.parallels[at] = item
+  else entry.parallels.push(item)
+  return { entry, kind: "parallel" }
 }
 
 function taskDirOf(task) {
@@ -457,25 +484,21 @@ function cmdWorktreeCreate() {
   const branch = String(flags.branch || "").trim()
   if (!repoArg || !branch) fail("missing-fields", "--repo --branch 都要给（绑任务时再加 --task）")
 
-  // 2026-11-14：长期 worktree（test / develop / release）常驻，不绑任务、不进基线表。
-  const longLived = Boolean(flags["long-lived"])
-  const LONG_LIVED = new Set(["test", "develop", "release", "master", "main"])
-  if (longLived) {
-    if (!LONG_LIVED.has(branch)) fail("bad-long-lived-branch", "长期 worktree 只允许 test / develop / release / master / main")
-  } else {
-    if (!taskId) fail("missing-fields", "绑任务的 worktree 必须给 --task")
-    if (!validBranch(branch)) fail("bad-branch", "只允许 feature/<slug> 或 hotfix/<slug>，ASCII，≤60 字符（长期分支加 --long-lived）")
+  // 修复(2026-12-16)：长期 worktree（test / develop / release）已取消，合并改在主检出临时 detached。
+  if (flags["long-lived"]) {
+    fail("long-lived-removed", "长期 worktree 已取消（2026-12-16）：合 test/develop/release 请在仓库主检出临时 git switch --detach origin/<branch>，合并 push 后 git switch master|main 切回；不再新建长期 worktree")
   }
+  if (!taskId) fail("missing-fields", "绑任务的 worktree 必须给 --task")
+  if (!validBranch(branch)) fail("bad-branch", "只允许 feature/<slug> 或 hotfix/<slug>，ASCII，≤60 字符")
 
-  const data = longLived ? null : loadTasks()
-  const task = longLived ? null : findTask(data, taskId)
+  const data = loadTasks()
+  const task = findTask(data, taskId)
   const repo = resolveRepo(repoArg)
   const repoPath = path.normalize(expandHome(repo.path))
   if (!isGitRoot(repoPath)) fail("repo-not-git-root", repoPath)
 
   const base = String(flags.base || repo.base || "master").trim()
-  // 长期 worktree：目录名就是分支名（test / develop / release），从同名远端分支检出
-  const name = longLived ? branch : branch.split("/").slice(1).join("-")
+  const name = branch.split("/").slice(1).join("-")
   const wtPath = worktreePathFor(repoPath, name, repo.worktreeStyle)
   if (fs.existsSync(wtPath)) fail("path-exists", wtPath)
 
@@ -483,46 +506,31 @@ function cmdWorktreeCreate() {
   const fetched = git(["fetch", "origin", "--prune"], repoPath, 60000)
   if (!fetched.ok) fetchNote = "fetch-failed: " + (fetched.err || fetched.message).slice(0, 160)
 
-  let addArgs
-  let baseRef
-  if (longLived) {
-    // 长期分支：本地已有就复用，没有就从 origin/<branch> 建跟踪分支
-    const localExists = git(["rev-parse", "--verify", "refs/heads/" + branch], repoPath, 15000).ok
-    const originRef = "origin/" + branch
-    const hasOrigin = git(["rev-parse", "--verify", originRef], repoPath, 15000).ok
-    if (!localExists && !hasOrigin) fail("branch-unknown", branch)
-    baseRef = localExists ? branch : originRef
-    addArgs = localExists
-      ? ["worktree", "add", wtPath, branch]
-      : ["worktree", "add", "--track", "-b", branch, wtPath, originRef]
-  } else {
-    const branchExists = git(["rev-parse", "--verify", "refs/heads/" + branch], repoPath, 15000)
-    if (branchExists.ok) fail("branch-exists", branch)
-    const originBase = "origin/" + base
-    const hasOrigin = git(["rev-parse", "--verify", originBase], repoPath, 15000).ok
-    baseRef = hasOrigin ? originBase : base
-    const baseCheck = git(["rev-parse", "--verify", baseRef], repoPath, 15000)
-    if (!baseCheck.ok) fail("base-unknown", baseRef)
-    addArgs = ["worktree", "add", "-b", branch, wtPath, baseRef]
-  }
+  const branchExists = git(["rev-parse", "--verify", "refs/heads/" + branch], repoPath, 15000)
+  if (branchExists.ok) fail("branch-exists", branch)
+  const originBase = "origin/" + base
+  const hasOrigin = git(["rev-parse", "--verify", originBase], repoPath, 15000).ok
+  const baseRef = hasOrigin ? originBase : base
+  const baseCheck = git(["rev-parse", "--verify", baseRef], repoPath, 15000)
+  if (!baseCheck.ok) fail("base-unknown", baseRef)
+  const addArgs = ["worktree", "add", "-b", branch, wtPath, baseRef]
 
   const baseSha = (git(["rev-parse", "--verify", baseRef], repoPath, 15000).out || "").trim()
-  const plan = { task: longLived ? null : taskId, repo: repo.alias || path.basename(repoPath), path: wtPath, branch, baseRef, baseSha, longLived, fetchNote }
+  const plan = { task: taskId, repo: repo.alias || path.basename(repoPath), path: wtPath, branch, baseRef, baseSha, fetchNote }
   if (flags["dry-run"]) return ok({ dryRun: true, ...plan })
 
   const added = git(addArgs, repoPath, 900000)
   if (!added.ok) fail("worktree-failed", (added.err || added.message || added.out).slice(0, 600))
 
   const head = git(["rev-parse", "--short", "HEAD"], wtPath, 15000)
-  // 长期 worktree 不绑任务，不写 tasks.json
-  if (!longLived && !flags["no-record"]) {
-    task.repos = Array.isArray(task.repos) ? task.repos : []
-    task.repos.push({ alias: repo.alias || path.basename(repoPath), path: wtPath, branch, base, createdAt: Date.now() })
+  let recorded = ""
+  if (!flags["no-record"]) {
+    recorded = recordWorktree(task, { alias: repo.alias || path.basename(repoPath), label: repo.label, path: repoPath, base: repo.base || base }, { branch, path: wtPath, base }).kind
     task.updatedAt = Date.now()
     saveTasks(data)
   }
 
-  ok({ task: longLived ? null : taskId, repo: repo.alias || path.basename(repoPath), path: wtPath, branch, baseRef, head: head.out.trim(), longLived, fetchNote })
+  ok({ task: taskId, repo: repo.alias || path.basename(repoPath), path: wtPath, branch, baseRef, head: head.out.trim(), recorded, fetchNote })
 }
 
 function cmdRepoRecord() {
@@ -539,14 +547,11 @@ function cmdRepoRecord() {
 
   const data = loadTasks()
   const task = findTask(data, taskId)
-  task.repos = Array.isArray(task.repos) ? task.repos : []
-  const exists = task.repos.some((r) => path.normalize(r.path).toLowerCase() === wtPath.toLowerCase())
-  if (!exists) {
-    task.repos.push({ alias: repoArg, path: wtPath, branch, base, createdAt: Date.now() })
-    task.updatedAt = Date.now()
-    saveTasks(data)
-  }
-  ok({ task: taskId, repo: repoArg, path: wtPath, branch, base, added: !exists, count: task.repos.length })
+  const repo = resolveRepo(repoArg)
+  const { entry, kind } = recordWorktree(task, { alias: repo.alias || repoArg, label: repo.label, path: repo.path, base: repo.base || base }, { branch, path: wtPath, base })
+  task.updatedAt = Date.now()
+  saveTasks(data)
+  ok({ task: taskId, repo: repoArg, path: wtPath, branch, base, recorded: kind, count: (entry.parallels || []).length })
 }
 
 async function cmdSessionCreate() {
@@ -574,10 +579,13 @@ function cmdMemberAdd() {
   const task = findTask(data, taskId)
   task.members = Array.isArray(task.members) ? task.members : []
   if (task.members.some((m) => m.sessionId === sessionId)) fail("already-member", sessionId)
+  const dirRaw = flags.dir ? String(flags.dir) : (task.progressDir || "~/.task-hub/tasks/" + taskId)
+  const dir = path.normalize(expandHome(dirRaw))
+  if (!path.isAbsolute(dir)) fail("bad-dir", "--dir 必须是绝对路径：" + dirRaw)
   task.members.push({
     sessionId,
     title,
-    directory: String(flags.dir || taskId),
+    directory: dir,
     role
   })
   task.updatedAt = Date.now()
@@ -606,10 +614,13 @@ function cmdCoordinator() {
   task.members = Array.isArray(task.members) ? task.members : []
   if (!task.members.some((m) => m.sessionId === sessionId)) {
     const title = String(flags.title || "").trim() || "协调 · " + (task.title || taskId)
+    const dirRaw = flags.dir ? String(flags.dir) : (task.progressDir || "~/.task-hub/tasks/" + taskId)
+    const dir = path.normalize(expandHome(dirRaw))
+    if (!path.isAbsolute(dir)) fail("bad-dir", "--dir 必须是绝对路径：" + dirRaw)
     task.members.push({
       sessionId,
       title,
-      directory: String(flags.dir || task.progressDir || "").replace(/^~/, HOME),
+      directory: dir,
       role: "main"
     })
   }
@@ -639,6 +650,30 @@ function cmdBoardGen() {
   }
 }
 
+function cmdOverview() {
+  const taskId = String(flags.task || "").trim()
+  if (!taskId) fail("missing-fields", "overview 需要 --task <id>")
+  const data = loadTasks()
+  const task = findTask(data, taskId)
+  ok(overviewTask(task))
+}
+
+function cmdList() {
+  ok(listTasks({ active: Boolean(flags.active) }))
+}
+
+function cmdCheck() {
+  const taskId = String(flags.task || "").trim()
+  if (!taskId) fail("missing-fields", "check 需要 --task <id>")
+  const data = loadTasks()
+  const task = findTask(data, taskId)
+  ok(checkTask(task))
+}
+
+function cmdDoctor() {
+  ok(doctor())
+}
+
 function help() {
   const lines = [
     "taskhub — 任务协作板受控命令（给协调会话用）",
@@ -647,15 +682,19 @@ function help() {
     "  taskhub task-create --title <t> --goal <g> --accept <a> [--repos a,b] [--baseline feature/<slug>] [--dry-run]",
     "  taskhub board-add --task <id> --repo <alias>[,alias] [--baseline feature/<slug>] [--baseline-path <abs>] [--dry-run]",
     "  taskhub worktree-create --task <id> --repo <alias> --branch feature/<slug> [--base master] [--no-record] [--dry-run]",
-    "  taskhub worktree-create --repo <alias> --branch test|develop|release --long-lived [--dry-run]   # 长期 worktree，不绑任务",
     "  taskhub repo-record --task <id> --repo <alias> --path <abs> --branch feature/<slug> [--base master] [--dry-run]",
     "  taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]",
     "  taskhub member-add --task <id> --session <ses_x> --title <t> [--role main|helper] [--dir <abs>]",
     "  taskhub coordinator --task <id> --session <ses_x> [--title <t>] [--dir <abs>] | --none   # 设定/清空协调会话（自动补进成员）",
     "  taskhub task-show --task <id>",
-    "  taskhub board-gen --task <id> | --all [--dry-run] [--site DIR]   # 从账本(tasks.json + HEAD/SUMMARY + buckets.json)生成看板 status.js 与 panel-data 行",
+    "  taskhub list [--active]   # 只读：任务摘要（id/title/status/coordinator/成员数/updatedAt/progressDir）",
+    "  taskhub check --task <id>   # 只读：核对仓库主检出/基线/并行 git 状态与成员归属",
+    "  taskhub doctor   # 只读：全局体检（预算/孤儿目录/悬空路径/baseline/成员/脏 buckets 等）",
+    "  taskhub overview --task <id>   # 只读：按仓看 root/基线/并行/挂着会话与未归属会话",
+    "  taskhub board-gen --task <id> | --all [--dry-run] [--site DIR]   # 从账本生成 board-data.js（页面唯一数据源）、兼容 status.js 与 panel-data tasks 行；不写任务页 HTML，--task 需已有 board-data.js（缺失先 --all）",
     "",
-    "worktree 落点：D:\\work\\<repo>--worktrees\\<名字>。board-add 只写目录，不建 worktree。"
+    "worktree 落点：D:\\work\\<repo>--worktrees\\<名字>。board-add 只写目录，不建 worktree。",
+    "长期 worktree（--long-lived）已取消（2026-12-16）：合 test/develop/release 请在仓库主检出临时 git switch --detach origin/<branch>，合完切回主分支。"
   ]
   process.stdout.write(lines.join("\n") + "\n")
 }
@@ -670,6 +709,10 @@ const table = {
   "member-add": cmdMemberAdd,
   "coordinator": cmdCoordinator,
   "task-show": cmdTaskShow,
+  "list": cmdList,
+  "check": cmdCheck,
+  "doctor": cmdDoctor,
+  "overview": cmdOverview,
   "board-gen": cmdBoardGen,
 }
 

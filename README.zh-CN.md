@@ -16,7 +16,9 @@ node scripts/install-integrations.mjs --main-agent "build"
 taskhub task-create --title "..." --goal "..." --accept "..." --repos cashier
 ```
 
-重启 OpenChamber，打开 Task Hub 面板，应当看到「仓库 → 长期四格 / 执行基线 → 会话」三级。
+重启 OpenChamber，打开 Task Hub 面板，应当看到「仓库 → 主检出 / 执行 worktree（基线与并行同级）→ 会话」三级。
+
+只读检查（不写文件、不 fetch）：`taskhub list [--active]` 列任务摘要，`taskhub check --task <id>` 核对各仓主检出 / 基线 / 并行的 git 状态与成员归属，`taskhub doctor` 做全局体检（预算、孤儿目录、悬空 worktree 路径、缺 base、`buckets.repos` 残留等）。
 
 完整步骤见：
 
@@ -40,7 +42,7 @@ taskhub task-create --title "..." --goal "..." --accept "..." --repos cashier
 ## 能做什么
 
 - **一件任务多个会话**：从 OpenChamber 里已打开的项目中添加会话，拖动排序，顺序会保存。
-- **每件任务一个共享进度目录**：`README.md`（口径）、`SUMMARY.md`（已定结论）、每个会话一份 `progress-<id后6位>.md`。面板显示每个文件在不在、多大。
+- **每件任务一个共享进度目录**：强制 `HEAD.md`（当前状态）、`SUMMARY.md`（已定结论）、`progress/progress-<id后6位>.md`（每个会话一份）；`DECISIONS.md`、`RUNBOOK.md`、`deliverables/`、`archive/` 按需可选；巡检计数写 `patrol.json`。面板显示每个文件在不在、多大。
 - **实时状态**：运行中、等你回答、空闲或找不到，和左侧栏用的是同一份活动状态。
 - **点名字跳会话**：点一下会话名就打开那个聊天。
 - **自动刷新**：3 秒一轮，编辑时可以关掉。
@@ -51,7 +53,8 @@ taskhub task-create --title "..." --goal "..." --accept "..." --repos cashier
 
 - `tasks.json`：任务板本身，一件任务一条，带成员。面板和任意智能体读写同一份，所以终端、技能、别的工具也能直接改。
 - `settings.json`：进度根目录。
-- `<任务 id>/`：该任务的进度目录（`README.md`、`SUMMARY.md`、`progress-*.md`）。
+- `<任务 id>/`：该任务的进度目录（强制 `HEAD.md`、`SUMMARY.md`、`progress/`；按需 `DECISIONS.md`、`RUNBOOK.md`、`deliverables/`、`archive/`；巡检计数写 `patrol.json`）。
+- `state/dispatch/<task-id>.json`：协调会话的调度记录（2026-12-16 起从任务目录移到这里）。
 
 ## 状态是怎么来的
 
