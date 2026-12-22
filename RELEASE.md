@@ -1,5 +1,18 @@
 # 发布材料（Task Hub）
 
+## Task Hub 2.0.0（2026-12-22）
+
+看板 2.0：薄记录真源 + 只读 OpenChamber 面板；旧 `tasks.json` 写入、`board-gen`/Web 站点与旧七件套退役。
+
+- **Phase 1 数据层 / CLI**：新增 `scripts/board-store.mjs`（薄记录 schema 校验、`~/.task-hub/board/tasks/<id>.json`、单写者 + tmp/rename 原子写 + `rev` + 备份、无锁）；新增 `taskhub record-list` / `record-show` / `record-set` / `record-migrate` / `record-export-legacy`；`taskhub list` / `doctor` 改为读薄记录 + legacy 只读摘要 + 孤儿任务目录；service 新增只读 `GET /board`（records + legacy + errors + runtime），不落任何派生文件。
+- **Phase 2 面板与旧入口停用**：面板切换为只读 `GET /board` + `host.onSessions` 推送（旧 UI：tabs/搜索/排序/活跃会话/待回答/详情/跳转保留，不写文件）；service 旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 返回 `410 deprecated`；旧 CLI 写命令 `board-add` / `repo-record` / `member-add` / `coordinator` / 旧 `task-create` 路径 / `board-gen` 返回 `deprecated` 非 0；`worktree-create` 改为只建 git worktree、不记账；新增 `taskhub task-create`（最小任务目录 + 注册项目 + lead 会话 + 首版薄记录，不生成旧文档）；`package.json` 升 `2.0.0`，capabilities 收窄为 `["sessions"]`，删除 `filesystem` / `prompt`，service 保留。
+- **Phase 3 模板 / 文档 / 回投协议**：`integrations/opencode/` 中 `信箱调度` / `看板操作` / `worktree-builder` / `分档开发主代理` / `task-board` 模板切换新流程（`看板操作` 与 `task-board` 标已退役）；README / DESIGN / RELEASE / docs 同步更新；2026-12-22 探针 P1–P8 实测的跨回合回投协议写入规则、人设与模板（`returnResult` 只覆盖首回合、子代理返回后父主会话必须用跨会话工具 `session.send` 补发 `[FINAL]`、子代理只回报父会话不直发、`NO_CROSS_SESSION_TOOL` 回退）。
+- **迁移与冻结**：3 件 active 旧任务已迁入薄记录，其余 dropped 留在 legacy；旧 `tasks.json` 只读；旧任务目录内 `HEAD.md` / `SUMMARY.md` / `RUNBOOK.md` / `DECISIONS.md` / `progress/` / `buckets.json` / `patrol.json` / `state/dispatch` 原地冻结只读不删；旧 Web 看板（11239 `/board/`、`board-data.js`、`status.js`、`panel-data.js`）冻结只读，不维护不验收。
+- **升级 / 重授权**：替换扩展后重载扩展并重启 service/OpenChamber（代理与技能在会话启动时加载）；旧 `filesystem` 授权不再需要，宿主提示时只需批准 `sessions`；旧数据用 `record-migrate`（默认只迁 active、幂等）迁移。
+- **已知限制**：只读面板手动拖拽排序无持久化；无 Web/HTML（除非用户主动要求），旧站点冻结只读；旧 `tasks.json` 不再写、旧文档不再生成；面板与服务不跨会话发信。
+
+> 以下 1.9.x 及更早条目为历史发布记录（v1 时代）：其中 `tasks.json` 写入、`board-gen`、Web 站点/`board-data.js`/`status.js`/`panel-data.js`、`buckets.json`/`patrol.json`/`HEAD.md` 等均为已退役口径，不再现役。
+
 ## Task Hub 1.9.21（2026-12-16）
 
 HTML 看板大改：统一数据源 `board/board-data.js` + 单页总览 `/board/` + 废 26 份任务页独立渲染（改跳转壳，不删文件）。

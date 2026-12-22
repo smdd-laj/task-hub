@@ -13,9 +13,9 @@
 
 | 角色 | 模式 | 什么时候派 / 用 | 产出 | 交给谁 | 停点 |
 |---|---|---|---|---|---|
-| `信箱调度` | primary | 一件任务多个协作会话、共用一个进度目录时，跑一轮巡检；也可被设为 lead 主导者 | 四桶盘面、催办/派单、`HEAD` / `SUMMARY` / `patrol.json`（巡检计数；`RUNBOOK` / `DECISIONS` 按需） | 结论回给用户与各成员会话；建任务 / 建 worktree 派下面两个 | 只有「等你定」且命中硬边界时才提问 |
-| `看板操作` | subagent | 建任务、给任务加仓库、在某个目录建会话、写名册 | `taskhub` 的命令输出 JSON，四行回报 | 派单方（通常是 `信箱调度`） | 派单缺标题 / 仓库别名 / 目录时停下回报 |
-| `worktree-builder` | subagent | 建一个仓库的一个 worktree（可多仓并行，同仓串行） | `path` / `branch` / `head` / `session` | `信箱调度` 串行记账 | 命令报错即回，不换基线不猜分支 |
+| `信箱调度` | primary | 协调/负责人会话：用 `taskhub record-*` 维护薄记录、按需收口、派单；也可被设为 lead 主导者 | 薄记录更新（`statusLine`/`status`/`workers`/`links`）、派单/催办、可选 `deliverables/` 成品 | 结论回给用户与各成员会话；建 worktree 可按需派 `worktree-builder` | 只有「等你定」且命中硬边界时才提问 |
+| `看板操作` | subagent | 已退役（2026-12-22）：旧的建任务/加项目/写名册/上板流程不再使用；文件保留为停用说明 | 被派到时回报 `deprecated` 与改用命令，不执行旧命令 | 派单方（通常是 `信箱调度`） | 停下回报 |
+| `worktree-builder` | subagent | 建一个仓库的一个 worktree 并顺手建会话（可多仓并行，同仓串行）；不写名册/薄记录 | `path` / `branch` / `head` / `session` | `信箱调度`（回来后由负责人 `record-set --workers-json` 更新记录） | 命令报错即回，不换基线不猜分支 |
 
 ### 1.2 通用开发流水线（full，`--preset full` 才装）
 
@@ -56,7 +56,7 @@ flowchart LR
   A -->|L| L1[code-scout 勘察] --> L2[方案 = 改前表] --> L3[design-reviewer] --> L4([停点1 冻结]) --> L5[implementer 实施] --> L6[code-reviewer] --> L7[commit-reviewer] --> L8([停点2]) --> G
 ```
 
-可视化版：[dev-workflow.html](dev-workflow.html)（单文件，浏览器直接打开，离线可用；四色区分主会话 / 子代理 / 停点 / 提交）。
+可视化版（历史文件，v1 口径，只读不改）：[dev-workflow.html](dev-workflow.html)（单文件，浏览器直接打开，离线可用；四色区分主会话 / 子代理 / 停点 / 提交）。
 
 **可跳过**：
 
@@ -80,9 +80,9 @@ flowchart LR
 | 角色 | 依赖 | 必需性 | 安装位置 |
 |---|---|---|---|
 | `信箱调度` | `taskhub` 命令（本仓） | 必需 | `npm i -g .` 或 `node bin/taskhub.mjs` |
-| `信箱调度` | 技能 `task-board` | 必需 | `<config>/skills/task-board/SKILL.md`（本仓随 core 安装） |
-| `信箱调度` / `看板操作` | 仓库名册 `~/.task-hub/tasks.json`、`repos.json` | 必需 | `taskhub` 首次运行时生成 |
-| `信箱调度` | 协作契约（成员命名、回执四行、四桶、派生会话） | 可选 | `<config>/rules/task-collab.md`（自备） |
+| `信箱调度` | 薄记录目录 `~/.task-hub/board/tasks/<id>.json`、仓库清单 `repos.json` | 必需 | 薄记录由 `taskhub` 建任务/写入时创建；`repos.json` 按第 3 节自备；旧 `tasks.json` 只读 legacy |
+| `信箱调度` | 协作契约（薄记录、回投协议、回执四行、提问权、派生会话） | 可选 | `<config>/rules/task-collab.md`（自备） |
+| `信箱调度` | 技能 `task-board` | 已退役（2026-12-22） | 仅保留停用说明，不再依赖 |
 | `分档开发主代理` | Agent Progress 工具 `agent_progress_report` | 可选 | 宿主插件；没有就跳过，不要手写进度库 |
 | `分档开发主代理` / 各审查员 | 全局 `AGENTS.md`（停点、分支、worktree、提交规范） | 可选 | `<config>/AGENTS.md`（自备） |
 | `code-scout` / `code-reviewer` / `solution-designer` | 只读表结构 CLI（`--explain-cli` 指定） | 可选 | 本机 CLI，无则改用自己的只读查询方式 |
@@ -113,7 +113,7 @@ node scripts/install-integrations.mjs --preset full --dry-run
 
 | 预设 | 内容 | 落点 |
 |---|---|---|
-| `core`（默认） | `integrations/opencode/agents/` 下：`看板操作`、`信箱调度`、`worktree-builder`；`integrations/opencode/skills/task-board/` | `<config>/agent/`、`<config>/skills/` |
+| `core`（默认） | `integrations/opencode/agents/` 下：`信箱调度`、`worktree-builder` 及已退役的 `看板操作`（停用说明）；`integrations/opencode/skills/task-board/`（已退役停用说明） | `<config>/agent/`、`<config>/skills/` |
 | `full` | `core` 全部 + `integrations/opencode/agents-full/` 下：`分档开发主代理`、`code-scout`、`solution-designer`、`design-reviewer`、`implementer`、`code-reviewer`、`commit-reviewer`、`explore`、`general` | 同上 |
 
 已有同名文件默认跳过；`--force` 覆盖，覆盖前留 `.bak-<时间>` 备份。**装完重启 OpenChamber**：Agent 和技能在会话启动时加载，旧会话不会中途长出来。
@@ -148,6 +148,6 @@ node scripts/install-integrations.mjs --preset full --dry-run
 
 - **停点数量与位置**：S 档 1 个、M/L 档 2 个，都在提交前。减停点等于把「用户拍板」换成「AI 决定」。
 - **独立审查**：改代码的会话不能给自己出审查结论；没独立审查只能写「自查」。这条是人设的核心价值，改掉等于只剩一个会自己盖章的执行者。
-- **回话纪律**：ownWork 子会话与 `subagent` 的最终答复由宿主自动回投，不要再让它 `session.send` 一次；`【回话】` 四行只给名册里的独立成员会话。改成两边都发，同一份回执会收到两遍。
+- **回话纪律（2026-12-22 更新）**：`returnResult` 只覆盖首回合；派单写 `【回话】coordinator=<ses>` + 强制补发句；worker 走子代理跨回合先回 `[INTERIM]`，子代理返回后必须用跨会话工具 `session.send` 补发一次 `[FINAL]` 回协调（无该工具首回合写 `NO_CROSS_SESSION_TOOL`）；子代理只回报父会话，禁止直发协调。同一回合内不要再让成员发 `session.send` 造成双份；跨回合不补发则静默丢失。
 - **精力纪律与工具纪律**：结论先行、边注核实预算、独立核对并发、按清单定点读、大仓搜索带 pathspec。这些是防发散的，不是风格偏好。
 - **分档判定条件**：改行数≠改动面。碰 SQL / 表结构 / 对外契约 / 并发事务 / 多仓库 / 跨模块公共逻辑就是 L 档，判不准往上判。

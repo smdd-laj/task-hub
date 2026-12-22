@@ -4,34 +4,36 @@
 
 ---
 
-你要帮我安装并使用 Task Hub（一个 OpenChamber 扩展 + 一组受控命令 + 三个子代理 + 一个技能）。
+你要帮我安装并使用 Task Hub 2.0（一个 OpenChamber 只读面板 + 本地状态服务 + 一组受控命令 + 代理）。
 
 仓库：`<把仓库地址贴在这里>`
 
-请先读这两份，再动手：
+请先读这几份，再动手：
 
 1. `README.zh-CN.md`
 2. `docs/QUICKSTART.zh-CN.md`（安装步骤以它为准）
-3. `docs/WORKFLOW.zh-CN.md`（三级目录、角色、写域与停点）
+3. `docs/WORKFLOW.zh-CN.md`（薄记录、角色、写域与停点）
+4. `DESIGN.md`（薄记录契约、只读服务与面板）
 
 执行约束：
 
 - **不要改任何业务仓库**。这个任务只动 OpenChamber 配置目录和 `~/.task-hub/`。
 - **每一步先给命令、预期输出和失败时怎么办**，我确认后再执行写入。
-- 会写文件的命令先加 `--dry-run`（`taskhub board-add`、`install-integrations.mjs` 都支持）。
+- 会写文件的命令先加 `--dry-run`（`taskhub task-create`、`taskhub record-set`、`taskhub record-migrate`、`install-integrations.mjs` 都支持）。`board-add`/`repo-record`/`member-add`/`coordinator`/`board-gen` 已停用，不要调用。
 - 不要猜仓库别名、路径或分支名；缺信息就问我。
 - 分支基线只写**该仓主分支**。`develop`、`dev`、`test`、`release` 都是合并目标，不是基线；禁止从 `test` 起分支。
-- 装子代理和技能时，用我的主代理名替换示例里的 `build`：
-  `node scripts/install-integrations.mjs --main-agent "<我的主代理名>"`
+- 装代理时用我的主代理名替换示例里的 `build`：
+  `node scripts/install-integrations.mjs --main-agent "<我的主代理名>"`（需要开发流水线时加 `--preset full`）。
 - 装完提醒我**重启 OpenChamber**，并说明为什么（代理和技能在会话启动时加载，旧会话不会中途长出来）。
+- 扩展 2.0.0 只声明 `sessions` 能力 + 只读 service，已无 `filesystem`/`prompt`；旧的 `~/.task-hub/**` 文件授权不再需要，宿主提示时只需批准 `sessions`。
 - 最后给我一份清单：改了哪些文件、新增了哪些、哪些被跳过（已存在）、下一步做什么。
 
 验收（做完逐条给我看）：
 
-1. `taskhub help` 能列出命令。
+1. `taskhub help` 能列出命令（`record-*`、`task-create`、`worktree-create`、`list`/`doctor` 等）。
 2. `taskhub repo-list` 能读到我登记的仓库；没有就先带我建 `~/.task-hub/repos.json`。
-3. 面板里能建出一件任务，且看到「仓库 → 主检出 / 执行 worktree（基线与并行同级）→ 会话」三级。
-4. 「信箱调度」会话能跑一轮巡检，盘面分成四桶，且有出处的结论写进 `SUMMARY.md`。
+3. `taskhub task-create --title ... --goal ... --accept ...` 能建出最小任务目录与首版薄记录 `~/.task-hub/board/tasks/<id>.json`，面板能看到任务、负责人会话与成员；不生成旧文档。
+4. 「信箱调度」会话能跑一轮收口：`record-show` 取数、`record-set` 更新薄记录；不再写 `HEAD.md`/`SUMMARY.md`/`patrol.json`，不跑 `board-gen`，不生成 Web/HTML 页面。
 
 我的环境：
 
@@ -43,4 +45,4 @@
 
 ## 短版（只问装法时用）
 
-> 这是 Task Hub 仓库：`<URL>`。请按 `docs/QUICKSTART.zh-CN.md` 帮我装好扩展、`taskhub` 命令、`看板操作` / `worktree-builder` / `信箱调度` 三个代理和 `task-board` 技能。写入前先 dry-run，装完告诉我改了哪些文件、要重启什么。
+> 这是 Task Hub 仓库：`<URL>`。请按 `docs/QUICKSTART.zh-CN.md` 帮我装好扩展（2.0.0，只批准 `sessions`）、只读服务、`taskhub` 命令，以及 `信箱调度` / `worktree-builder` 代理（`看板操作` 与 `task-board` 已退役，仅保留停用说明）。写入前先 dry-run，装完告诉我改了哪些文件、要重启什么。

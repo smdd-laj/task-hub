@@ -2,38 +2,81 @@
 
 English | [简体中文](README.zh-CN.md)
 
-One task, many agent sessions, one shared progress folder.
+One task, many agent sessions, one thin task record.
 
-Task Hub is an OpenChamber panel for work that more than one session has to move
-forward. Each task lists the sessions working on it and points at a folder where
-everyone writes their own short progress file. The panel shows who is running,
-who is waiting, which files have been written, and lets you jump straight into a
-session.
+Task Hub is an OpenChamber panel, a small local status service, and the
+`taskhub` CLI for work that more than one session has to move forward. Each
+task has one small JSON record under `~/.task-hub/board/tasks/<id>.json`. The
+task lead (the session named by `leadSessionId`) is the only writer and updates
+the record through `taskhub record-set`. The panel is read-only: it loads the
+board from the extension service (`GET /board`) and receives live session state
+through `host.onSessions`.
 
-It does **not** send messages into other sessions. Sending stays a deliberate act
-in the session you are talking to; Task Hub only composes the line for you.
+Task Hub 2.0 does not generate a web dashboard or any HTML pages, and there is
+no shared progress folder. The old `tasks.json` roster and the old per-task
+files (`HEAD.md`, `SUMMARY.md`, `RUNBOOK.md`, `DECISIONS.md`, `progress/`,
+`buckets.json`, `patrol.json`, `state/dispatch`) are legacy/frozen and
+read-only.
 
 ## Quick start
 
 ```bash
 npm link                                  # exposes the taskhub command
 node scripts/install-integrations.mjs --main-agent "build"
-taskhub task-create --title "..." --goal "..." --accept "..." --repos cashier
+taskhub task-create --title "..." --goal "..." --accept "..."
 ```
 
-Restart OpenChamber, open the Task Hub panel, and you should see three levels:
-repository → main checkout / execution slots → sessions.
+`task-create` creates a minimal task folder (`~/.task-hub/tasks/<id>/`),
+registers the OpenChamber project, creates the lead session (`信箱调度`), and
+writes the first thin record. It does **not** create legacy documents.
 
-Read-only checks (no files written, no fetch): `taskhub list [--active]` lists task
-summaries, `taskhub check --task <id>` verifies each repo's main checkout, baseline
-and parallel worktrees plus member attribution, and `taskhub doctor` runs a global
-audit (budgets, orphan folders, dangling worktree paths, missing base, stale
-`buckets.repos`, ...).
-
-Full steps: [docs/QUICKSTART.zh-CN.md](docs/QUICKSTART.zh-CN.md) (extension
-permissions, `repos.json`, installing the agents, first task, the prompt to hand
-the repository to an AI), [docs/WORKFLOW.zh-CN.md](docs/WORKFLOW.zh-CN.md) and
+Restart OpenChamber, open the Task Hub panel, and you should see the task, its
+lead session, and its workers (from `workers[]`). Full steps:
+[docs/QUICKSTART.zh-CN.md](docs/QUICKSTART.zh-CN.md),
+[docs/WORKFLOW.zh-CN.md](docs/WORKFLOW.zh-CN.md) and
 [docs/AGENT-PROMPT.zh-CN.md](docs/AGENT-PROMPT.zh-CN.md).
+
+## CLI quick reference
+
+```bash
+# Thin records (source of truth)
+taskhub record-list [--status active|blocked|done|dropped]
+taskhub record-show --task <id>
+taskhub record-set --task <id> --session <ses_lead> \
+  [--status active|blocked|done|dropped] [--line "<status line>"] \
+  [--title ...] [--goal ...] [--accept ...] [--constraints-json JSON] \
+  [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]
+
+# New task (minimal dir + project + lead session + first record; no legacy docs)
+taskhub task-create --title <t> --goal <g> --accept <a> \
+  [--constraints-json JSON] [--dir <abs>] [--agent 信箱调度] [--dry-run]
+
+# Workspaces
+taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]
+taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]
+taskhub repo-list
+
+# Read-only checks (records + legacy summary + orphan task folders)
+taskhub list [--active]
+taskhub doctor
+
+# Legacy migration / rollback (optional; see below)
+taskhub record-migrate --task <id> | --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]
+taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
+```
+
+- `record-set` is single-writer: `--session` must be the task's lead session.
+  Writes are atomic (tmp + rename), bump `rev`, back up the previous version to
+  `~/.task-hub/board/backup/<id>.bak`, and support `--expect-rev` to avoid
+  overwriting a newer revision. Unknown record fields are rejected.
+- `record-list` / `record-show` are read-only and report bad record files
+  without deleting them.
+- `worktree-create` only creates a git worktree; it does not write a roster or
+  a task record. `session-create` creates an OpenChamber session.
+- `task-show` / `overview` / `check` read the legacy `tasks.json` only.
+- **Deprecated (non-zero exit, do not use):** `board-add`, `repo-record`,
+  `member-add`, `coordinator`, the old `task-create --repos` form, and
+  `board-gen`.
 
 ## Agent kit
 
@@ -41,84 +84,100 @@ the repository to an AI), [docs/WORKFLOW.zh-CN.md](docs/WORKFLOW.zh-CN.md) and
 
 | File | Role |
 |---|---|
-| `agents/看板操作.md` | runs `taskhub` only: create tasks, add repos, open sessions |
-| `agents/worktree-builder.md` | creates one worktree and its session per dispatch |
-| `agents/信箱调度.md` | coordinator: one inspection round, four buckets, nudges, summary |
-| `skills/task-board/SKILL.md` | the rules and four-line report for the above |
+| `agents/信箱调度.md` | coordinator/lead: maintains the thin record with `taskhub record-*`, closes rounds, dispatches work |
+| `agents/worktree-builder.md` | creates one git worktree and its session per dispatch; does not write records |
+| `agents/看板操作.md` | retired (2026-12-22); kept as a deprecation notice |
+| `skills/task-board/SKILL.md` | retired (2026-12-22); kept as a deprecation notice |
+| `agents-full/` (`--preset full`) | optional S/M/L development pipeline agents |
 
-`node scripts/install-integrations.mjs` copies them into `~/.config/opencode/`,
-substituting `--main-agent`; it skips existing files, backs up on `--force`, and
-supports `--dry-run`.
+`node scripts/install-integrations.mjs` copies the core preset into
+`~/.config/opencode/`, substituting `--main-agent`; it skips existing files,
+backs up on `--force`, and supports `--dry-run`. Add `--preset full` for the
+development pipeline agents.
 
 ## What it does
 
-- **Tasks with several sessions.** Add sessions from any project that is open in
-  OpenChamber. Reorder them by dragging; the order is saved.
-- **One shared progress folder per task.** Required: `HEAD.md` (current state),
-  `SUMMARY.md` (settled conclusions) and `progress/progress-*.md` (one per
-  session). Optional when needed: `DECISIONS.md`, `RUNBOOK.md`, `deliverables/`
-  and `archive/`. Patrol counts live in `patrol.json`. The panel shows whether
-  each file exists and how big it is.
-- **Live status.** Running, waiting for you, idle or unreachable, from the same
-  activity the sidebar shows.
-- **Jump to a session.** Click a session name to open that chat.
-- **Auto refresh.** A 3-second poll you can switch off while editing.
+- **Tasks with several sessions.** Each task lists its lead session
+  (`leadSessionId`) and workers (`workers[]`) from the thin record. The panel
+  keeps the classic tabs, search, sorting, active-session shortcuts, waiting
+  items, detail view, and click-to-open-session jumps.
+- **One thin record per task.** The record stores title, goal, acceptance,
+  constraints, status, status line, lead/worker pointers, links, timestamps,
+  and revision. There is no required progress-document set.
+- **Live status.** The service watches the OpenChamber event stream and falls
+  back to the `opencode` CLI after 30 seconds of silence. The panel receives
+  session snapshots through `host.onSessions` and reconciles every 30 seconds.
+- **Read-only panel.** The panel never writes task files. Data comes from
+  `host.serviceRequest` → `GET /board`; the service rejects all legacy write
+  endpoints with HTTP 410.
+- **Jump to a session.** Click the lead or a worker to open that chat;
+  "Active" and "Waiting" shortcuts jump to the relevant session.
 
 ## Files
 
 Everything lives under `~/.task-hub/`:
 
-- `tasks.json` — the board itself: one entry per task with its sessions. The panel and any agent read and write this same file, so a terminal, a skill or another tool can work on it too.
-- `settings.json` — the progress root.
-- `<task id>/` — that task's progress folder (required `HEAD.md`, `SUMMARY.md`, `progress/`; optional `DECISIONS.md`, `RUNBOOK.md`, `deliverables/`, `archive/`; `patrol.json` for patrol counts).
-- `state/dispatch/<task-id>.json` — coordinator dispatch records (moved out of the task folder on 2026-12-16).
+- `board/tasks/<id>.json` — the single source of truth: one thin JSON record
+  per task (`version`, `id`, `title`, `goal`, `acceptance`, `constraints`,
+  `status`, `statusLine`, `leadSessionId`, `workers`, `links`, `createdAt`,
+  `updatedAt`, `rev`). Records are limited to 16 KB.
+- `board/backup/<id>.bak` — previous record version kept before an update.
+- `tasks/<id>/` — task folder. New tasks get a minimal folder (plus optional
+  `deliverables/`); any legacy documents already there are frozen read-only.
+- `repos.json` — repository aliases, paths, base branches, and display labels
+  used by `taskhub repo-list` and `worktree-create`.
+- `tasks.json` — legacy roster, read-only. The three migrated active tasks
+  live in `board/tasks/`; remaining entries are historical `dropped` records.
+- `service.log` — service diagnostics.
 
-## Status
+### Legacy data and migration
 
-A small local service keeps every session's running state. It subscribes to the
-OpenChamber event stream, so a turn starting or finishing shows up immediately;
-if the stream goes quiet for 30 seconds it falls back to reading session state
-through the `opencode` CLI. The panel asks the service for the sessions on the
-board and shows a spinner with the real elapsed time while a turn runs, and a
-check with the last turn's duration once it finishes.
+These are no longer required or generated; existing copies are frozen and not
+deleted: `HEAD.md`, `SUMMARY.md`, `RUNBOOK.md`, `DECISIONS.md`, `progress/`,
+`buckets.json`, `patrol.json`, `state/dispatch/`, and the old Web dashboard
+files (11239 site, `/board/`, `board-data.js`, `status.js`, `panel-data.js`).
 
-The service needs the `opencode` CLI on `PATH`; that is the only external command
-it runs.
+- `taskhub record-migrate --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]`
+  migrates legacy `tasks.json` entries to thin records. It migrates `active`
+  tasks by default and is idempotent.
+- `taskhub record-export-legacy --all --write` projects thin records back to a
+  candidate legacy roster for rollback; `--write` requires `--all` and backs up
+  the old file first.
 
-## Install
+## Install and permissions
 
 Settings → Extensions → paste the folder, ZIP or git URL → Add.
 
-Approve `sessions` (list projects and sessions, open a chat) and the file pattern
-`~/.task-hub/**` (read and write the progress folder).
+The 2.0.0 manifest declares the `sessions` capability and the read-only
+service. It no longer declares `filesystem` or `prompt`. Approve `sessions` if
+OpenChamber asks; the old `~/.task-hub/**` filesystem approval is no longer
+required. After upgrading from 1.x, reload the extension and restart the
+service/OpenChamber (agents and skills load at session start); re-approve
+`sessions` only if the host prompts.
 
-## Where progress files live
-
-Two modes, chosen per task:
-
-- **Readable — home paths.** Default `~/.task-hub/<task id>/`. You can change the
-  root to any folder under your home in the manifest's `filesystem` pattern
-  (`~/.task-hub/**` by default). The panel reads these files and shows their
-  state.
-- **Recorded only — any path.** Paste something like `D:\work\notes\task-123`.
-  OpenChamber cannot read paths outside the declared pattern, so the panel shows
-  and copies the path and marks it `external`. The files are yours to keep.
-
-Files are never created outside a readable folder, and editing a task never
-overwrites `SUMMARY.md`.
+The service keeps only read paths: `GET /health`, `GET /states`, `GET /board`
+(plus SSE/CLI state calibration). Legacy write endpoints `/tasks/save`,
+`/schedules`, `/createSession`, `/sendFile`, `/archiveTask`, and
+`/registerProject` return `410 deprecated`. The service needs the `opencode`
+CLI on `PATH`; that is the only external command it runs.
 
 ## What it deliberately does not do
 
-- No sending into another session, no local service, no background daemon.
-- No per-turn timing: the public SDK does not expose when a turn started, so the
-  panel shows state, not a stopwatch.
-- No automatic session discovery; you add sessions yourself.
+- No cross-session message sending from the panel or service; sending stays a
+  deliberate action in a session.
+- No web dashboard or HTML generation (unless the user explicitly asks), and
+  the old 11239 site is frozen read-only — not maintained or verified.
+- No background patrol, four-bucket patrol files, or legacy document
+  generation. The lead closes rounds on demand with `record-set`.
+- No persistence for manual drag ordering in the read-only panel.
+- No automatic session discovery; sessions come from the thin record.
 
 ## Development
 
 ```bash
 npm install
 npx esbuild panel/src.js --bundle --format=iife --platform=browser --outfile=panel/main.js
+node --test test/*.test.mjs
 ```
 
 `panel/main.js` is committed: OpenChamber never builds an extension at install

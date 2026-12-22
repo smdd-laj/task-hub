@@ -2,92 +2,125 @@
 
 [English](README.md) | 简体中文
 
-一件任务，多个协作会话，一个共享的进度目录。
+一件任务，多个协作会话，一条薄记录。
 
-Task Hub 是给「需要多个会话一起推进」的活准备的面板。每件任务列出参与它的会话，并指向一个目录：每个人在里面写自己的进展文件。面板显示谁在跑、谁在等你、哪些文件已经写了，并且可以直接跳进某个会话。
+Task Hub 是给「需要多个会话一起推进」的活准备的 OpenChamber 面板 + 小型本地状态服务 + `taskhub` 命令。每件任务在 `~/.task-hub/board/tasks/<id>.json` 有一条很薄的 JSON 记录；**只有任务负责人（`leadSessionId` 指向的会话）**能通过 `taskhub record-set` 写它。面板只读：数据经扩展服务 `GET /board` 读取，会话实时状态由 `host.onSessions` 推送。
 
-它**不会**把消息发进别的会话。发信仍然是你在当前会话里明确做的一次动作，面板只帮你把那句话拼好。
+2.0 不再生成 Web 看板或任何 HTML 页面，也没有共享进度目录。旧 `tasks.json` 名册和任务目录里的旧文档（`HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch`）都是 legacy/冻结只读。
 
 ## 快速开始
 
 ```bash
 npm link                                  # 提供 taskhub 命令
 node scripts/install-integrations.mjs --main-agent "build"
-taskhub task-create --title "..." --goal "..." --accept "..." --repos cashier
+taskhub task-create --title "..." --goal "..." --accept "..."
 ```
 
-重启 OpenChamber，打开 Task Hub 面板，应当看到「仓库 → 主检出 / 执行 worktree（基线与并行同级）→ 会话」三级。
+`task-create` 会建最小任务目录（`~/.task-hub/tasks/<id>/`）、注册 OpenChamber 项目、建负责人会话（`信箱调度`）、写首版薄记录；**不生成任何旧文档**。
 
-只读检查（不写文件、不 fetch）：`taskhub list [--active]` 列任务摘要，`taskhub check --task <id>` 核对各仓主检出 / 基线 / 并行的 git 状态与成员归属，`taskhub doctor` 做全局体检（预算、孤儿目录、悬空 worktree 路径、缺 base、`buckets.repos` 残留等）。
+重启 OpenChamber，打开 Task Hub 面板，应看到该任务、它的负责人会话以及 `workers[]` 里的成员。完整步骤见：
 
-完整步骤见：
-
-- [docs/QUICKSTART.zh-CN.md](docs/QUICKSTART.zh-CN.md)：扩展授权、`repos.json`、装子代理、建第一个任务、把仓库丢给 AI 的提示词。
-- [docs/WORKFLOW.zh-CN.md](docs/WORKFLOW.zh-CN.md)：三级目录、角色、写域、一轮巡检与停点。
+- [docs/QUICKSTART.zh-CN.md](docs/QUICKSTART.zh-CN.md)：扩展授权、`repos.json`、装代理、建第一个任务、迁移旧数据。
+- [docs/WORKFLOW.zh-CN.md](docs/WORKFLOW.zh-CN.md)：薄记录、角色、写域、一轮收口与回投协议。
 - [docs/AGENT-PROMPT.zh-CN.md](docs/AGENT-PROMPT.zh-CN.md)：可直接粘贴给 AI 的启动约束。
 
-## 子代理与技能
+## 命令速查
+
+```bash
+# 薄记录（唯一真源）
+taskhub record-list [--status active|blocked|done|dropped]
+taskhub record-show --task <id>
+taskhub record-set --task <id> --session <ses_lead> \
+  [--status active|blocked|done|dropped] [--line "<一句话现状>"] \
+  [--title ...] [--goal ...] [--accept ...] [--constraints-json JSON] \
+  [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]
+
+# 新任务（最小目录 + 注册项目 + 负责人会话 + 首版记录；不产旧文档）
+taskhub task-create --title <t> --goal <g> --accept <a> \
+  [--constraints-json JSON] [--dir <abs>] [--agent 信箱调度] [--dry-run]
+
+# 工作区
+taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]
+taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]
+taskhub repo-list
+
+# 只读检查（薄记录 + legacy 摘要 + 孤儿任务目录）
+taskhub list [--active]
+taskhub doctor
+
+# 迁移 / 回滚（按需，见下）
+taskhub record-migrate --task <id> | --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]
+taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
+```
+
+- `record-set` 是单写者：`--session` 必须等于该任务的 `leadSessionId`；写入用 tmp+rename 原子落盘，自动 `rev+1`，写前把上一版备份到 `~/.task-hub/board/backup/<id>.bak`；支持 `--expect-rev` 防覆盖；未知字段拒绝。
+- `record-list` / `record-show` 只读；遇到坏记录文件只报错、不删除。
+- `worktree-create` 只建 git worktree，不写名册、不写薄记录；`session-create` 负责建会话。
+- `task-show` / `overview` / `check` 只读旧 `tasks.json`。
+- **已停用（`deprecated` 非 0，不要调用）**：`board-add`、`repo-record`、`member-add`、`coordinator`、旧 `task-create --repos` 写法、`board-gen`。
+
+## 代理与技能
 
 仓库的 `integrations/opencode/` 下带一套可直接安装的定义：
 
 | 文件 | 作用 |
 |---|---|
-| `agents/看板操作.md` | 只跑 `taskhub`：建任务、加项目、开会话 |
-| `agents/worktree-builder.md` | 建 worktree 并顺手建会话，一次一个仓库 |
-| `agents/信箱调度.md` | 协调会话：一轮巡检、四桶、催办、汇总 |
-| `skills/task-board/SKILL.md` | 建任务 / 加项目 / 开会话的判定与四行回报 |
+| `agents/信箱调度.md` | 协调/负责人：用 `taskhub record-*` 维护薄记录、按需收口、派单 |
+| `agents/worktree-builder.md` | 建 git worktree 并顺手建会话；一次一个仓库，不写记录 |
+| `agents/看板操作.md` | 已退役（2026-12-22），保留为停用说明 |
+| `skills/task-board/SKILL.md` | 已退役（2026-12-22），保留为停用说明 |
+| `agents-full/`（`--preset full`） | 可选：S/M/L 通用开发流水线代理 |
 
-`node scripts/install-integrations.mjs` 会按 `--main-agent` 替换模板里的主代理名，装进 `~/.config/opencode/`；已有文件默认跳过，`--force` 覆盖并留备份，`--dry-run` 只看清单。
+`node scripts/install-integrations.mjs` 按 `--main-agent` 替换模板占位符，把 core 预设装进 `~/.config/opencode/`；已有文件默认跳过，`--force` 覆盖并留备份，`--dry-run` 只看清单；加 `--preset full` 一并装开发流水线代理。
 
 ## 能做什么
 
-- **一件任务多个会话**：从 OpenChamber 里已打开的项目中添加会话，拖动排序，顺序会保存。
-- **每件任务一个共享进度目录**：强制 `HEAD.md`（当前状态）、`SUMMARY.md`（已定结论）、`progress/progress-<id后6位>.md`（每个会话一份）；`DECISIONS.md`、`RUNBOOK.md`、`deliverables/`、`archive/` 按需可选；巡检计数写 `patrol.json`。面板显示每个文件在不在、多大。
-- **实时状态**：运行中、等你回答、空闲或找不到，和左侧栏用的是同一份活动状态。
-- **点名字跳会话**：点一下会话名就打开那个聊天。
-- **自动刷新**：3 秒一轮，编辑时可以关掉。
+- **一件任务多个会话**：任务记录里有负责人 `leadSessionId` 与成员 `workers[]`。面板保留旧有交互：页签、搜索、排序、活跃会话、待回答、详情、点名字跳转。
+- **每件任务一条薄记录**：记录含标题、目标、验收、约束、状态、一句话现状、负责人/成员指针、链接、时间与修订号；没有强制进度文档集。
+- **实时状态**：服务订阅 OpenChamber 事件流，静默超过 30 秒回退 `opencode` CLI 校准；面板通过 `host.onSessions` 收快照，并每 30 秒全量兜底一次。
+- **只读面板**：面板不写任何任务文件。数据来自 `host.serviceRequest` → `GET /board`；服务对旧写端点一律返回 410。
+- **点名字跳会话**：点负责人或成员打开对应聊天；「活跃」「待回答」快捷入口跳到相关会话。
 
 ## 文件
 
 全部在 `~/.task-hub/` 下：
 
-- `tasks.json`：任务板本身，一件任务一条，带成员。面板和任意智能体读写同一份，所以终端、技能、别的工具也能直接改。
-- `settings.json`：进度根目录。
-- `<任务 id>/`：该任务的进度目录（强制 `HEAD.md`、`SUMMARY.md`、`progress/`；按需 `DECISIONS.md`、`RUNBOOK.md`、`deliverables/`、`archive/`；巡检计数写 `patrol.json`）。
-- `state/dispatch/<task-id>.json`：协调会话的调度记录（2026-12-16 起从任务目录移到这里）。
+- `board/tasks/<id>.json`：**唯一真源薄记录**（`version`/`id`/`title`/`goal`/`acceptance`/`constraints`/`status`/`statusLine`/`leadSessionId`/`workers`/`links`/`createdAt`/`updatedAt`/`rev`）；单文件 ≤16 KB。
+- `board/backup/<id>.bak`：每次更新前的上一版备份。
+- `tasks/<id>/`：任务目录；新任务只有最小目录（可加 `deliverables/`），旧文档原地冻结只读。
+- `repos.json`：仓库别名、路径、主分支、显示名，供 `taskhub repo-list` 与 `worktree-create` 用。
+- `tasks.json`：旧名册 legacy，只读；已迁移 3 件 active 任务，其余为历史 `dropped`。
+- `service.log`：服务诊断日志。
 
-## 状态是怎么来的
+### 旧介质、迁移与回滚
 
-一个很小的本地服务负责每个会话的运行状态。它订阅 OpenChamber 的事件流，所以一轮开始或结束会立刻反映出来；事件流静默超过 30 秒时，退回用 `opencode` 命令读取会话状态。面板向服务要板上这些会话的结果：运行中显示转圈加真实已用时间，结束后显示对勾加上一轮耗时。
+以下不再要求、不再生成；已有文件原地冻结只读、不删除：`HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch/`，以及旧 Web 看板产物（11239 站点、`/board/`、`board-data.js`、`status.js`、`panel-data.js`）。
 
-服务只执行一个外部命令：`opencode`，需要它在 `PATH` 里。
+- `taskhub record-migrate --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]`：把旧 `tasks.json` 迁成薄记录；默认只迁 active，幂等；不给 `--dry-run` 才真写。
+- `taskhub record-export-legacy --all --write`：把薄记录投影回旧 `tasks.json` 候选，用于回滚；`--write` 仅允许配合 `--all`，写前备份原文件。
 
-## 安装
+## 安装与授权
 
 设置 → 扩展 → 粘贴文件夹、ZIP 或 Git 地址 → 添加。
 
-需要批准两项：`sessions`（列项目和会话、打开聊天）和文件模式 `~/.task-hub/**`（读写进度目录）。
+2.0.0 清单只声明 `sessions` 能力与只读 service，已删 `filesystem`/`prompt`。宿主若要求批准，只需批准 `sessions`；不再需要旧的 `~/.task-hub/**` 文件系统授权。从 1.x 升级后，重载扩展并重启 service/OpenChamber（代理和技能在会话启动时加载）；只有宿主提示时才重新批准 `sessions`。
 
-## 进度文件放在哪
-
-每件任务二选一：
-
-- **可读：家目录路径**。默认 `~/.task-hub/<任务 id>/`。根目录可以改到家目录下任意位置，但要和清单里的 `filesystem` 模式一致（默认 `~/.task-hub/**`）。这类目录面板能读，会显示文件状态。
-- **只记录：任意路径**。比如 `D:\work\notes\task-123`。OpenChamber 读不到声明范围之外的路径，所以面板只显示和复制这个路径，并标一个 `external`；文件由你自己维护。
-
-面板不会在可读目录之外创建任何文件，改任务也不会覆盖 `SUMMARY.md`。
+服务只保留读路径：`GET /health`、`GET /states`、`GET /board`（含 SSE/CLI 状态校准）。旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 均返回 `410 deprecated`。服务只调用一个外部命令 `opencode`，需要它在 `PATH` 里。
 
 ## 明确不做
 
-- 不向别的会话发信，不做本地服务，不起守护进程。
-- 不显示每轮耗时：公开 SDK 拿不到 turn 的起点，所以只给状态，不给秒表。
-- 不自动发现新会话，协作方由你手动添加。
+- 面板和服务不跨会话发信；发信仍是会话里明确的一次动作。
+- 不再有 Web 看板或 HTML 页面（除非用户主动要求）；旧 11239 站点冻结只读，不维护、不验收。
+- 不再跑后台巡检/四桶/`patrol.json`，不再生成旧文档；由负责人按用户触发用 `record-set` 收口。
+- 只读面板里手动拖拽排序不持久化。
+- 不自动发现新会话；成员来自薄记录。
 
 ## 开发
 
 ```bash
 npm install
 npx esbuild panel/src.js --bundle --format=iife --platform=browser --outfile=panel/main.js
+node --test test/*.test.mjs
 ```
 
 `panel/main.js` 要提交进仓库：OpenChamber 安装时不会替你编译。

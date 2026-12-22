@@ -1,139 +1,102 @@
-# Task Hub 设计（v1：可发布的协作板）
+# Task Hub 设计（v2.0：薄记录 + 只读面板）
 
-把现有「任务名册」从个人脚本改造成一个可提交到 OpenChamber 扩展市场的扩展。目标：**一件任务挂多个协作会话，共享一个进度目录**，面板负责看清、跳转、把指令放进当前输入框；不替用户跨会话发信。
+> 当前口径以本文件为准。v1 的「共享进度目录 + `tasks.json` 名册 + `board-gen` Web 看板」设计已退役，历史摘要见文末附录。
 
-已定：进度文件放**项目内** `.task-hub/<taskId>/`；v1 带「放入聊天框」（`compose`，不需要额外权限）。
+## 1. 目标与边界
 
-## 1. 与现有实现的关系
+- 一件任务有一个**负责人会话**（`leadSessionId`）和若干**成员会话**（`workers[]`）。
+- 唯一真源是薄记录 `~/.task-hub/board/tasks/<id>.json`；面板只读展示，不写文件。
+- 看板只保留 OpenChamber 的 Task Hub 面板（旧 UI 交互：页签、搜索、排序、活跃会话、待回答、详情、跳转）。
+- 不跨会话发信，不做 Web 站点/HTML（除非用户主动要求），旧看板站点冻结只读。
 
-| 现有 | v1 扩展 |
-|---|---|
-| `C:\Users\HUAWEI\.config\opencode\mailbox\roster.json` | `host.storage`，一件任务一个键 |
-| `D:\work\.mailbox\<channel>\` | 项目内 `.task-hub/<taskId>/`，相对路径 |
-| `mailbox.mjs` 提供 board / refresh / join | 全部由面板自己算，不再依赖 CLI |
-| 用 `opencode api` 判断在跑 | 只用 `host.listSessions()` 的 `activity` |
-| `session.send` 跨会话发信 | v1 不做；只 openSession + 复制 |
-| 中文硬编码 | `ctx.locale` + 中英两套文案 |
+## 2. 薄记录契约
 
-## 2. 数据模型
-
-存储（`host.storage`，每值 ≤64KiB，总量 ≤2MiB）：
-
-- `taskhub.index` → `{ version: 1, ids: ["t_xxx", ...] }`（顺序即手动排序）
-- `taskhub.task.t_xxx` → 单件任务记录
+路径：`~/.task-hub/board/tasks/<id>.json`，单文件 UTF-8 ≤16 KB，`version` 固定为 `1`，未知字段拒绝。
 
 ```json
 {
-  "id": "t_7f3a1c",
+  "version": 1,
+  "id": "task-xxxxxxxx",
   "title": "二维码生成对接",
   "goal": "……",
   "acceptance": "……",
-  "progressDir": ".task-hub/t_7f3a1c",
+  "constraints": ["……"],
+  "status": "active",
+  "statusLine": "一句话现在到哪",
+  "leadSessionId": "ses_...",
+  "workers": [
+    { "sessionId": "ses_...", "label": "微服务 - 回调排查", "project": "jonglfow-micro", "directory": "D:\\work\\jonglfow-micro--worktrees\\callback", "role": "main" }
+  ],
+  "links": [{ "label": "MR 123", "href": "https://..." }],
   "createdAt": 1790000000000,
   "updatedAt": 1790000000000,
-  "members": [
-    { "sessionId": "ses_...", "title": "中付主扫协同", "directory": "zhongfu" }
-  ]
+  "rev": 1
 }
 ```
 
-- 一件任务一个键，避免单值超限；索引只存 id 和顺序。
-- 成员标题是缓存，渲染时优先用 `listSessions()` 的实时标题。
-- 删除任务：删索引项 + 删任务键；磁盘上的进度目录**不删**，只提示路径（避免误删别人的进展）。
+字段约束：
 
-## 3. 进度目录约定
+- `id` 匹配 `^task-[a-z0-9-]+$`；`status` 为 `active`/`blocked`/`done`/`dropped`。
+- `title` ≤200，`goal`/`acceptance` ≤2000，`statusLine` ≤200；`constraints` ≤20 条、每条 ≤300。
+- `leadSessionId` 匹配 `^ses_[A-Za-z0-9]+$`。
+- `workers` ≤30；`sessionId` 必填、不得等于 lead、不得重复；`label` ≤120、`project` ≤80、`directory` 可省略或绝对路径 ≤500、`role` 为 `main|helper`。
+- `links` ≤20；`label` 1..80；`href` ≤1000 且仅接受 `http(s)://` 或单斜线站内路径（拒绝 `//`、`/\`、`javascript:` 等）。
 
-宿主对文件访问有硬限制：`filesystem` 模式只能以 `/` 或 `~/` 开头，声明之后才可读写；`D:\...` 这类盘符路径声明不了，项目外的任意路径也读不到。所以路径分两种模式，由用户在任务里选：
+## 3. 写入模型（单写者、原子写、无锁）
 
-**可读模式（默认）**：根目录默认 `~/.task-hub`，可在设置里改成家目录下的任意子目录，例如 `~/work/tasks`。清单声明一个模式：
+- **单写者**：只有负责人会话能写；`taskhub record-set --task <id> --session <ses_lead>` 校验 `--session == leadSessionId`，`--session` 缺失/不匹配拒绝（`not-lead`）。创建需 `--create` 且必须带 `--session`。`--json` 不得改 `id`/`leadSessionId`/`rev`/`createdAt`/`updatedAt`，未知字段拒绝。
+- **无锁**：不做文件锁；依靠单写者纪律 + `rev` + 原子替换。先备份上一版到 `~/.task-hub/board/backup/<id>.bak`，写临时文件后 rename 原子替换，回读校验；`rev` 自增、`updatedAt` 更新。`--expect-rev N` 不匹配即拒绝，防覆盖更新。
+- **读**：`record-list [--status ...]`、`record-show --task <id>` 只读；坏记录/坏文件名只报告错误，不删除、不改写。`list` / `doctor` 只读汇总薄记录 + legacy 摘要 + 孤儿任务目录。
+- **新任务**：`taskhub task-create --title ... --goal ... --accept ... [--constraints-json ...] [--dry-run]` 建最小任务目录（仅目录，必要时加可选 `deliverables/`）、注册 OpenChamber 项目、建负责人会话（`信箱调度`）、写首版记录（`status=active`、`statusLine=待负责人补写`、`workers=[]`）。不生成任何旧文档。
+- **工作树/会话**：`worktree-create` 只建 git worktree，不写名册或记录；`session-create` 只建会话；成员由负责人用 `record-set --workers-json` 写进薄记录。
 
-```json
-"filesystem": ["~/.task-hub/**"]
-```
+## 4. 只读服务与面板
 
-改到别的家目录子目录时，需要把模式改成对应前缀并重新批准（面板给出提示和要粘贴的模式）。
+- **service** 保留三个只读端点：`GET /health`、`GET /states`、`GET /board`（另有 SSE/CLI 状态校准）。`GET /board` 实时拼装 records + legacy 摘要 + errors + runtime，不落任何派生文件。
+- **旧写端点停用**：`/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 一律返回 `410 deprecated`，不落盘。
+- **状态来源**：订阅 OpenChamber 事件流；静默超过 30 秒回退 `opencode` CLI 校准（`STREAM_STALE_MS=30000`，CLI 轮询 4 秒），每个请求需 Bearer service token，只监听 `127.0.0.1`。
+- **面板**：`host.serviceRequest GET /board` 取数；`host.onSessions` 接收会话实时快照（约 100ms 防抖），另有 30 秒 `listSessions` 全量校准兜底。点负责人/成员调 `host.openSession` 跳转。
+- **清单能力**：`package.json` 版本 `2.0.0`，`capabilities: ["sessions"]` + `service`；已删除 `filesystem` 与 `prompt`，面板不再读任务文件。
 
-每件任务的目录：`<根>/<taskId>/`。
+## 5. 事件与跨回合回投协议（2026-12-22 实测 P1–P8）
 
-- `README.md`：口径、协作方、约定。建任务时生成，之后不覆盖。
-- `progress-<会话 id 后 6 位>.md`：各方自己写，面板只读。
-- `SUMMARY.md`：已定结论，面板只读。
+- `returnResult: true` 只覆盖 worker 的**首回合**；同一回合内做完的派单靠它自动回投，不要求对方再 `session.send`（避免双份）。
+- 子代理完成后父主会话会自动收到 `background-result` 并进入新回合，但该回合 `FINAL` **不会**自动送到协调会话（P7 复现静默丢失）。
+- 派单方派执行 worker 时须写 `【回话】coordinator=<ses_id>` 并写死补发要求：若本回合先结束（已回 `[INTERIM]`），子代理返回后必须用跨会话工具（`tools.openchamber` action `session.send`，parameters `{sessionId:"<coordinator ses_id>", prompt:"[FINAL] …"}`）补发一次最终回执回 coordinator；不能依赖 `returnResult`；只补发一次，不重复首轮内容；会话没有该工具则首回合写 `NO_CROSS_SESSION_TOOL`。
+- 子代理只回报父会话，禁止直发协调；给子代理的指令写明「只回报父会话，不要跨会话发消息」。
+- 协调接收侧：收 `[INTERIM]` 按在跑记录、不结案；超时无 `[FINAL]` 用 `session.status` + `session.messages` 查实际结果；收 `[FINAL]` 核验证据后才 `taskhub record-set` 更新并收口；`NO_CROSS_SESSION_TOOL` 走查 `session.messages` 取回。
 
-面板显示每个文件的存在、大小、修改时间；点一下复制绝对路径。
+## 6. 旧介质、迁移与冻结
 
-**外部模式（只记录）**：用户可以直接填任意绝对路径，比如 `D:\work\.mailbox\task-123`。这类路径宿主读不到，面板只显示、复制，并标一句「此目录不在可读范围」。它适合把进度放在仓库、共享盘或别处，由人和代理自己维护，扩展不代管。
-
-切换模式不搬文件，只换记录；目录里已写的内容不动。
-
-## 4. 能力与清单
-
-```json
-{
-  "openchamber": {
-    "apiVersion": 1,
-    "contributes": {
-      "panel": { "id": "task-hub", "name": "Task Hub", "icon": "links", "entry": "panel/index.html" },
-      "capabilities": ["sessions"],
-      "filesystem": ["~/.task-hub/**"]
-    }
-  }
-}
-```
-
-- `sessions`：列项目与会话、`openSession()`。
-- `filesystem`：只覆盖可读模式的根；用户改到别处时，模式要跟着改并重新批准。
-- 不声明 `prompt`、不做 `service` → 全部公开能力。
-
-## 5. 界面
-
-左栏（窄卡片，≤260px）：搜索、排序（手动/名称/会话数）、任务卡（标题 + 会话数），当前会话在其中的任务带一个点。
-
-右栏：
-- 标题行：任务名、`你在里面` 标记、编辑/加会话/删除。
-- 进度目录行：路径 + 复制；下面三行小字列出 README / SUMMARY / 各 progress 文件的状态。
-- 成员行：拖动排序、名字可点（openSession）、实时状态点（running ◌ / waiting ◔ / idle · / failed ✕）、放入聊天框、移除。
-- 底部一行提示：面板不代发信，发信在会话里按约定做。
-
-自动刷新：顶部开关，3 秒一轮，弹窗打开或拖动时暂停。
-
-## 6. 明确不做（v1）
-
-- 不跨会话发信，不做本地服务，不读 `bridge.db`，不起守护进程。「放入聊天框」只写当前输入框，不发送。
-- 不自动收养新会话（那是 Kanban 的做法），成员一律手动加。
-- 不显示轮次耗时（公开 API 拿不到 turn 起点），只显示「刚刚活动 / X 分钟前」。
-- 不做 i18n 之外的花样：中英两套文案，跟随 `ctx.locale`。
+- 旧账本 `~/.task-hub/tasks.json` 只读 legacy（3 件 active 已迁薄记录；其余为历史 `dropped`）。旧写命令 `board-add`/`repo-record`/`member-add`/`coordinator`/旧 `task-create` 路径/`board-gen` 均返回 `deprecated` 非 0；`worktree-create` 已改为纯 git。
+- 旧七件套/巡检文件 `HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch` 不再要求、不再生成；旧任务目录内已有文件冻结只读不删。
+- 旧 Web 看板（11239 站点、`/board/`、`board-data.js`、`status.js`、`panel-data.js`）冻结只读，不维护、不验收；不再生成任何 HTML。
+- 迁移工具：`record-migrate`（默认只迁 active，幂等，支持 `--include-dropped`/`--lead-map`/`--dry-run`）；回滚工具：`record-export-legacy`（`--write` 仅配合 `--all`，写前备份）。
 
 ## 7. 文件结构
 
 ```
 task-hub/
-├── package.json            # openchamber 清单
-├── panel/index.html        # 样式与骨架
-├── panel/src.js            # 逻辑，esbuild 打成 IIFE
-├── panel/main.js           # 构建产物，提交进仓库
-├── README.md               # 英文，含权限与限制
-├── README.zh-CN.md
-└── LICENSE                 # MIT
+├── package.json            # openchamber 清单（version 2.0.0，capabilities sessions + service）
+├── bin/taskhub.mjs         # taskhub CLI（record-* / task-create / worktree-create / legacy 只读 / deprecated guard）
+├── scripts/board-store.mjs # 薄记录数据层（校验 / 原子写 / 迁移 / 导出）
+├── service/main.js         # 本地状态服务（/health /states /board 只读；旧写端点 410）
+├── panel/                  # 只读面板（index.html / src.js / main.js）
+├── integrations/opencode/  # 代理与技能模板（core / full）
+├── docs/                   # QUICKSTART / WORKFLOW / AGENT-PROMPT / AGENTS 等
+├── test/                   # node --test 测试
+├── README.md / README.zh-CN.md
+├── DESIGN.md / RELEASE.md
+└── LICENSE
 ```
 
-## 8. 里程碑
+## 8. 已知限制
 
-1. **M1 骨架**：清单能装、面板能开、storage 读写正常（空列表 + 新建）。
-2. **M2 会话**：列项目/会话、加人、移除、拖动排序、点名字跳转、实时状态。
-3. **M3 进度目录**：建任务时生成 README，列三件套状态，复制路径；无项目时降级。
-4. **M4 发布**：中英文案、README、版本号、构建产物、仓库、提交。
+- 只读面板里手动拖拽排序不持久化。
+- 无 Web 看板/HTML 生成；旧站点冻结只读。
+- 面板与服务不跨会话发信。
+- 旧 `tasks.json` 不再写；需回滚时显式用 `record-export-legacy --all --write`（先备份）。
 
-## 9. 验收
+## 附录：v1 设计（已退役，仅历史参考）
 
-- 在另一台机器（或清空扩展数据后）从文件夹安装：能装、能开、无 400。
-- 新建一件任务、加两个会话、生成 `.task-hub/<id>/README.md`。
-- 点会话名跳到对应聊天；自动刷新下状态随会话变化。
-- 全程不出现个人绝对路径；不声明 `prompt`/`service`/`filesystem`。
-- 卸载后 storage 清空，项目里的 `.task-hub/` 保留。
-
-## 10. 已知风险
-
-- 外部模式的目录面板读不到，只能记录和复制；用户要清楚「面板显示的路径未必能看内容」。
-- 用户把根改到家目录其他位置时，清单里的 `filesystem` 模式和实际路径要一致，否则会 `BAD_PATH`；面板必须给出明确提示，而不是静默失败。
-- 会话标题来自 `listSessions`，跨项目会话若不在已添加项目里就取不到标题，只能显示缓存名。
-- 面板刷新频率与 `onReady` 重复触发：沿用现有「只挂载一次、快照只更新数据」的做法。
+v1 曾采用「共享进度目录（`HEAD.md`/`SUMMARY.md`/`progress/`/`DECISIONS.md`/`RUNBOOK.md`）+ `tasks.json` 名册 + `board.repos` 三级树 + `buckets.json`/`patrol.json` 巡检 + `board-gen` 生成的 Web 看板与 `status.js`/`panel-data.js`」方案，并依赖扩展的 `filesystem` 能力读任务文件。该方案及其命令/站点在 2.0.0 全部退役，仅保留旧文件只读与迁移/回滚工具。

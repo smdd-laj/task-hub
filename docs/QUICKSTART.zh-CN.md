@@ -1,21 +1,23 @@
 # 快速开始（5 分钟）
 
-> 目标：装好面板、命令行、子代理和技能，建出第一件带三级目录的任务。全程不需要改业务仓库。
+> 目标：装好面板、只读服务、命令行和代理，建出第一件带薄记录的任务。全程不需要改业务仓库。
 
 ## 0. 前置
 
-- OpenChamber **≥ 1.24**（Task Hub 是一个扩展，面板由它提供）。
-- Node.js **≥ 20**，`opencode` 命令在 `PATH` 里（面板的状态服务只调用它）。
+- OpenChamber **≥ 1.24**（Task Hub 是一个扩展，面板与只读服务由它提供）。
+- Node.js **≥ 20**，`opencode` 命令在 `PATH` 里（服务的状态校准只调用它）。
 - Windows 上 PowerShell 若禁止运行脚本，npm 用 `npm.cmd`。
 
 ## 1. 装扩展
 
 OpenChamber → **设置 → 扩展** → 粘贴本仓库地址（或本地文件夹、ZIP）→ 添加。
 
-批准两项权限：
+2.0.0 清单只声明 `sessions` 能力与只读 service，已删除 `filesystem`/`prompt`：
 
-- `sessions`：列项目和会话、打开聊天；
-- 文件模式 `~/.task-hub/**`：读写任务名册和进度目录。
+- `sessions`：列项目和会话、打开聊天；宿主要求批准时批准这一项即可；
+- 服务只保留只读 `GET /health`、`GET /states`、`GET /board`（旧写端点返回 `410 deprecated`）。
+
+从 1.x 升级：替换扩展后重载扩展并重启 service/OpenChamber；不再需要旧的 `~/.task-hub/**` 文件系统授权；只有宿主提示时才重新批准 `sessions`。
 
 ## 2. 装命令行 `taskhub`
 
@@ -26,7 +28,9 @@ npm link          # 或 npm install -g .
 taskhub help
 ```
 
-`taskhub` 是给协调会话用的受控命令：建任务、加项目、建 worktree、建会话、加成员。它只写 `~/.task-hub/`，不碰业务仓库。另有无副作用的只读命令 `list` / `check` / `doctor`。
+`taskhub` 是给协调/负责人会话用的受控命令：`task-create`、`record-*`、`worktree-create`（只建 git worktree，不记账）、`session-create`、`repo-list`，以及只读的 `record-list`/`record-show`/`list`/`doctor`。它只写 `~/.task-hub/`，不碰业务仓库。
+
+旧写命令已停用（`deprecated` 非 0，不要调用）：`board-add`、`repo-record`、`member-add`、`coordinator`、旧 `task-create --repos` 写法、`board-gen`。
 
 ## 3. 登记仓库
 
@@ -41,13 +45,14 @@ taskhub help
 }
 ```
 
-- `alias` 是建任务时 `--repos` 用的名字，`taskhub repo-list` 会列出来。
+- `alias` 供 `taskhub repo-list` 与 `taskhub worktree-create --repo <alias>` 使用（`task-create` 不再接收 `--repos`）。
 - `base` 只写**该仓主分支**。`develop`、`dev`、`test`、`release` 都是合并目标，不是起分支的基线。
 
-## 4. 装子代理与技能
+## 4. 装代理与技能
 
 ```bash
 node scripts/install-integrations.mjs --main-agent "build"
+# 需要通用开发流水线时再加 --preset full
 ```
 
 把 `build` 换成你实际使用的主代理名（OpenCode 里 `agents/*.md` 的主角色名）。
@@ -56,58 +61,68 @@ node scripts/install-integrations.mjs --main-agent "build"
 
 | 来源 | 落点 | 作用 |
 |---|---|---|
-| `integrations/opencode/agents/看板操作.md` | `agent/看板操作.md` | 只跑 taskhub 建任务 / 加项目 / 开会话 |
-| `integrations/opencode/agents/worktree-builder.md` | `agent/worktree-builder.md` | 一次建一个 worktree 并建会话 |
-| `integrations/opencode/agents/信箱调度.md` | `agent/信箱调度.md` | 协调会话：一轮巡检、四桶、催办与汇总 |
-| `integrations/opencode/skills/task-board/SKILL.md` | `skills/task-board/SKILL.md` | 建任务 / 加项目 / 开会话的判定与回报 |
+| `integrations/opencode/agents/信箱调度.md` | `agent/信箱调度.md` | 协调/负责人：用 `taskhub record-*` 维护薄记录、按需收口、派单 |
+| `integrations/opencode/agents/worktree-builder.md` | `agent/worktree-builder.md` | 建 git worktree 并顺手建会话（不写记录） |
+| `integrations/opencode/agents/看板操作.md` | `agent/看板操作.md` | 已退役（2026-12-22），保留为停用说明 |
+| `integrations/opencode/skills/task-board/SKILL.md` | `skills/task-board/SKILL.md` | 已退役（2026-12-22），保留为停用说明 |
 
-已有同名文件默认跳过；加 `--force` 覆盖，覆盖前会留 `.bak-时间` 备份。先 `--dry-run` 看清单。
+`--preset full` 还会装 `agents-full/` 下的开发流水线代理。已有同名文件默认跳过；加 `--force` 覆盖，覆盖前会留 `.bak-时间` 备份。先 `--dry-run` 看清单。
 
 **装完重启 OpenChamber**：代理和技能在会话启动时加载，旧会话不会中途长出来。
 
 ## 5. 建第一个任务
 
 ```bash
-taskhub task-create --title "示例：把 X 接进来" --goal "做完什么" --accept "怎样算完成" --repos cashier
+taskhub task-create --title "示例：把 X 接进来" --goal "做完什么" --accept "怎样算完成"
 ```
 
-打开 Task Hub 面板，应该看到：
+它会建最小任务目录 `~/.task-hub/tasks/<id>/`（只建目录，不生成旧文档）、注册 OpenChamber 项目、建负责人会话（`信箱调度`）、写首版薄记录 `~/.task-hub/board/tasks/<id>.json`（`status=active`、`statusLine=待负责人补写`、`workers=[]`）。
 
-```
-cashier
-  主检出   master
-  执行     未指定
-  会话     协调 · 示例：把 X 接进来
-```
-
-再补第二个仓库：
+打开 Task Hub 面板，应看到该任务与它的负责人会话；之后用记录里的 `workers[]` 展示成员。读写与更新记录：
 
 ```bash
-taskhub board-add --task task-xxxxxx --repo micro --dry-run
-taskhub board-add --task task-xxxxxx --repo micro
+taskhub record-show --task task-xxxxxx
+taskhub record-set --task task-xxxxxx --session ses_xxx --expect-rev 1 --line "现在到哪了" --status active
 ```
 
-## 6. 跑一轮协调
+成员/工作区按需补：
+
+```bash
+taskhub worktree-create --repo cashier --branch feature/xxx
+taskhub session-create --dir "D:\work\cashier--worktrees\xxx" --title "cashier - 事项" --agent 分档开发主代理
+taskhub record-set --task task-xxxxxx --session ses_xxx --expect-rev 2 --workers-json '[{"sessionId":"ses_yyy","label":"cashier - 事项","project":"cashier","directory":"D:\\work\\cashier--worktrees\\xxx","role":"main"}]'
+```
+
+只读检查（不写文件、不 fetch、不切分支）：
+
+```bash
+taskhub record-list --status active
+taskhub record-show --task task-xxxxxx
+taskhub list --active
+taskhub doctor
+```
+
+`record-list`/`record-show` 读薄记录；`list`/`doctor` 读薄记录 + legacy 摘要 + 孤儿任务目录；`task-show`/`overview`/`check` 只读旧 `tasks.json`。
+
+## 6. 跑一轮收口
 
 打开「信箱调度」会话，发：
 
 ```
-巡检 task-xxxxxx
+收口 task-xxxxxx
 ```
 
-它会读 `tasks.json`、`HEAD.md`、`SUMMARY.md` 和各会话的 progress，把成员分成在跑 / 可推进 / 等你定 / 已完成，只对可推进的发一条短催办，再把有出处的结论写回 `SUMMARY.md`。
+它会用 `taskhub record-show` 读薄记录，结合成员会话状态/消息与本轮回执，按需归类（在跑 / 可推进 / 等你定 / 已完成），只对可推进/未开工的派单或催办，有出处的结论用 `taskhub record-set` 写进薄记录（`statusLine`/`status`/`workers`/`links`）。它不再读 `HEAD.md`/`SUMMARY.md`/`progress`，也不写 `patrol.json`/`state/dispatch`、不跑 `board-gen`；旧文件原地冻结只读。
 
-随时可跑的只读检查（不写文件、不 fetch、不切分支）：
+派单与回投（2026-12-22 协议）：派单写 `【回话】coordinator=<ses>` 与补发句；`returnResult` 只覆盖首回合；worker 首回合先回 `[INTERIM]`，子代理返回后必须用跨会话工具 `session.send` 补发一次 `[FINAL]` 回协调；子代理只回报父会话。协调收 `[FINAL]` 核验证据后再 `record-set` 收口。
 
-```bash
-taskhub list --active
-taskhub check --task task-xxxxxx
-taskhub doctor
-```
+## 7. 旧数据迁移 / 回滚
 
-`list` 列任务摘要；`check` 核对某件任务各仓主检出 / 基线 / 并行的 git 状态与成员归属；`doctor` 做全局体检（预算、孤儿目录、悬空路径、缺 base、buckets 残留 `repos` 等）。
+- 迁移：`taskhub record-migrate --task <id> | --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]`（默认只迁 active、幂等；不给 `--dry-run` 才写）。本机 3 件 active 已迁移。
+- 回滚：`taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]`（`--write` 仅配合 `--all`，写前备份旧 `tasks.json`）。
+- 旧介质：`~/.task-hub/tasks.json` 只读 legacy；`HEAD.md`/`SUMMARY.md`/`RUNBOOK.md`/`DECISIONS.md`/`progress/`/`buckets.json`/`patrol.json`/`state/dispatch` 不再要求/不再生成，旧任务内文件原地冻结只读不删；旧 11239 Web 站点与 `board-data.js`/`status.js`/`panel-data.js` 冻结只读；不再写 HTML 看板。
 
-## 7. 把仓库地址丢给 AI
+## 8. 把仓库地址丢给 AI
 
 新同事只需把仓库地址和下面这段发给 AI：
 

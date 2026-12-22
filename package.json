@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "private": true,
   "license": "MIT",
-  "description": "One task, many agent sessions, one shared progress folder.",
+  "description": "Task Hub 2.0: thin per-task JSON records under ~/.task-hub/board/tasks plus a read-only OpenChamber panel backed by the service's GET /board.",
   "bin": {
     "taskhub": "bin/taskhub.mjs"
   },
