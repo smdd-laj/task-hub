@@ -1,6 +1,6 @@
 {
   "name": "task-hub",
-  "version": "1.9.21",
+  "version": "2.0.0",
   "private": true,
   "license": "MIT",
   "description": "One task, many agent sessions, one shared progress folder.",
@@ -29,11 +29,7 @@
         "title": "Task Hub"
       },
       "capabilities": [
-        "sessions",
-        "prompt"
-      ],
-      "filesystem": [
-        "~/.task-hub/**"
+        "sessions"
       ],
       "service": {
         "entry": "service/main.js",

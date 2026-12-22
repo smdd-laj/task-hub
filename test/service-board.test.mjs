@@ -143,7 +143,14 @@ test("service GET /board: auth, records+legacy+errors+runtime, no derived files"
   const hitDeadline = Date.now() + 3000
   while (!hostHits && Date.now() < hitDeadline) await sleep(50)
   assert.ok(hostHits > 0, "service should connect to the fake host port from temp settings")
-  const logText = fs.readFileSync(path.join(taskHub, "service.log"), "utf8")
+  const logFile = path.join(taskHub, "service.log")
+  let logText = ""
+  const logDeadline = Date.now() + 3000
+  while (Date.now() < logDeadline) {
+    logText = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : ""
+    if (logText.includes(`127.0.0.1:${deadHostPort}`)) break
+    await sleep(50)
+  }
   assert.ok(logText.includes(`127.0.0.1:${deadHostPort}`), "service log should reference the fake host port")
   assert.equal(logText.includes("57123"), false, "service must not touch the real host port 57123")
 
@@ -226,4 +233,83 @@ test("service GET /board: auth, records+legacy+errors+runtime, no derived files"
   const noDirBody = await noDirRes.json()
   assert.deepEqual(noDirBody.records, [])
   assert.ok(noDirBody.errors.some((e) => e.file === "tasks.json"))
+})
+
+test("service deprecates write endpoints with 410 and writes nothing", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "taskhub-service-deprecated-"))
+  const taskHub = path.join(home, ".task-hub")
+  fs.mkdirSync(taskHub, { recursive: true })
+  const legacy = JSON.stringify({ version: 1, tasks: [{ id: "task-old1", title: "旧", status: "dropped", goal: "g" }] }, null, 2) + "\n"
+  fs.writeFileSync(path.join(taskHub, "tasks.json"), legacy)
+  const openchamberDir = path.join(home, "openchamber-settings")
+  fs.mkdirSync(openchamberDir, { recursive: true })
+  const deadHostPort = await freePort()
+  fs.writeFileSync(
+    path.join(openchamberDir, "settings.json"),
+    JSON.stringify({ desktopLocalPort: deadHostPort, desktopLocalClientToken: "x" })
+  )
+  const emptyBin = path.join(home, "empty-bin")
+  fs.mkdirSync(emptyBin, { recursive: true })
+  let port = await freePort()
+  while (port === deadHostPort) port = await freePort()
+  const token = "dep-token"
+  const child = spawn(process.execPath, [SERVICE], {
+    env: {
+      ...process.env,
+      USERPROFILE: home,
+      HOME: home,
+      PATH: emptyBin,
+      OPENCHAMBER_SERVICE_PORT: String(port),
+      OPENCHAMBER_SERVICE_TOKEN: token,
+      OPENCHAMBER_DATA_DIR: openchamberDir
+    },
+    stdio: "ignore"
+  })
+  t.after(() => {
+    try {
+      child.kill()
+    } catch {}
+    try {
+      fs.rmSync(home, { recursive: true, force: true })
+    } catch {}
+  })
+  await waitForHealth(port, token, child)
+  const before = fs.readdirSync(taskHub).sort()
+  const auth = { Authorization: `Bearer ${token}`, "content-type": "application/json" }
+
+  const calls = [
+    ["POST", "/tasks/save", JSON.stringify({ op: "upsert", task: { id: "task-x" } })],
+    ["GET", "/schedules", null],
+    ["POST", "/schedules", JSON.stringify({ taskId: "task-x", sessionId: "ses_x", enabled: true })],
+    ["DELETE", "/schedules?taskId=task-x", null],
+    ["GET", "/createSession?directory=C%3A%5Cwork&title=t", null],
+    ["POST", "/createSession", JSON.stringify({ directory: "C:\\work", title: "t" })],
+    ["GET", "/sendFile?sessionId=ses_x&name=seed-abc.txt", null],
+    ["POST", "/archiveTask", JSON.stringify({ id: "task-old1", dir: "" })],
+    ["GET", "/registerProject?dir=C%3A%5Cwork&label=x", null]
+  ]
+  for (const [method, path, body] of calls) {
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method,
+      headers: auth,
+      body: body === null ? undefined : body
+    })
+    assert.equal(res.status, 410, `${method} ${path}`)
+    const data = await res.json()
+    assert.equal(data.ok, false)
+    assert.equal(data.error.kind, "deprecated")
+    assert.equal(typeof data.error.endpoint, "string")
+  }
+
+  // 无 Bearer 仍先 401（不进入 deprecated 分支）
+  const noAuth = await fetch(`http://127.0.0.1:${port}/tasks/save`, { method: "POST" })
+  assert.equal(noAuth.status, 401)
+
+  // 不落盘：tasks.json 不变、不建 board/tasks、不建 _backup、不建 seed 文件
+  assert.equal(fs.readFileSync(path.join(taskHub, "tasks.json"), "utf8"), legacy)
+  assert.deepEqual(fs.readdirSync(taskHub).sort(), before)
+  assert.equal(fs.existsSync(path.join(taskHub, "board")), false)
+  assert.equal(fs.existsSync(path.join(taskHub, "_backup")), false)
+  assert.equal(fs.existsSync(path.join(taskHub, "schedules.json")), false)
+  assert.equal(fs.existsSync(path.join(home, "overwrite")), false)
 })

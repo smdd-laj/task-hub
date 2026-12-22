@@ -12,7 +12,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
-import { runBoardGen, overviewTask, listTasks, checkTask, doctor } from "../scripts/board-gen.mjs"
+import { overviewTask, checkTask } from "../scripts/board-gen.mjs"
 import {
   readRecord,
   listRecords,
@@ -207,14 +207,6 @@ function loadTasks() {
   return data
 }
 
-function saveTasks(data) {
-  const backup = TASKS_FILE + ".bak-taskhub"
-  try {
-    fs.copyFileSync(TASKS_FILE, backup)
-  } catch {}
-  writeJson(TASKS_FILE, data)
-}
-
 function findTask(data, id) {
   const task = data.tasks.find((t) => t.id === id)
   if (!task) fail("task-not-found", id)
@@ -245,17 +237,6 @@ function isGitRoot(dir) {
   return path.normalize(top).toLowerCase() === path.normalize(dir).toLowerCase()
 }
 
-function gitignoreHasWorktrees(repoPath) {
-  // 2026-11-13：新 worktree 默认不再进仓内 .worktrees。函数保留，当前建路径不调用。
-  for (const name of [".gitignore"]) {
-    const p = path.join(repoPath, name)
-    if (!fs.existsSync(p)) continue
-    const text = fs.readFileSync(p, "utf8")
-    if (/^\/?\.worktrees\/?\s*$/m.test(text)) return true
-  }
-  return false
-}
-
 function worktreePathFor(repoPath, name, style) {
   if (style === "dot") return path.join(repoPath, ".worktrees", name)
   return path.join(path.dirname(repoPath), path.basename(repoPath) + "--worktrees", name)
@@ -264,129 +245,6 @@ function worktreePathFor(repoPath, name, style) {
 function validBranch(branch) {
   if (!/^(feature|hotfix)\/[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/.test(branch)) return false
   return true
-}
-
-function posixPath(value) {
-  return String(value || "").replace(/\\/g, "/")
-}
-
-/** 与面板「加项目」同一套：仓库条 + 主检出（root/base），执行基线先空着。不建 worktree。 */
-function makeBoardEntry(repo) {
-  const root = path.normalize(repo.path)
-  const base = repo.base || "master"
-  return {
-    key: repo.alias,
-    name: repo.label || repo.alias,
-    root: posixPath(root),
-    base,
-    baseline: {
-      branch: "未指定",
-      path: "",
-      note: "这件任务还没有指定基线",
-      purpose: "这件任务的基线还没定。新分支从这里拉，做完合回这里。"
-    },
-    parallels: []
-  }
-}
-
-function baselineFromFlags(repo, flags) {
-  const branch = String(flags.baseline || "").trim()
-  if (!branch) return null
-  // 执行基线可以是已经存在的 fix/ 分支；新建分支仍只走 feature/ 或 hotfix/。
-  if (!validBranch(branch) && !/^fix\/[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/.test(branch)) {
-    fail("bad-branch", "执行基线只允许 feature/<slug>、hotfix/<slug>，或已有的 fix/<slug>")
-  }
-  let slotPath = ""
-  if (flags["baseline-path"]) {
-    slotPath = path.normalize(expandHome(String(flags["baseline-path"])))
-    if (!path.isAbsolute(slotPath)) fail("bad-path", slotPath)
-    if (!fs.existsSync(slotPath)) fail("path-missing", slotPath)
-  } else {
-    const slug = branch.split("/").slice(1).join("-")
-    const guess = worktreePathFor(path.normalize(repo.path), slug)
-    if (fs.existsSync(guess)) slotPath = guess
-  }
-  return {
-    branch,
-    path: posixPath(slotPath),
-    note: slotPath ? "" : "分支已指定，目录还没建。不会自动创建。",
-    purpose: "这件任务的基线。新分支从这里拉，做完合回这里。"
-  }
-}
-
-function attachBoard(task, aliases, flags) {
-  if (!task.board || typeof task.board !== "object") task.board = { repos: [] }
-  if (!Array.isArray(task.board.repos)) task.board.repos = []
-  const added = []
-  const updated = []
-  const skipped = []
-  for (const alias of aliases) {
-    const repo = resolveRepo(alias)
-    const baseline = baselineFromFlags(repo, flags)
-    const existing = task.board.repos.find((row) => row.key === repo.alias)
-    if (existing) {
-      if (baseline && (!existing.baseline || !existing.baseline.branch || existing.baseline.branch === "未指定")) {
-        existing.baseline = baseline
-        if (baseline.path) {
-          existing.parallels = (existing.parallels || []).filter((row) => posixPath(row.path).toLowerCase() !== baseline.path.toLowerCase())
-        }
-        updated.push(repo.alias)
-      } else skipped.push(repo.alias)
-      continue
-    }
-    const entry = makeBoardEntry(repo)
-    if (baseline) entry.baseline = baseline
-    task.board.repos.push(entry)
-    added.push(repo.alias)
-  }
-  return { added, updated, skipped }
-}
-
-/** 把已建/已 recorder 的执行 worktree 写进 board.repos 唯一账本（2026-12-16 合并 task.repos）。 */
-function recordWorktree(task, repo, row) {
-  if (!task.board || typeof task.board !== "object") task.board = { repos: [] }
-  if (!Array.isArray(task.board.repos)) task.board.repos = []
-  const alias = repo.alias || path.basename(repo.path || "")
-  let entry = task.board.repos.find((item) => item.key === alias)
-  if (!entry) {
-    entry = makeBoardEntry({ alias, label: repo.label, path: repo.path, base: repo.base })
-    task.board.repos.push(entry)
-  }
-  entry.root = entry.root || posixPath(path.normalize(repo.path || ""))
-  entry.base = entry.base || repo.base || "master"
-  const rowPath = posixPath(path.normalize(String(row.path || "")))
-  const eq = (a, b) => posixPath(a).toLowerCase() === posixPath(b).toLowerCase()
-  const declared = Boolean(entry.baseline && entry.baseline.branch && entry.baseline.branch !== "未指定")
-  if (!declared) {
-    entry.baseline = {
-      branch: row.branch,
-      path: rowPath,
-      note: "",
-      purpose: "这件任务的基线。新分支从这里拉，做完合回这里。"
-    }
-    entry.parallels = (entry.parallels || []).filter((item) => !eq(item.path, rowPath))
-    return { entry, kind: "baseline" }
-  }
-  if (eq(entry.baseline.path, rowPath) || entry.baseline.branch === row.branch) {
-    if (!entry.baseline.path) entry.baseline.path = rowPath
-    entry.parallels = (entry.parallels || []).filter((item) => !eq(item.path, rowPath))
-    return { entry, kind: "baseline-updated" }
-  }
-  entry.parallels = Array.isArray(entry.parallels) ? entry.parallels : []
-  const at = entry.parallels.findIndex((item) => eq(item.path, rowPath))
-  const item = {
-    path: rowPath,
-    branch: row.branch,
-    base: row.base || "",
-    purpose: (at >= 0 && entry.parallels[at].purpose) || "并行工作区，与基线平级，无隶属关系。"
-  }
-  if (at >= 0) entry.parallels[at] = item
-  else entry.parallels.push(item)
-  return { entry, kind: "parallel" }
-}
-
-function taskDirOf(task) {
-  return expandHome(task.progressDir)
 }
 
 /* ---------------- commands ---------------- */
@@ -407,107 +265,146 @@ function cmdRepoList() {
 async function cmdTaskCreate() {
   const title = String(flags.title || "").trim()
   const goal = String(flags.goal || "").trim()
-  const accept = String(flags.accept || "").trim()
+  const acceptRaw = flags.accept !== undefined ? flags.accept : flags.acceptance
+  const accept = String(acceptRaw === undefined || acceptRaw === true ? "" : acceptRaw).trim()
   if (!title || !goal || !accept) fail("missing-fields", "--title --goal --accept 都要给")
+  let constraints = []
+  if (flags["constraints-json"] !== undefined) {
+    if (flags["constraints-json"] === true) fail("missing-fields", "--constraints-json 需要 JSON 数组")
+    try {
+      constraints = JSON.parse(String(flags["constraints-json"]))
+    } catch (e) {
+      fail("bad-json", "--constraints-json: " + String((e && e.message) || e).slice(0, 160))
+    }
+    if (!Array.isArray(constraints)) fail("bad-json", "--constraints-json 必须是 JSON 数组")
+  }
 
-  let id = "task-" + Date.now().toString(36).slice(-6)
-  const data = loadTasks()
-  while (data.tasks.some((t) => t.id === id)) id = "task-" + (Date.now() + 1).toString(36).slice(-6)
+  let id = ""
+  const legacyData = readJson(TASKS_FILE, null)
+  const legacyTasks = legacyData && Array.isArray(legacyData.tasks) ? legacyData.tasks : []
+  const legacyIds = new Set(legacyTasks.map((t) => t && t.id).filter(Boolean))
+  for (let n = 0; n < 1000; n++) {
+    const candidate = "task-" + (Date.now() + n).toString(36).slice(-6)
+    if (legacyIds.has(candidate)) continue
+    if (fs.existsSync(path.join(BOARD_TASKS_DIR, candidate + ".json"))) continue
+    if (fs.existsSync(path.join(TASKS_ROOT, candidate))) continue
+    id = candidate
+    break
+  }
+  if (!id) fail("id-failed", "无法生成唯一 task id")
 
   const custom = flags.dir ? expandHome(String(flags.dir)) : ""
   const dir = custom || path.join(TASKS_ROOT, id)
-  if (!path.normalize(dir).toLowerCase().startsWith(path.normalize(TASKS_ROOT).toLowerCase())) {
+  const rootNorm = path.resolve(TASKS_ROOT).toLowerCase()
+  const dirNorm = path.resolve(dir).toLowerCase()
+  if (dirNorm !== rootNorm && !dirNorm.startsWith(rootNorm + path.sep)) {
     fail("bad-dir", "任务目录必须在 " + TASKS_ROOT + " 下")
   }
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) fail("dir-not-empty", dir)
+  const agent = String(flags.agent || "信箱调度").trim()
+  if (!AGENTS.has(agent)) fail("bad-agent", "只允许：" + [...AGENTS].join(" / "))
 
-  const plan = { id, dir, title, goal, accept, coordinator: null }
+  const plan = {
+    id,
+    dir,
+    title,
+    goal,
+    acceptance: accept,
+    constraints,
+    agent,
+    status: "active",
+    statusLine: DEFAULT_STATUS_LINE,
+    leadSessionId: null,
+    workers: [],
+    links: []
+  }
   if (flags["dry-run"]) return ok({ dryRun: true, ...plan })
 
-  fs.mkdirSync(path.join(dir, "progress"), { recursive: true })
-  fs.mkdirSync(path.join(dir, "deliverables"), { recursive: true })
-  fs.mkdirSync(path.join(dir, "archive"), { recursive: true })
-
-  const head = [
-    "# " + title + " \u00b7 \u5f53\u524d\u72b6\u6001",
-    "",
-    "> \u6bcf\u8f6e\u8986\u76d6\u5199\uff0c\u4e0d\u8ffd\u52a0\u3002",
-    "",
-    "## \u72b6\u6001",
-    "",
-    "## \u6b63\u5728\u505a",
-    "",
-    "## \u5361\u5728\u54ea",
-    "",
-    "## \u4e0b\u4e00\u6b65",
-    "",
-    "## \u51fa\u5904"
-  ].join("\n") + "\n"
-  fs.writeFileSync(path.join(dir, "HEAD.md"), head, "utf8")
-  fs.writeFileSync(path.join(dir, "SUMMARY.md"), "# " + title + " \u00b7 \u6c47\u603b\n\n\u53ea\u5199\u5df2\u5b9a\u7ed3\u8bba\u3002\n\n", "utf8")
-
-  const project = registerProject(dir, title + " \u00b7 " + id)
-
-  const coordTitle = "\u534f\u8c03 \u00b7 " + title
-  const coord = await createSession(dir, coordTitle, "信箱调度")
-
+  // 先用占位 lead 校验除会话外的全部字段：非法参数不建目录、不建会话、不写记录。
   const now = Date.now()
-  const task = {
+  const provisional = {
+    version: 1,
     id,
     title,
     goal,
     acceptance: accept,
-    progressDir: "~/.task-hub/tasks/" + id,
+    constraints,
+    status: "active",
+    statusLine: DEFAULT_STATUS_LINE,
+    leadSessionId: "ses_pending",
+    workers: [],
+    links: [],
     createdAt: now,
     updatedAt: now,
-    members: coord.sessionId
-      ? [{ sessionId: coord.sessionId, title: coordTitle, directory: dir, role: "main" }]
-      : [],
-    coordinator: coord.sessionId || ""
+    rev: 1
   }
-  const aliases = String(flags.repos || "").split(",").map((item) => item.trim()).filter(Boolean)
-  const board = aliases.length ? attachBoard(task, aliases, flags) : { added: [], updated: [], skipped: [] }
-  data.tasks.push(task)
-  saveTasks(data)
+  const preErrors = validateRecord(provisional)
+  if (preErrors.length) fail("invalid-record", preErrors.map((e) => `${e.field}: ${e.message}`).join("; "))
+
+  // Phase 2 新任务只建最小任务目录 + 薄记录：不创建 HEAD/SUMMARY/progress/RUNBOOK 等任何旧文档。
+  let createdDir = false
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true })
+    createdDir = true
+  }
+  const cleanupDir = () => {
+    if (!createdDir) return
+    try {
+      if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir)
+    } catch {}
+  }
+
+  const sessionTitle = "协调 · " + title
+  const sess = await createSession(dir, sessionTitle, agent)
+  if (!sess || !sess.sessionId) {
+    cleanupDir()
+    fail((sess && sess.error) || "create-failed", (sess && sess.detail) || "lead session creation failed; no record written")
+  }
+
+  const project = registerProject(dir, title + " · " + id)
+
+  const record = { ...provisional, leadSessionId: sess.sessionId, createdAt: now, updatedAt: now, rev: 1 }
+  let written
+  try {
+    written = writeRecordAtomic(BOARD_TASKS_DIR, BOARD_BACKUP_DIR, record, { allowCreate: true })
+  } catch (e) {
+    cleanupDir()
+    boardFail("write-failed", e)
+  }
 
   ok({
     id,
     dir,
     projectId: project.id || "",
-    coordinator: coord.sessionId || "",
-    coordinatorError: coord.error || "",
-    repos: board
+    projectError: project.error || "",
+    coordinator: sess.sessionId,
+    leadSessionId: sess.sessionId,
+    via: sess.via || "cli",
+    rev: written.record.rev,
+    record: written.record
   })
 }
 
-function cmdBoardAdd() {
-  const taskId = String(flags.task || "").trim()
-  const aliases = String(flags.repo || "").split(",").map((item) => item.trim()).filter(Boolean)
-  if (!taskId || !aliases.length) fail("missing-fields", "--task --repo 都要给，repo 可以逗号分隔")
-  const data = loadTasks()
-  const task = findTask(data, taskId)
-  const board = attachBoard(task, aliases, flags)
-  if (flags["dry-run"]) return ok({ dryRun: true, task: taskId, ...board })
-  task.updatedAt = Date.now()
-  saveTasks(data)
-  ok({ task: taskId, ...board })
+function cmdDeprecated() {
+  fail(
+    "deprecated",
+    cmd +
+      " 已在 Phase 2 停用：不再写 tasks.json、不生成看板。任务元信息改走 taskhub record-set（负责人单写），迁移/回滚用 record-migrate / record-export-legacy。"
+  )
 }
 
 function cmdWorktreeCreate() {
   const taskId = String(flags.task || "").trim()
   const repoArg = String(flags.repo || "").trim()
   const branch = String(flags.branch || "").trim()
-  if (!repoArg || !branch) fail("missing-fields", "--repo --branch 都要给（绑任务时再加 --task）")
+  if (!repoArg || !branch) fail("missing-fields", "--repo --branch 都要给")
 
   // 修复(2026-12-16)：长期 worktree（test / develop / release）已取消，合并改在主检出临时 detached。
   if (flags["long-lived"]) {
     fail("long-lived-removed", "长期 worktree 已取消（2026-12-16）：合 test/develop/release 请在仓库主检出临时 git switch --detach origin/<branch>，合并 push 后 git switch master|main 切回；不再新建长期 worktree")
   }
-  if (!taskId) fail("missing-fields", "绑任务的 worktree 必须给 --task")
   if (!validBranch(branch)) fail("bad-branch", "只允许 feature/<slug> 或 hotfix/<slug>，ASCII，≤60 字符")
 
-  const data = loadTasks()
-  const task = findTask(data, taskId)
   const repo = resolveRepo(repoArg)
   const repoPath = path.normalize(expandHome(repo.path))
   if (!isGitRoot(repoPath)) fail("repo-not-git-root", repoPath)
@@ -538,35 +435,17 @@ function cmdWorktreeCreate() {
   if (!added.ok) fail("worktree-failed", (added.err || added.message || added.out).slice(0, 600))
 
   const head = git(["rev-parse", "--short", "HEAD"], wtPath, 15000)
-  let recorded = ""
-  if (!flags["no-record"]) {
-    recorded = recordWorktree(task, { alias: repo.alias || path.basename(repoPath), label: repo.label, path: repoPath, base: repo.base || base }, { branch, path: wtPath, base }).kind
-    task.updatedAt = Date.now()
-    saveTasks(data)
-  }
-
-  ok({ task: taskId, repo: repo.alias || path.basename(repoPath), path: wtPath, branch, baseRef, head: head.out.trim(), recorded, fetchNote })
-}
-
-function cmdRepoRecord() {
-  const taskId = String(flags.task || "").trim()
-  const repoArg = String(flags.repo || "").trim()
-  const wtPath = path.normalize(expandHome(String(flags.path || "")))
-  const branch = String(flags.branch || "").trim()
-  const base = String(flags.base || "master").trim()
-  if (!taskId || !repoArg || !wtPath || !branch) fail("missing-fields", "--task --repo --path --branch 都要给")
-  if (!path.isAbsolute(wtPath)) fail("bad-path", wtPath)
-  if (!fs.existsSync(wtPath)) fail("path-missing", wtPath)
-  if (!validBranch(branch)) fail("bad-branch", branch)
-  if (flags["dry-run"]) return ok({ dryRun: true, task: taskId, repo: repoArg, path: wtPath, branch, base })
-
-  const data = loadTasks()
-  const task = findTask(data, taskId)
-  const repo = resolveRepo(repoArg)
-  const { entry, kind } = recordWorktree(task, { alias: repo.alias || repoArg, label: repo.label, path: repo.path, base: repo.base || base }, { branch, path: wtPath, base })
-  task.updatedAt = Date.now()
-  saveTasks(data)
-  ok({ task: taskId, repo: repoArg, path: wtPath, branch, base, recorded: kind, count: (entry.parallels || []).length })
+  // Phase 2：worktree-create 只建 git worktree，不再记账、不写 tasks.json / 薄记录。
+  ok({
+    task: taskId,
+    repo: repo.alias || path.basename(repoPath),
+    path: wtPath,
+    branch,
+    baseRef,
+    head: head.out.trim(),
+    recorded: "",
+    fetchNote
+  })
 }
 
 async function cmdSessionCreate() {
@@ -582,87 +461,10 @@ async function cmdSessionCreate() {
   ok({ sessionId: res.sessionId, directory: dir, title, agent, via: res.via || "cli" })
 }
 
-function cmdMemberAdd() {
-  const taskId = String(flags.task || "").trim()
-  const sessionId = String(flags.session || "").trim()
-  const title = String(flags.title || "").trim()
-  const role = String(flags.role || "helper").trim()
-  if (!taskId || !sessionId || !title) fail("missing-fields", "--task --session --title 都要给")
-  if (!/^ses_[A-Za-z0-9]+$/.test(sessionId)) fail("bad-session", sessionId)
-  if (!["main", "helper"].includes(role)) fail("bad-role", "main 或 helper")
-  const data = loadTasks()
-  const task = findTask(data, taskId)
-  task.members = Array.isArray(task.members) ? task.members : []
-  if (task.members.some((m) => m.sessionId === sessionId)) fail("already-member", sessionId)
-  const dirRaw = flags.dir ? String(flags.dir) : (task.progressDir || "~/.task-hub/tasks/" + taskId)
-  const dir = path.normalize(expandHome(dirRaw))
-  if (!path.isAbsolute(dir)) fail("bad-dir", "--dir 必须是绝对路径：" + dirRaw)
-  task.members.push({
-    sessionId,
-    title,
-    directory: dir,
-    role
-  })
-  task.updatedAt = Date.now()
-  saveTasks(data)
-  ok({ task: taskId, sessionId, role, members: task.members.length })
-}
-
-function cmdCoordinator() {
-  // 修复(2026-12-07)：以前没有任何命令能写 coordinator 字段，建任务失败后只能手改 tasks.json。
-  const taskId = String(flags.task || "").trim()
-  const sessionId = String(flags.session || "").trim()
-  const clear = flags.none === true || flags.clear === true
-  if (!taskId) fail("missing-fields", "--task 必填")
-  if (!clear && !/^ses_[A-Za-z0-9]+$/.test(sessionId)) fail("bad-session", sessionId || "(空；清空请用 --none)")
-  const data = loadTasks()
-  const task = findTask(data, taskId)
-  if (clear) {
-    task.coordinator = ""
-    task.updatedAt = Date.now()
-    saveTasks(data)
-    ok({ task: taskId, coordinator: "" })
-    return
-  }
-  task.coordinator = sessionId
-  // 协调会话必须同时是成员，否则巡检时看不到它自己，面板也不显示「协调」标签。
-  task.members = Array.isArray(task.members) ? task.members : []
-  if (!task.members.some((m) => m.sessionId === sessionId)) {
-    const title = String(flags.title || "").trim() || "协调 · " + (task.title || taskId)
-    const dirRaw = flags.dir ? String(flags.dir) : (task.progressDir || "~/.task-hub/tasks/" + taskId)
-    const dir = path.normalize(expandHome(dirRaw))
-    if (!path.isAbsolute(dir)) fail("bad-dir", "--dir 必须是绝对路径：" + dirRaw)
-    task.members.push({
-      sessionId,
-      title,
-      directory: dir,
-      role: "main"
-    })
-  }
-  task.updatedAt = Date.now()
-  saveTasks(data)
-  ok({ task: taskId, coordinator: sessionId, members: task.members.length })
-}
-
 function cmdTaskShow() {
   const data = loadTasks()
   const task = findTask(data, String(flags.task || "").trim())
   ok({ task })
-}
-
-function cmdBoardGen() {
-  const opts = {
-    task: String(flags.task || "").trim(),
-    all: Boolean(flags.all),
-    site: flags.site ? String(flags.site) : "",
-    dryRun: Boolean(flags["dry-run"])
-  }
-  if (!opts.task && !opts.all) fail("missing-fields", "board-gen 需要 --task <id> 或 --all")
-  try {
-    ok(runBoardGen(opts))
-  } catch (e) {
-    fail("board-gen-failed", String((e && e.message) || e))
-  }
 }
 
 function cmdOverview() {
@@ -673,8 +475,38 @@ function cmdOverview() {
   ok(overviewTask(task))
 }
 
+function legacyRosterSummary() {
+  const exists = fs.existsSync(TASKS_FILE)
+  if (!exists) return { path: TASKS_FILE, count: 0, tasks: [], error: "" }
+  const data = readJson(TASKS_FILE, null)
+  if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.tasks)) {
+    return { path: TASKS_FILE, count: 0, tasks: [], error: "legacy-unreadable" }
+  }
+  const tasks = data.tasks
+    .filter((t) => t && typeof t === "object" && typeof t.id === "string")
+    .map((t) => ({
+      id: t.id,
+      title: typeof t.title === "string" ? t.title : "",
+      status: typeof t.status === "string" ? t.status : "",
+      coordinator: typeof t.coordinator === "string" ? t.coordinator : ""
+    }))
+  return { path: TASKS_FILE, count: data.tasks.length, tasks, error: "" }
+}
+
 function cmdList() {
-  ok(listTasks({ active: Boolean(flags.active) }))
+  const listed = listRecords(BOARD_TASKS_DIR)
+  let records = listed.records
+  if (flags.active) records = records.filter((r) => r.status === "active")
+  const legacy = legacyRosterSummary()
+  ok({
+    source: "board/tasks",
+    activeOnly: Boolean(flags.active),
+    count: records.length,
+    records,
+    errors: listed.errors,
+    legacy: legacy.tasks,
+    legacyError: legacy.error
+  })
 }
 
 function cmdCheck() {
@@ -686,7 +518,29 @@ function cmdCheck() {
 }
 
 function cmdDoctor() {
-  ok(doctor())
+  const listed = listRecords(BOARD_TASKS_DIR)
+  const legacy = legacyRosterSummary()
+  const known = new Set(listed.records.map((r) => r.id))
+  for (const t of legacy.tasks) known.add(t.id)
+  const orphanDirs = []
+  try {
+    for (const entry of fs.readdirSync(TASKS_ROOT, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      if (entry.name === "_backup") continue
+      if (RECORD_ID_RE.test(entry.name) && !known.has(entry.name)) orphanDirs.push(entry.name)
+    }
+  } catch {}
+  orphanDirs.sort()
+  ok({
+    tasksDir: BOARD_TASKS_DIR,
+    backupDir: BOARD_BACKUP_DIR,
+    records: listed.records.length,
+    active: listed.records.filter((r) => r.status === "active").length,
+    recordErrors: listed.errors,
+    legacy: { path: TASKS_FILE, count: legacy.count, error: legacy.error },
+    orphanDirs,
+    ok: listed.errors.length === 0 && !legacy.error
+  })
 }
 
 function readLegacyTasks() {
@@ -1001,26 +855,23 @@ function help() {
     "taskhub — 任务协作板受控命令（给协调会话用）",
     "",
     "  taskhub repo-list",
-    "  taskhub task-create --title <t> --goal <g> --accept <a> [--repos a,b] [--baseline feature/<slug>] [--dry-run]",
-    "  taskhub board-add --task <id> --repo <alias>[,alias] [--baseline feature/<slug>] [--baseline-path <abs>] [--dry-run]",
-    "  taskhub worktree-create --task <id> --repo <alias> --branch feature/<slug> [--base master] [--no-record] [--dry-run]",
-    "  taskhub repo-record --task <id> --repo <alias> --path <abs> --branch feature/<slug> [--base master] [--dry-run]",
+    "  taskhub task-create --title <t> --goal <g> --accept <a> [--constraints-json JSON] [--dir <abs>] [--agent 信箱调度|分档开发主代理|值班调度] [--dry-run]   # 建最小任务目录 + 注册项目 + 建 lead 会话 + 写首版薄记录（不建旧文档）",
+    "  taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]   # 只建 git worktree，不写名册/记录",
     "  taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]",
-    "  taskhub member-add --task <id> --session <ses_x> --title <t> [--role main|helper] [--dir <abs>]",
-    "  taskhub coordinator --task <id> --session <ses_x> [--title <t>] [--dir <abs>] | --none   # 设定/清空协调会话（自动补进成员）",
-    "  taskhub task-show --task <id>",
-    "  taskhub list [--active]   # 只读：任务摘要（id/title/status/coordinator/成员数/updatedAt/progressDir）",
-    "  taskhub check --task <id>   # 只读：核对仓库主检出/基线/并行 git 状态与成员归属",
-    "  taskhub doctor   # 只读：全局体检（预算/孤儿目录/悬空路径/baseline/成员/脏 buckets 等）",
-    "  taskhub overview --task <id>   # 只读：按仓看 root/基线/并行/挂着会话与未归属会话",
-    "  taskhub board-gen --task <id> | --all [--dry-run] [--site DIR]   # 从账本生成 board-data.js（页面唯一数据源）、兼容 status.js 与 panel-data tasks 行；不写任务页 HTML，--task 需已有 board-data.js（缺失先 --all）",
+    "  taskhub task-show --task <id>   # 只读：旧 tasks.json 单条",
+    "  taskhub list [--active]   # 只读：薄记录 + 旧 tasks.json 摘要",
+    "  taskhub check --task <id>   # 只读：旧名册任务的 git 状态核对",
+    "  taskhub doctor   # 只读：薄记录/legacy/孤儿任务目录体检",
+    "  taskhub overview --task <id>   # 只读：旧名册任务按仓视图",
+    "  taskhub board-add | repo-record | member-add | coordinator | board-gen   # 已停用（Phase 2 deprecated，非 0 退出，不写 tasks.json/不生成看板）",
     "  taskhub record-list [--status active|blocked|done|dropped]   # 只读：列出 board/tasks 薄记录（坏文件只报错不删）",
     "  taskhub record-show --task <id>   # 只读：看单条薄记录",
     "  taskhub record-set --task <id> --session <ses_lead> [--json <file>] [--status X] [--line S] [--title S] [--goal S] [--accept S] [--constraints-json JSON] [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]   # 负责人单写一条薄记录（原子写/备份/rev+1；创建需 --create 且必须给 --session）",
     "  taskhub record-migrate --task <id> | --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]   # 从旧 tasks.json 迁薄记录（默认只迁 active，幂等；不给 --dry-run 才真写）",
     "  taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]   # 把薄记录投影回旧 tasks.json 候选；--write 仅 --all，写前备份",
     "",
-    "worktree 落点：D:\\work\\<repo>--worktrees\\<名字>。board-add 只写目录，不建 worktree。",
+    "worktree 落点：D:\\work\\<repo>--worktrees\\<名字>。",
+    "Phase 2：tasks.json 只读 legacy；真源为 ~/.task-hub/board/tasks/<id>.json（负责人经 record-set 单写）。",
     "长期 worktree（--long-lived）已取消（2026-12-16）：合 test/develop/release 请在仓库主检出临时 git switch --detach origin/<branch>，合完切回主分支。"
   ]
   process.stdout.write(lines.join("\n") + "\n")
@@ -1029,18 +880,18 @@ function help() {
 const table = {
   "repo-list": cmdRepoList,
   "task-create": cmdTaskCreate,
-  "board-add": cmdBoardAdd,
+  "board-add": cmdDeprecated,
   "worktree-create": cmdWorktreeCreate,
-  "repo-record": cmdRepoRecord,
+  "repo-record": cmdDeprecated,
   "session-create": cmdSessionCreate,
-  "member-add": cmdMemberAdd,
-  "coordinator": cmdCoordinator,
+  "member-add": cmdDeprecated,
+  "coordinator": cmdDeprecated,
   "task-show": cmdTaskShow,
   "list": cmdList,
   "check": cmdCheck,
   "doctor": cmdDoctor,
   "overview": cmdOverview,
-  "board-gen": cmdBoardGen,
+  "board-gen": cmdDeprecated,
   "record-list": cmdRecordList,
   "record-show": cmdRecordShow,
   "record-set": cmdRecordSet,

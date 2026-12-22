@@ -238,6 +238,8 @@
   .reader-body { margin: 0; padding: 10px; overflow: auto; font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono, monospace); }
   .reader-note { padding: 4px 10px; color: var(--hint); font-size: 11px; border-top: 1px solid var(--line); }
   .empty { color: var(--hint); padding: 12px 2px; }
+  .statusline { font-size: 11px; color: var(--hint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .info-body { white-space: pre-wrap; word-break: break-word; font-size: 12px; }
   .warn { color: var(--warning-text, #b26a00); padding: 6px 0; }
   .error { color: var(--error-text, #c0392b); font-weight: 600; padding: 6px 0; }
   .toast { position: fixed; left: 10px; right: 10px; bottom: 10px; padding: 6px 10px; border-radius: 6px; font-size: 12px; opacity: 0; transform: translateY(6px); transition: opacity .15s, transform .15s; pointer-events: none; background: var(--soft); }
@@ -304,41 +306,14 @@
       <option value="name">Name</option>
       <option value="members">Sessions</option>
     </select>
-    <button id="auto" class="btn" type="button">Auto</button>
-    <button id="new" class="btn" type="button">New</button>
     <button id="refresh" class="btn" type="button">Refresh</button>
   </div>
   <div class="split">
     <div class="listcol">
       <div id="tabs"></div>
-      <div class="listbar"><button id="needsonly" class="btn" type="button" title="">Only waiting on you</button></div>
       <div id="list"></div>
     </div>
     <div id="detail"></div>
-  </div>
-</div>
-
-<div id="form" class="sheet">
-  <div class="card">
-    <div class="card-head"><span id="f-heading">New task</span></div>
-    <input id="f-title" type="text" placeholder="Task name" />
-    <textarea id="f-goal" rows="2" placeholder="What it is"></textarea>
-    <textarea id="f-accept" rows="2" placeholder="What counts as done"></textarea>
-    <input id="f-dir" type="text" placeholder="~/.task-hub/<id>" />
-    <div class="hintline" id="f-dir-hint"></div>
-    <div class="card-foot">
-      <button id="f-cancel" class="btn" type="button">Cancel</button>
-      <button id="f-save" class="btn primary" type="button">Save</button>
-    </div>
-  </div>
-</div>
-
-<div id="picker" class="sheet">
-  <div class="card">
-    <div class="card-head"><span id="p-hint">Add session</span></div>
-    <input id="p-search" type="search" placeholder="Search sessions" autocomplete="off" />
-    <div id="p-list"></div>
-    <div class="card-foot"><button id="p-close" class="btn" type="button">Close</button></div>
   </div>
 </div>
 
