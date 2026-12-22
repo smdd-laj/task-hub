@@ -13,10 +13,25 @@ import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { runBoardGen, overviewTask, listTasks, checkTask, doctor } from "../scripts/board-gen.mjs"
+import {
+  readRecord,
+  listRecords,
+  writeRecordAtomic,
+  validateRecord,
+  migrateFromLegacy,
+  exportLegacy,
+  writeLegacyExport,
+  RECORD_STATUSES,
+  RECORD_ID_RE,
+  SESSION_ID_RE,
+  DEFAULT_STATUS_LINE
+} from "../scripts/board-store.mjs"
 
 const HOME = process.env.USERPROFILE || os.homedir()
 const TASKS_ROOT = path.join(HOME, ".task-hub", "tasks")
 const TASKS_FILE = path.join(HOME, ".task-hub", "tasks.json")
+const BOARD_TASKS_DIR = path.join(HOME, ".task-hub", "board", "tasks")
+const BOARD_BACKUP_DIR = path.join(HOME, ".task-hub", "board", "backup")
 const REPOS_FILE = path.join(HOME, ".task-hub", "repos.json")
 const SETTINGS_FILE = path.join(HOME, ".config", "openchamber", "settings.json")
 const AGENTS = new Set(["信箱调度", "分档开发主代理", "值班调度"])
@@ -674,6 +689,313 @@ function cmdDoctor() {
   ok(doctor())
 }
 
+function readLegacyTasks() {
+  let raw = ""
+  try {
+    raw = fs.readFileSync(TASKS_FILE, "utf8")
+  } catch (e) {
+    fail("legacy-unreadable", TASKS_FILE + ": " + ((e && e.code) || (e && e.message) || e))
+  }
+  let data = null
+  try {
+    data = JSON.parse(raw.replace(/^\uFEFF/, ""))
+  } catch (e) {
+    fail("legacy-unreadable", "invalid JSON: " + String((e && e.message) || e).slice(0, 200))
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.tasks)) {
+    fail("legacy-unreadable", "shape: expected { tasks: [] }")
+  }
+  return data
+}
+
+const BOARD_STORE_CODES = new Set([
+  "invalid-record",
+  "not-found",
+  "bad-existing",
+  "rev-conflict",
+  "read-failed",
+  "backup-failed",
+  "write-failed",
+  "verify-failed",
+  "too-large",
+  "legacy-unreadable",
+  "bad-records",
+  "bad-merged",
+  "refuse-shrink"
+])
+
+function boardFail(prefix, error) {
+  if (error && error.code && BOARD_STORE_CODES.has(error.code)) {
+    fail(error.code, error.detail || error.message || "")
+  }
+  const sysCode = error && error.code ? `${error.code}: ` : ""
+  fail(prefix, (sysCode + String((error && error.message) || error)).slice(0, 600))
+}
+
+function jsonArrayFlag(name) {
+  const raw = flags[name]
+  if (raw === undefined) return undefined
+  if (raw === true) fail("missing-fields", "--" + name + " 需要 JSON 数组")
+  let value = null
+  try {
+    value = JSON.parse(String(raw))
+  } catch (e) {
+    fail("bad-json", "--" + name + ": " + String((e && e.message) || e).slice(0, 200))
+  }
+  if (!Array.isArray(value)) fail("bad-json", "--" + name + " 必须是 JSON 数组")
+  return value
+}
+
+function parseLeadMapFlag() {
+  const raw = flags["lead-map"]
+  const map = {}
+  if (raw === undefined) return map
+  if (raw === true) fail("missing-fields", "--lead-map 需要 task=ses 列表")
+  for (const part of String(raw).split(",").map((s) => s.trim()).filter(Boolean)) {
+    const at = part.indexOf("=")
+    if (at <= 0) fail("bad-lead-map", "格式 task-<id>=<ses_x>：" + part.slice(0, 120))
+    const id = part.slice(0, at).trim()
+    const ses = part.slice(at + 1).trim()
+    if (!RECORD_ID_RE.test(id) || !SESSION_ID_RE.test(ses)) fail("bad-lead-map", part.slice(0, 120))
+    map[id] = ses
+  }
+  return map
+}
+
+function cmdRecordList() {
+  const listed = listRecords(BOARD_TASKS_DIR)
+  let records = listed.records
+  if (flags.status !== undefined) {
+    const status = flags.status === true ? "" : String(flags.status)
+    if (!RECORD_STATUSES.includes(status)) fail("bad-status", status + "；可选：" + RECORD_STATUSES.join("/"))
+    records = records.filter((r) => r.status === status)
+  }
+  ok({ tasksDir: BOARD_TASKS_DIR, count: records.length, records, errors: listed.errors })
+}
+
+function cmdRecordShow() {
+  const taskId = String(flags.task || "").trim()
+  if (!taskId) fail("missing-fields", "record-show 需要 --task <id>")
+  const res = readRecord(BOARD_TASKS_DIR, taskId)
+  if (res.error === "not-found") fail("record-not-found", taskId)
+  if (res.error === "bad-id") fail("bad-task", taskId)
+  if (res.error) fail("record-unreadable", res.error)
+  ok({ record: res.record })
+}
+
+function cmdRecordSet() {
+  const taskId = String(flags.task || "").trim()
+  if (!taskId) fail("missing-fields", "record-set 需要 --task <id>")
+  if (!RECORD_ID_RE.test(taskId)) fail("bad-task", taskId)
+  const create = Boolean(flags.create)
+  const dryRun = Boolean(flags["dry-run"])
+  const session = flags.session !== undefined && flags.session !== true ? String(flags.session).trim() : ""
+  if (flags.session === true) fail("missing-fields", "--session 需要会话 id")
+
+  const existingRes = readRecord(BOARD_TASKS_DIR, taskId)
+  if (existingRes.error && existingRes.error !== "not-found") fail("record-unreadable", existingRes.error)
+  const existing = existingRes.record
+  if (create && existing) fail("record-exists", taskId + "（已存在；更新请去掉 --create）")
+  if (!create && !existing) fail("record-not-found", taskId + "（新记录请加 --create）")
+
+  if (session && !SESSION_ID_RE.test(session)) fail("bad-session", session)
+  if (!create) {
+    if (!session) fail("missing-fields", "更新记录必须给 --session <ses_lead>")
+    if (session !== existing.leadSessionId) fail("not-lead", "该记录 leadSessionId 不是 " + session)
+  }
+
+  const base = existing
+    ? JSON.parse(JSON.stringify(existing))
+    : {
+        version: 1,
+        id: taskId,
+        constraints: [],
+        status: "active",
+        statusLine: DEFAULT_STATUS_LINE,
+        workers: [],
+        links: []
+      }
+
+  if (flags.json !== undefined) {
+    if (flags.json === true) fail("missing-fields", "--json 需要文件路径")
+    const file = path.resolve(String(flags.json))
+    let raw = ""
+    try {
+      raw = fs.readFileSync(file, "utf8")
+    } catch (e) {
+      fail("json-unreadable", file + ": " + ((e && e.code) || (e && e.message) || e))
+    }
+    let patch = null
+    try {
+      patch = JSON.parse(raw.replace(/^\uFEFF/, ""))
+    } catch (e) {
+      fail("bad-json", file + ": " + String((e && e.message) || e).slice(0, 200))
+    }
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) fail("bad-json", "--json 文件必须是对象")
+    if (patch.id !== undefined && patch.id !== taskId) fail("id-mismatch", `--json id ${patch.id} != --task ${taskId}`)
+    if (patch.version !== undefined && patch.version !== 1) fail("managed-field", "--json 不能改 version（固定 1）")
+    for (const field of ["rev", "createdAt", "updatedAt"]) {
+      if (patch[field] === undefined) continue
+      if (!existing || patch[field] !== existing[field]) fail("managed-field", `--json 不能改 ${field}`)
+    }
+    for (const managed of ["version", "id", "rev", "createdAt", "updatedAt"]) delete patch[managed]
+    Object.assign(base, patch)
+  }
+
+  const applyStr = (flagName, field, alias) => {
+    const raw = flags[flagName] !== undefined ? flags[flagName] : alias ? flags[alias] : undefined
+    if (raw === undefined) return
+    if (raw === true) fail("missing-fields", "--" + flagName + " 需要值")
+    base[field] = String(raw)
+  }
+  applyStr("status", "status")
+  applyStr("line", "statusLine")
+  applyStr("title", "title")
+  applyStr("goal", "goal")
+  applyStr("accept", "acceptance", "acceptance")
+
+  const constraints = jsonArrayFlag("constraints-json")
+  if (constraints !== undefined) base.constraints = constraints
+  const workers = jsonArrayFlag("workers-json")
+  if (workers !== undefined) base.workers = workers
+  const links = jsonArrayFlag("links-json")
+  if (links !== undefined) base.links = links
+
+  let expectRev
+  if (flags["expect-rev"] !== undefined) {
+    if (flags["expect-rev"] === true) fail("missing-fields", "--expect-rev 需要整数")
+    expectRev = Number(flags["expect-rev"])
+    if (!Number.isInteger(expectRev)) fail("bad-arg", "--expect-rev 必须是整数")
+  }
+
+  if (create) {
+    if (!session) fail("missing-fields", "--create 必须给 --session <ses_lead>（leadSessionId 只能来自 --session）")
+    if (base.leadSessionId && base.leadSessionId !== session) {
+      fail("lead-mismatch", `--session ${session} != --json leadSessionId ${base.leadSessionId}`)
+    }
+    base.leadSessionId = session
+    if (!SESSION_ID_RE.test(String(base.leadSessionId || ""))) fail("bad-session", String(base.leadSessionId || ""))
+    if (expectRev !== undefined && expectRev !== 0 && expectRev !== 1) fail("rev-conflict", `new record rev is 1, got --expect-rev ${expectRev}`)
+    base.version = 1
+    base.id = taskId
+    base.createdAt = Number.isFinite(base.createdAt) ? base.createdAt : Date.now()
+    base.updatedAt = base.createdAt
+    base.rev = 1
+  } else {
+    if (base.leadSessionId !== existing.leadSessionId) fail("lead-mismatch", "record-set 不允许改 leadSessionId")
+    if (expectRev !== undefined && expectRev !== existing.rev) fail("rev-conflict", `expected ${expectRev}, found ${existing.rev}`)
+    base.version = 1
+    base.id = taskId
+    base.createdAt = existing.createdAt
+    base.updatedAt = Date.now()
+    base.rev = existing.rev
+  }
+
+  const errors = validateRecord(base)
+  if (errors.length) fail("invalid-record", errors.map((e) => `${e.field}: ${e.message}`).join("; "))
+
+  if (dryRun) {
+    const preview = { ...base, rev: create ? 1 : existing.rev + 1, updatedAt: Date.now() }
+    return ok({ dryRun: true, task: taskId, rev: preview.rev, record: preview })
+  }
+
+  try {
+    const res = writeRecordAtomic(BOARD_TASKS_DIR, BOARD_BACKUP_DIR, base, {
+      // 更新路径始终带上读时的 rev，防止与 --json/flag 合并期间被别的写者覆盖。
+      expectRev: create ? undefined : existing.rev,
+      allowCreate: create
+    })
+    ok({ task: taskId, rev: res.record.rev, created: res.created, backup: res.backup || "", record: res.record })
+  } catch (e) {
+    boardFail("write-failed", e)
+  }
+}
+
+function cmdRecordMigrate() {
+  const taskId = String(flags.task || "").trim()
+  if (!taskId && !flags.all) fail("missing-fields", "record-migrate 需要 --task <id> 或 --all")
+  if (taskId && flags.all) fail("bad-arg", "--task 与 --all 只能给一个")
+  const legacy = readLegacyTasks()
+  if (taskId && !legacy.tasks.some((t) => t && t.id === taskId)) fail("legacy-task-not-found", taskId)
+  const leadMap = parseLeadMapFlag()
+  const dryRun = Boolean(flags["dry-run"])
+  let result
+  try {
+    result = migrateFromLegacy(legacy, {
+      includeDropped: Boolean(flags["include-dropped"]),
+      leadMap,
+      dryRun,
+      tasksDir: BOARD_TASKS_DIR,
+      backupDir: BOARD_BACKUP_DIR,
+      onlyTask: taskId
+    })
+  } catch (e) {
+    boardFail("migrate-failed", e)
+  }
+  ok({
+    dryRun: result.dryRun,
+    includeDropped: result.includeDropped,
+    tasksDir: BOARD_TASKS_DIR,
+    planned: result.planned,
+    written: result.written,
+    skipped: result.skipped,
+    warnings: result.warnings,
+    records: result.records
+  })
+}
+
+function cmdRecordExportLegacy() {
+  const taskId = String(flags.task || "").trim()
+  if (!taskId && !flags.all) fail("missing-fields", "record-export-legacy 需要 --task <id> 或 --all")
+  if (taskId && flags.all) fail("bad-arg", "--task 与 --all 只能给一个")
+  const write = Boolean(flags.write)
+  if (write && !flags.all) fail("write-requires-all", "--write 只允许配合 --all（以 tasks.json 为底按 id upsert，不删旧任务）")
+  const legacy = readLegacyTasks()
+  const listed = listRecords(BOARD_TASKS_DIR)
+  if (taskId && !listed.records.some((r) => r.id === taskId)) fail("record-not-found", taskId)
+  const selected = taskId ? listed.records.filter((r) => r.id === taskId) : listed.records
+  let result
+  try {
+    result = exportLegacy(legacy, selected)
+  } catch (e) {
+    boardFail("export-failed", e)
+  }
+
+  let outPath = ""
+  if (flags.out !== undefined) {
+    if (flags.out === true) fail("missing-fields", "--out 需要文件路径")
+    outPath = path.resolve(String(flags.out))
+    let tmp = ""
+    try {
+      fs.mkdirSync(path.dirname(outPath), { recursive: true })
+      tmp = outPath + ".tmp-" + process.pid
+      fs.writeFileSync(tmp, JSON.stringify(result.merged, null, 2) + "\n", "utf8")
+      fs.renameSync(tmp, outPath)
+    } catch (e) {
+      if (tmp) {
+        try {
+          fs.unlinkSync(tmp)
+        } catch {}
+      }
+      fail("write-failed", String((e && e.message) || e))
+    }
+  }
+
+  let writeResult = null
+  if (write) {
+    try {
+      writeResult = writeLegacyExport(TASKS_FILE, result.merged)
+    } catch (e) {
+      boardFail("write-failed", e)
+    }
+  }
+
+  const payload = { summary: result.summary, errors: listed.errors, out: outPath }
+  if (writeResult) payload.write = writeResult
+  if (!write && !outPath) payload.merged = result.merged
+  ok(payload)
+}
+
 function help() {
   const lines = [
     "taskhub — 任务协作板受控命令（给协调会话用）",
@@ -692,6 +1014,11 @@ function help() {
     "  taskhub doctor   # 只读：全局体检（预算/孤儿目录/悬空路径/baseline/成员/脏 buckets 等）",
     "  taskhub overview --task <id>   # 只读：按仓看 root/基线/并行/挂着会话与未归属会话",
     "  taskhub board-gen --task <id> | --all [--dry-run] [--site DIR]   # 从账本生成 board-data.js（页面唯一数据源）、兼容 status.js 与 panel-data tasks 行；不写任务页 HTML，--task 需已有 board-data.js（缺失先 --all）",
+    "  taskhub record-list [--status active|blocked|done|dropped]   # 只读：列出 board/tasks 薄记录（坏文件只报错不删）",
+    "  taskhub record-show --task <id>   # 只读：看单条薄记录",
+    "  taskhub record-set --task <id> --session <ses_lead> [--json <file>] [--status X] [--line S] [--title S] [--goal S] [--accept S] [--constraints-json JSON] [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]   # 负责人单写一条薄记录（原子写/备份/rev+1；创建需 --create 且必须给 --session）",
+    "  taskhub record-migrate --task <id> | --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]   # 从旧 tasks.json 迁薄记录（默认只迁 active，幂等；不给 --dry-run 才真写）",
+    "  taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]   # 把薄记录投影回旧 tasks.json 候选；--write 仅 --all，写前备份",
     "",
     "worktree 落点：D:\\work\\<repo>--worktrees\\<名字>。board-add 只写目录，不建 worktree。",
     "长期 worktree（--long-lived）已取消（2026-12-16）：合 test/develop/release 请在仓库主检出临时 git switch --detach origin/<branch>，合完切回主分支。"
@@ -714,6 +1041,11 @@ const table = {
   "doctor": cmdDoctor,
   "overview": cmdOverview,
   "board-gen": cmdBoardGen,
+  "record-list": cmdRecordList,
+  "record-show": cmdRecordShow,
+  "record-set": cmdRecordSet,
+  "record-migrate": cmdRecordMigrate,
+  "record-export-legacy": cmdRecordExportLegacy,
 }
 
 if (cmd === "help" || cmd === "--help" || cmd === "-h") help()

@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, ren
 import { homedir } from "node:os"
 import { join, dirname } from "node:path"
 import { execFile } from "node:child_process"
+import { makeBoardView } from "../scripts/board-store.mjs"
 
 const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT || 0)
 const TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN || ""
@@ -29,6 +30,7 @@ const SCHEDULES_FILE = join(LOG_DIR, "schedules.json")
 const TASKS_FILE = join(LOG_DIR, "tasks.json")
 const OPENCHAMBER_SETTINGS = join(homedir(), ".config", "openchamber", "settings.json")
 const TASKS_ROOT = join(homedir(), ".task-hub", "tasks")
+const BOARD_TASKS_DIR = join(LOG_DIR, "board", "tasks")
 
 function log(line) {
   try {
@@ -629,6 +631,50 @@ const server = http.createServer(async (req, res) => {
     const missing = ids.some((id) => !states.has(id)) && now - cliAt > CLI_POLL_MS
     if (force || stale || missing) {
       cliSeed(force).catch((error) => log(`seed failed ${String((error && error.message) || error)}`))
+    }
+    return
+  }
+
+  // Phase 1 只读数据出口：薄记录（board/tasks）+ 旧 tasks.json 摘要 + 现有 states 运行时；
+  // 每次请求实时拼装，不落任何派生文件（Phase 2 面板切换到 /board 后仍是唯一读源）。
+  if (url.pathname === "/board" && req.method === "GET") {
+    try {
+      const view = makeBoardView({ tasksDir: BOARD_TASKS_DIR, legacyPath: TASKS_FILE })
+      const referenced = new Set()
+      for (const record of view.records) {
+        referenced.add(record.leadSessionId)
+        for (const worker of record.workers || []) referenced.add(worker.sessionId)
+      }
+      const now = Date.now()
+      const source = streamAlive() ? "stream" : "cli"
+      const runtimeStates = {}
+      for (const id of referenced) {
+        const state = states.get(id)
+        if (!state) continue
+        runtimeStates[id] = {
+          running: Boolean(state.running),
+          since: state.since || 0,
+          lastMs: state.lastMs || 0,
+          updatedAt: state.updatedAt || 0,
+          source
+        }
+      }
+      const runtime = { at: now, stream: streamAlive(), source, states: runtimeStates }
+      // ?refresh=1 语义同 /states?force=1：先返回当前 runtime，再异步触发 cliSeed 校准，不等待刷新完成。
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ ...view, runtime }))
+      const force = url.searchParams.get("refresh") === "1"
+      const stale = !streamAlive() && now - cliAt > CLI_POLL_MS
+      const missing = [...referenced].some((id) => !states.has(id)) && now - cliAt > CLI_POLL_MS
+      if (force || stale || missing) {
+        cliSeed(force).catch((error) => log(`seed failed ${String((error && error.message) || error)}`))
+      }
+    } catch (error) {
+      log(`board failed ${String((error && error.stack) || error).slice(0, 800)}`)
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: "board-failed", detail: String((error && error.message) || error).slice(0, 200) }))
+      }
     }
     return
   }
