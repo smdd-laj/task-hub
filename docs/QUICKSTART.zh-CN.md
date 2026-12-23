@@ -15,7 +15,7 @@ OpenChamber → **设置 → 扩展** → 粘贴本仓库地址（或本地文�
 2.0.0 清单只声明 `sessions` 能力与 service（只读接口 + 受控 `POST /task-worker`、`POST /task-links`），已删除 `filesystem`/`prompt`：
 
 - `sessions`：列项目和会话、打开聊天；宿主要求批准时批准这一项即可；
-- 服务保留只读 `GET /health`、`GET /states`、`GET /board`、`GET /task-graph`，外加两个受控写入：`POST /task-worker`（面板分组头「新会话」：校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与 `POST /task-links`（面板链接区「管理链接」：同校验，仅替换 `links`，经记录 schema 拒绝非法链接，body ≤64KB）；旧写端点返回 `410 deprecated`。
+- 服务保留只读 `GET /health`、`GET /states`、`GET /board`、`GET /task-graph`，外加两个受控写入：`POST /task-worker`（面板分组头「新会话」：校验负责人或看板管家（operator）+ `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与 `POST /task-links`（面板链接区「管理链接」：同校验，仅替换 `links`，经记录 schema 拒绝非法链接，body ≤64KB）；旧写端点返回 `410 deprecated`。
 
 从 1.x 升级：替换扩展后重载扩展并重启 service/OpenChamber；不再需要旧的 `~/.task-hub/**` 文件系统授权；只有宿主提示时才重新批准 `sessions`。
 
@@ -28,7 +28,7 @@ npm link          # 或 npm install -g .
 taskhub help
 ```
 
-`taskhub` 是给协调/负责人会话用的受控命令：`task-create`、`record-*`、`worker-add`（一条龙：建 worktree + 建 worker 会话 + 追加薄记录 `workers`）、`worktree-create`（只建 git worktree，不记账）、`session-create`、`repo-list`，以及只读的 `record-list`/`record-show`/`list`/`doctor`。它只写 `~/.task-hub/`，不碰业务仓库。
+`taskhub` 是给负责人/看板管家会话用的受控命令：`task-create`、`record-*`、`worker-add`（一条龙：建 worktree + 建 worker 会话 + 追加薄记录 `workers`）、`worktree-create`（只建 git worktree，不记账）、`session-create`、`repo-list`、`operator-list`/`operator-add`/`operator-remove`（看板管家白名单，提权命令仅用户手动执行），以及只读的 `record-list`/`record-show`/`list`/`doctor`。它只写 `~/.task-hub/`，不碰业务仓库。
 
 旧写命令已停用（`deprecated` 非 0，不要调用）：`board-add`、`repo-record`、`member-add`、`coordinator`、旧 `task-create --repos` 写法、`board-gen`。
 
@@ -62,6 +62,7 @@ node scripts/install-integrations.mjs --main-agent "build"
 | 来源 | 落点 | 作用 |
 |---|---|---|
 | `integrations/opencode/agents/信箱调度.md` | `agent/信箱调度.md` | 负责人（lead）：用 `taskhub record-*` 维护薄记录、按需收口、派单 |
+| `integrations/opencode/agents/看板管家.md` | `agent/看板管家.md` | 看板管家（operator）：统一看板入口/接单建任务、只读查所有任务；凭白名单维护任意任务 links/workers/状态（不读不改业务代码、不代替负责人报进展、不自行登记） |
 | `integrations/opencode/agents/worktree-builder.md` | `agent/worktree-builder.md` | 建 git worktree 并顺手建会话（不写记录） |
 | `integrations/opencode/agents/看板操作.md` | `agent/看板操作.md` | 已退役（2026-12-22），保留为停用说明 |
 | `integrations/opencode/skills/task-board/SKILL.md` | `skills/task-board/SKILL.md` | 已退役（2026-12-22），保留为停用说明 |
@@ -100,11 +101,13 @@ taskhub worker-add --task task-xxxxxx --session ses_xxx --repo cashier --branch 
 taskhub worker-add --task task-xxxxxx --session ses_xxx --repo cashier --branch feature/xxx --project cashier --expect-rev 1
 ```
 
-它会校验 `--session == leadSessionId`（否则 `lead-mismatch`）、按 `worktree-create` 同款规则建 git worktree、在 worktree 目录建 worker 会话（默认代理 `分档开发主代理`，标题默认 `<taskId> · <label || branch>`）、把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers`（`rev+1` + 备份；不写旧 `role`）；不写 `tasks.json`/旧文档。也可分步：`worktree-create`（只建 git worktree）+ `session-create` + `record-set --workers-json`。
+它会校验 `--session == leadSessionId` 或看板管家（否则 `lead-mismatch`）、按 `worktree-create` 同款规则建 git worktree、在 worktree 目录建 worker 会话（默认代理 `分档开发主代理`，标题默认 `<taskId> · <label || branch>`）、把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers`（`rev+1` + 备份；不写旧 `role`）；不写 `tasks.json`/旧文档。也可分步：`worktree-create`（只建 git worktree）+ `session-create` + `record-set --workers-json`。
 
-面板分组头的「+」与详情底部链接区的「管理链接」是面板仅有的两个受控写入入口：分组头「+」仅当当前会话等于该任务 `leadSessionId` 且该组能解析出绝对目录时可用；点击展开内联表单（标题、代理下拉、可选显示名；无角色、无初始消息），提交 `POST /task-worker`（带 `leadSessionId`+`expectRev` 校验）后刷新 `/board` 并跳到新会话。失败显示错误码；若会话已建但记录未写，会提示复制 sessionId 以便 `record-set` 补救。
+面板分组头的「+」与详情底部链接区的「管理链接」是面板仅有的两个受控写入入口：分组头「+」仅当当前会话是任务负责人或看板管家（`runtime.operators` 白名单）且该组能解析出绝对目录时可用；点击展开内联表单（标题、代理下拉、可选显示名；无角色、无初始消息），提交 `POST /task-worker`（带负责人/operator + `expectRev` 校验）后刷新 `/board` 并跳到新会话。失败显示错误码；若会话已建但记录未写，会提示复制 sessionId 以便 `record-set` 补救。
 
-链接区「管理链接」仅负责人可见（负责人即使当前无链接也能添加；非负责人只读、无链接时不显示该块）：内联编辑逐条 label/href + 删除/添加，保存提交 `POST /task-links`（`{taskId, session, links, expectRev}`，label 1..80、href `http(s)://` 或单 `/` 且 ≤1000、最多 20 条；客户端先做基本校验，以服务端为准），成功刷新 `/board` 并关闭编辑，失败保留编辑内容并显示错误码/detail；全部删完可保存空数组。链接规范见 `magpie-rules/opencode/task-collab.md` 第十节「任务链接（links）规范」。
+链接区「管理链接」负责人或看板管家可用（其他会话显示禁用按钮 + 提示；负责人/看板管家即使当前无链接也能添加；非负责人且无链接时不显示该块）：内联编辑逐条 label/href + 删除/添加，保存提交 `POST /task-links`（`{taskId, session, links, expectRev}`，label 1..80、href `http(s)://` 或单 `/` 且 ≤1000、最多 20 条；客户端先做基本校验，以服务端为准），成功刷新 `/board` 并关闭编辑，失败保留编辑内容并显示错误码/detail；全部删完可保存空数组。链接规范见 `magpie-rules/opencode/task-collab.md` 第十节「任务链接（links）规范」。
+
+看板管家（operator）：白名单 `~/.task-hub/operators.json`（`{version:1, operators:[{sessionId,label,addedAt}]}`，上限 20，坏文件不放行）；`taskhub operator-list` 只读，`taskhub operator-add --session <ses> [--label <s>]` / `taskhub operator-remove --session <ses>` 是**提权命令，仅用户手动执行；agent 不得自行登记/移除**。白名单会话可对任意任务做负责人级看板写入（`record-set`/`worker-add`/面板 `/task-worker`/`/task-links`，仍带 `expectRev`/原子写/备份，`leadSessionId` 不可改）；`/board` 的 `runtime.operators` 供面板判断按钮可用。看板管家不读不改业务代码、不设计方案/评审、不代替负责人报进展；与 lead 分工见 task-collab「看板管家（operator）」节。
 
 任务详情头部另有「详情 | 执行图」tab：执行图只读调用 `GET /task-graph?task=<id>`（薄记录 lead/workers 骨架 + 宿主会话按 `parentID` 找到的多级后代，跨目录不限，受宿主最近 500 条限制；宿主不可用时仍 200 + `degraded:true` 仅骨架），展示负责人卡、可折叠编排分组与子代理行，支持「仅执行中」「显示历史会话」（24h 规则），双击负责人/分组头/子行跳会话；不显示步数、不改记录。
 

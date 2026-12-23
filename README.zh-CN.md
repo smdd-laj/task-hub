@@ -4,7 +4,7 @@
 
 一件任务，多个协作会话，一条薄记录。
 
-Task Hub 是给「需要多个会话一起推进」的活准备的 OpenChamber 面板 + 小型本地状态服务 + `taskhub` 命令。每件任务在 `~/.task-hub/board/tasks/<id>.json` 有一条很薄的 JSON 记录；**只有任务负责人（`leadSessionId` 指向的会话）**能通过 `taskhub record-set` 写它。面板只读展示并保留两个受控写入——分组头的「新会话」按钮（`POST /task-worker`，校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与详情底部链接区的「管理链接」（`POST /task-links`，同校验，仅替换 `links`，校验失败不改记录）；数据经 `GET /board` 读取，会话实时状态由 `host.onSessions` 推送。
+Task Hub 是给「需要多个会话一起推进」的活准备的 OpenChamber 面板 + 小型本地状态服务 + `taskhub` 命令。每件任务在 `~/.task-hub/board/tasks/<id>.json` 有一条很薄的 JSON 记录；**任务负责人（`leadSessionId` 指向的会话）或看板管家（`~/.task-hub/operators.json` 白名单里的 operator 会话）**能通过 `taskhub record-set` / 面板受控入口写它。面板只读展示并保留两个受控写入——分组头的「新会话」按钮（`POST /task-worker`，校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与详情底部链接区的「管理链接」（`POST /task-links`，同校验，仅替换 `links`，校验失败不改记录）；数据经 `GET /board` 读取（`runtime.operators` 给出看板管家列表），会话实时状态由 `host.onSessions` 推送。
 
 2.0 不再生成 Web 看板或任何 HTML 页面，也没有共享进度目录。旧 `tasks.json` 名册和任务目录里的旧文档（`HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch`）都是 legacy/冻结只读。
 
@@ -30,10 +30,15 @@ taskhub task-create --title "..." --goal "..." --accept "..."
 # 薄记录（唯一真源）
 taskhub record-list [--status active|blocked|done|dropped]
 taskhub record-show --task <id>
-taskhub record-set --task <id> --session <ses_lead> \
+taskhub record-set --task <id> --session <ses_lead|ses_operator> \
   [--status active|blocked|done|dropped] [--line "<一句话现状>"] \
   [--title ...] [--goal ...] [--accept ...] [--constraints-json JSON] \
   [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]
+
+# 看板管家白名单（提权命令，仅用户手动执行；agent 不得自行登记）
+taskhub operator-list
+taskhub operator-add --session <ses> [--label <s>]
+taskhub operator-remove --session <ses>
 
 # 新任务（最小目录 + 首版记录；默认注册项目 + 建负责人会话，给 --lead-session 则复用已有会话当负责人）
 taskhub task-create --title <t> --goal <g> --accept <a> \
@@ -41,7 +46,7 @@ taskhub task-create --title <t> --goal <g> --accept <a> \
 
 # 工作区
 taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]
-taskhub worker-add --task <id> --session <ses_lead> --repo <alias|abs> --branch feature/<slug> \
+taskhub worker-add --task <id> --session <ses_lead|ses_operator> --repo <alias|abs> --branch feature/<slug> \
   [--base <branch>] [--title <t>] [--agent 分档开发主代理|信箱调度|值班调度] [--label <s>] [--project <s>] \
   [--expect-rev N] [--dry-run]
 taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]
@@ -56,10 +61,10 @@ taskhub record-migrate --task <id> | --all [--include-dropped] [--lead-map task=
 taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 ```
 
-- `record-set` 是单写者：`--session` 必须等于该任务的 `leadSessionId`；写入用 tmp+rename 原子落盘，自动 `rev+1`，写前把上一版备份到 `~/.task-hub/board/backup/<id>.bak`；支持 `--expect-rev` 防覆盖；未知字段拒绝。
+- `record-set` 写权限：`--session` 必须等于该任务的 `leadSessionId`，或命中看板管家白名单（`~/.task-hub/operators.json`）；写入用 tmp+rename 原子落盘，自动 `rev+1`，写前把上一版备份到 `~/.task-hub/board/backup/<id>.bak`；支持 `--expect-rev` 防覆盖；未知字段拒绝；`leadSessionId` 不可改（operator 也不能用 `--create` 改 lead）。成功输出含 `by: lead|operator`。
 - `record-list` / `record-show` 只读；遇到坏记录文件只报错、不删除。
 - `worktree-create` 只建 git worktree，不写名册、不写薄记录；`session-create` 负责建会话。
-- `worker-add` 是「新增 worktree + worker」的一条龙：复用 worktree-create 的校验与建树逻辑，在 worktree 目录建 worker 会话（默认代理 `分档开发主代理`，标题默认 `<taskId> · <label || branch>`），并把 `{ sessionId, label, project?, directory }` 追加进薄记录 `workers[]`（`rev+1`、写前备份、原子写；不写旧 `role`）。`--session` 必须等于 `leadSessionId`（否则 `lead-mismatch`），`--expect-rev` 防覆盖，`--dry-run` 只输出计划、不建目录/worktree/会话、不写记录。
+- `worker-add` 是「新增 worktree + worker」的一条龙：复用 worktree-create 的校验与建树逻辑，在 worktree 目录建 worker 会话（默认代理 `分档开发主代理`，标题默认 `<taskId> · <label || branch>`），并把 `{ sessionId, label, project?, directory }` 追加进薄记录 `workers[]`（`rev+1`、写前备份、原子写；不写旧 `role`）。`--session` 必须是 `leadSessionId` 或看板管家（否则 `lead-mismatch`），`--expect-rev` 防覆盖，`--dry-run` 只输出计划、不建目录/worktree/会话、不写记录；成功输出含 `by: lead|operator`。
 - `task-show` / `overview` / `check` 只读旧 `tasks.json`。
 - **已停用（`deprecated` 非 0，不要调用）**：`board-add`、`repo-record`、`member-add`、`coordinator`、旧 `task-create --repos` 写法、`board-gen`。
 
@@ -70,6 +75,7 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 | 文件 | 作用 |
 |---|---|
 | `agents/信箱调度.md` | 负责人（lead）：用 `taskhub record-*` 维护薄记录、按需收口、派单 |
+| `agents/看板管家.md` | 看板管家（operator）：统一看板入口/接单建任务、只读查所有任务；凭 operator 白名单维护任意任务 links/workers/状态等看板元数据（不读不改业务代码、不代替负责人报进展、不自行登记） |
 | `agents/worktree-builder.md` | 建 git worktree 并顺手建会话；一次一个仓库，不写记录 |
 | `agents/看板操作.md` | 已退役（2026-12-22），保留为停用说明 |
 | `skills/task-board/SKILL.md` | 已退役（2026-12-22），保留为停用说明 |
@@ -82,8 +88,9 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 - **一件任务多个会话**：任务记录里有负责人 `leadSessionId` 与成员 `workers[]`。面板保留旧有交互：页签、搜索、排序、活跃会话、待回答、详情、点名字跳转。
 - **每件任务一条薄记录**：记录含标题、目标、验收、约束、状态、一句话现状、负责人/成员指针、链接、时间与修订号；没有强制进度文档集。
 - **实时状态**：服务订阅 OpenChamber 事件流，静默超过 30 秒回退 `opencode` CLI 校准；面板通过 `host.onSessions` 收快照，并每 30 秒全量兜底一次。
-- **只读面板 + 两个受控写入口**：面板经 `host.serviceRequest` → `GET /board` 取数；写入只有分组头「+」→ `POST /task-worker`（校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册/旧文档）与详情底部链接区「管理链接」（仅负责人可见）→ `POST /task-links`（同校验，仅替换 `links`；JSON 白名单 `{taskId,session,links,expectRev?}`，body ≤64KB）；旧写端点仍返回 410。
-- **任务链接（links）**：最多 20 条 `{label,href}`（label 1..80、href 1..1000 且 `http(s)://` 或单 `/` 站内路径）；只登记本任务直接相关外部入口（成员 MR/DMS、云效需求/任务、飞书话题/文档等，不含凭据/本地路径/纯聊天链接），label 约定 `<类型> <编号或识别>（<用途>·<状态>）`，状态随进展更新；仅负责人经 `record-set --links-json` 或面板管理链接维护，收口对账时核对过期/失效项。
+- **只读面板 + 两个受控写入口**：面板经 `host.serviceRequest` → `GET /board` 取数；写入只有分组头「+」→ `POST /task-worker`（校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册/旧文档）与详情底部链接区「管理链接」（负责人或看板管家可见/可用）→ `POST /task-links`（同校验，仅替换 `links`；JSON 白名单 `{taskId,session,links,expectRev?}`，body ≤64KB）；旧写端点仍返回 410。
+- **看板管家（operator）**：白名单 `~/.task-hub/operators.json`（`{version:1, operators:[{sessionId,label,addedAt}]}`，上限 20，坏文件不放行）；`taskhub operator-list/operator-add/operator-remove` 为提权命令，**仅用户手动执行，agent 不得自行登记**。白名单会话可对任意任务做负责人级看板写入（`record-set`/`worker-add`/面板 `/task-worker`/`/task-links`，仍带 `expectRev`/原子写/备份，`leadSessionId` 不可改）；`/board` 的 `runtime.operators` 供面板判断按钮可用。看板管家不读不改业务代码、不设计方案/评审、不代替负责人报进展。
+- **任务链接（links）**：最多 20 条 `{label,href}`（label 1..80、href 1..1000 且 `http(s)://` 或单 `/` 站内路径）；只登记本任务直接相关外部入口（成员 MR/DMS、云效需求/任务、飞书话题/文档等，不含凭据/本地路径/纯聊天链接），label 约定 `<类型> <编号或识别>（<用途>·<状态>）`，状态随进展更新；负责人或看板管家经 `record-set --links-json` 或面板管理链接维护，收口对账时核对过期/失效项。
 - **活跃与待回答**：面板「活跃」计入负责人与成员；负责人/成员有待回答的 `lead.digest` 问题卡或等待输入（waiting-question/waiting-permission）时显示「待回答」标签，问题标题来自 service 读取宿主 session metadata 的 `runtime.pending`：主路径是面板每次 `/board` 刷新时 service 按约 1.5s TTL 从宿主 `GET /api/session?limit=500` 拉取（失败静默保留旧值并退避约 6.5s），另有 30 秒兜底刷新（`loadBoard`+`refreshHost`）。
 - **点名字跳会话**：点负责人或成员打开对应聊天；「活跃」「待回答」快捷入口跳到相关会话。
 - **执行图 tab**：任务详情头部有「详情 | 执行图」两个 tab（详情保持原样）。执行图只读，走 `GET /task-graph?task=<id>`：service 把薄记录 lead/workers 骨架与宿主会话（按 `parentID` 递归找后代，多级、跨目录不限，受宿主最近 500 条限制）合并返回；宿主不可用时仍 200 + `degraded:true` 仅骨架。渲染负责人卡片、可折叠的编排会话分组与子代理行（执行中/等待回答/空闲/已完成/失败，24h 历史规则），勾选「仅执行中」「显示历史会话」，双击行/分组头/负责人卡跳会话；不显示步数，不写记录/文件。
@@ -112,7 +119,7 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 
 2.0.0 清单只声明 `sessions` 能力与本地 service（只读接口 + 受控 `POST /task-worker`、`POST /task-links`），已删 `filesystem`/`prompt`。宿主若要求批准，只需批准 `sessions`；不再需要旧的 `~/.task-hub/**` 文件系统授权。从 1.x 升级后，重载扩展并重启 service/OpenChamber（代理和技能在会话启动时加载）；只有宿主提示时才重新批准 `sessions`。
 
-服务暴露只读 `GET /health`、`GET /states`、`GET /board`、`GET /task-graph`（含 SSE/CLI 状态校准）与两个受控写入：`POST /task-worker`（校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）和 `POST /task-links`（同校验，仅替换 `links`，经记录校验拒绝非法链接，body ≤64KB）。旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 均返回 `410 deprecated`。服务只调用一个外部命令 `opencode`，需要它在 `PATH` 里。
+服务暴露只读 `GET /health`、`GET /states`、`GET /board`（`runtime.operators` 列出看板管家白名单）、`GET /task-graph`（含 SSE/CLI 状态校准）与两个受控写入：`POST /task-worker`（校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）和 `POST /task-links`（同校验，仅替换 `links`，经记录校验拒绝非法链接，body ≤64KB）。旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 均返回 `410 deprecated`。服务只调用一个外部命令 `opencode`，需要它在 `PATH` 里。
 
 ## 明确不做
 

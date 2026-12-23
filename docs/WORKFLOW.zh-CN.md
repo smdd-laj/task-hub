@@ -4,10 +4,10 @@
 
 ## 一、任务定位与数据流
 
-- **唯一真源**：薄记录 `~/.task-hub/board/tasks/<id>.json`（字段 `version/id/title/goal/acceptance/constraints/status/statusLine/leadSessionId/workers/links/createdAt/updatedAt/rev`）。只有任务负责人（`leadSessionId`）用 `taskhub record-set --task <id> --session <ses_lead> ...` 写；`record-list` / `record-show` 只读。
-- **看板**：只有 OpenChamber 的 Task Hub 面板，读 `GET /board` + `host.onSessions` 推送展示，按「任务 → 负责人（lead）→ workers」定位；受控写入两个入口：分组头「+」→ `POST /task-worker`（仅负责人会话且能解析绝对目录时可用，校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与链接区「管理链接」→ `POST /task-links`（仅负责人会话，校验 `leadSessionId`+`expectRev`，仅替换 `links`，body ≤64KB，非法链接 400 `invalid-links`）。面板「活跃」含负责人与成员；负责人/成员有未回答的 `lead.digest` 问题卡或等待输入时显示「待回答」标签（来自 service 读取宿主 session metadata 的 `runtime.pending`：主路径是面板每次 `/board` 刷新时 service 按约 1.5s TTL 拉取宿主会话列表，失败静默保旧值并退避约 6.5s；另有 30 秒兜底刷新 `loadBoard`+`refreshHost`）。详情头部「详情 | 执行图」tab：执行图只读 `GET /task-graph?task=<id>`（薄记录骨架 + 宿主会话 parentID 后代，宿主失败降级 200 骨架，受宿主最近 500 条限制），负责人卡/可折叠编排分组/子代理行，双击跳会话，不显示步数、不改记录。没有 Web 站点/11239 页面，不生成 HTML。
+- **唯一真源**：薄记录 `~/.task-hub/board/tasks/<id>.json`（字段 `version/id/title/goal/acceptance/constraints/status/statusLine/leadSessionId/workers/links/createdAt/updatedAt/rev`）。只有任务负责人（`leadSessionId`）或看板管家（`~/.task-hub/operators.json` 白名单，见 `magpie-rules/opencode/task-collab.md`「看板管家（operator）」节）用 `taskhub record-set --task <id> --session <ses_lead|ses_operator> ...` 写；`record-list` / `record-show` 只读。
+- **看板**：只有 OpenChamber 的 Task Hub 面板，读 `GET /board` + `host.onSessions` 推送展示，按「任务 → 负责人（lead）→ workers」定位；受控写入两个入口：分组头「+」→ `POST /task-worker`（负责人或看板管家会话且能解析绝对目录时可用，校验负责人/operator + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与链接区「管理链接」→ `POST /task-links`（负责人或看板管家会话，同校验，仅替换 `links`，body ≤64KB，非法链接 400 `invalid-links`）。面板「活跃」含负责人与成员；负责人/成员有未回答的 `lead.digest` 问题卡或等待输入时显示「待回答」标签（来自 service 读取宿主 session metadata 的 `runtime.pending`：主路径是面板每次 `/board` 刷新时 service 按约 1.5s TTL 拉取宿主会话列表，失败静默保旧值并退避约 6.5s；另有 30 秒兜底刷新 `loadBoard`+`refreshHost`）。详情头部「详情 | 执行图」tab：执行图只读 `GET /task-graph?task=<id>`（薄记录骨架 + 宿主会话 parentID 后代，宿主失败降级 200 骨架，受宿主最近 500 条限制），负责人卡/可折叠编排分组/子代理行，双击跳会话，不显示步数、不改记录。没有 Web 站点/11239 页面，不生成 HTML。
 - **旧三级目录（仓库 → 主检出/执行 → 会话，`board.repos`）随 v1 退役**。`repos.json` 只用于 `taskhub repo-list` 与 `worktree-create`/`worker-add` 选仓库；成员目录写在薄记录 `workers[].directory`（绝对路径）。
-- **工作区约定**：worktree 落在 `D:\work\<repo>--worktrees\<名字>`；一个工作区钉一条分支。主检出平时只读（仅 `fetch`/`log`/`show`/`diff`）；合并 `test`/`develop`/`release` 时在仓库主检出临时 `git switch --detach origin/<branch>`，合完切回 `master|main`。`taskhub worktree-create` 只建 git worktree，不写名册/不写记录；**新增 worker 优先用一条龙 `taskhub worker-add --task <id> --session <ses_lead> --repo <alias|abs> --branch feature/<slug> [--project <s>] [--label <s>] [--expect-rev N] [--dry-run]`**：校验 `--session == leadSessionId`，建 worktree + 在该目录建 worker 会话，再把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers[]`（`rev+1`；不写旧 `role`；不写 `tasks.json`/旧文档）。
+- **工作区约定**：worktree 落在 `D:\work\<repo>--worktrees\<名字>`；一个工作区钉一条分支。主检出平时只读（仅 `fetch`/`log`/`show`/`diff`）；合并 `test`/`develop`/`release` 时在仓库主检出临时 `git switch --detach origin/<branch>`，合完切回 `master|main`。`taskhub worktree-create` 只建 git worktree，不写名册/不写记录；**新增 worker 优先用一条龙 `taskhub worker-add --task <id> --session <ses_lead|ses_operator> --repo <alias|abs> --branch feature/<slug> [--project <s>] [--label <s>] [--expect-rev N] [--dry-run]`**：校验 `--session == leadSessionId` 或看板管家（否则 `lead-mismatch`），建 worktree + 在该目录建 worker 会话，再把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers[]`（`rev+1`；不写旧 `role`；不写 `tasks.json`/旧文档）。
 - **只读检查**：`taskhub record-list [--status active|blocked|done|dropped]`、`taskhub record-show --task <id>`、`taskhub list [--active]`、`taskhub doctor`（薄记录 + legacy 摘要 + 孤儿任务目录）。旧任务可用 `task-show`/`overview`/`check` 只读旧 `tasks.json`。
 
 ## 二、角色
@@ -15,6 +15,7 @@
 | 角色 | 谁 | 只做什么 |
 |---|---|---|
 | **负责人（lead）** | 记录 `leadSessionId` 指向的会话：独立协调会话（`信箱调度`）或编排会话（如 `分档开发主代理`）兼任；新建任务可 `task-create --lead-session <已有 ses>` 复用，`leadSessionId` 事后不可改 | 读薄记录、查状态、派单、用 `record-set` 收口；不直接改业务代码（读代码/查库按该会话角色人设） |
+| **看板管家（operator）** | `~/.task-hub/operators.json` 白名单里的会话（`operator-list/add/remove` 仅用户手动执行，agent 不得自行登记） | 统一看板入口/接单建任务（`task-create`）、只读查所有任务；以 operator 权限维护任意任务 `links`/`workers`/`status` 等看板元数据（`record-set`/`worker-add`/面板，仍带 `expectRev`/原子写/备份）；不读不改业务代码、不设计方案/评审、不代替负责人报进展 |
 | **worker（成员）** | `workers[]` 里的会话（`worker-add` 新建时不写 `role`；旧记录的 `role: main/helper` 仅兼容保留） | 推进任务或按派单范围协作；派单正文第一行可用 `【主线】`/`【辅助】` 标注用途 |
 
 子代理分工：
@@ -32,7 +33,7 @@
 
 | 位置 | 谁写 | 说明 |
 |---|---|---|
-| `~/.task-hub/board/tasks/<id>.json` | **仅负责人**（`record-set` / 面板新会话 `POST /task-worker` / 面板链接管理 `POST /task-links` / `worker-add`） | 唯一真源；原子写、`rev+1`、写前备份、`--expect-rev` 防覆盖；未知字段拒绝；`/task-worker` 校验 leadSessionId+expectRev，建会话后只追加 `{sessionId,label,project?,directory}`（不写 role/prompt/旧名册）；`/task-links` 同校验，仅替换 `links[]`（≤20 条 `{label,href}`，label 1..80、href `http(s)://` 或单 `/` ≤1000，非法 400 `invalid-links`） |
+| `~/.task-hub/board/tasks/<id>.json` | **负责人或看板管家（operator）**（`record-set` / 面板新会话 `POST /task-worker` / 面板链接管理 `POST /task-links` / `worker-add`） | 唯一真源；原子写、`rev+1`、写前备份、`--expect-rev` 防覆盖；未知字段拒绝；`/task-worker` 校验负责人/operator+expectRev，建会话后只追加 `{sessionId,label,project?,directory}`（不写 role/prompt/旧名册）；`/task-links` 同校验，仅替换 `links[]`（≤20 条 `{label,href}`，label 1..80、href `http(s)://` 或单 `/` ≤1000，非法 400 `invalid-links`） |
 | `~/.task-hub/tasks/<id>/deliverables/` | 各会话按需 | 方案、提测、工单等成品；可选，不强制 |
 | 自己的可选工作底稿（如 `progress/progress-<id后6位>.md`） | 本人 | 可选，不作验收/看板依据；不强制、无预算门禁 |
 | `HEAD.md` / `SUMMARY.md` / `RUNBOOK.md` / `DECISIONS.md` / `progress/` 旧文件 / `buckets.json` / `patrol.json` / `state/dispatch` | — | **不再要求、不再生成**；旧任务里已有文件原地冻结只读不删 |

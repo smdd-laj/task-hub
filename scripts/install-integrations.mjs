@@ -7,7 +7,7 @@
  *
  * Presets:
  *   core (default) -> agents/ + skills/ only: the coordination crew
- *                     (看板操作 / 信箱调度 / worktree-builder) and task-board.
+ *                     (看板操作 / 信箱调度 / 看板管家 / worktree-builder) and task-board.
  *   full           -> core + agents-full/: the general S/M/L pipeline agents
  *                     (分档开发主代理, code-scout, solution-designer,
  *                     design-reviewer, implementer, code-reviewer,
@@ -42,7 +42,7 @@ const HELP = `usage: node scripts/install-integrations.mjs [--preset core|full] 
 
 presets:
   core  (default)  coordination crew + task-board skill:
-                   看板操作 / 信箱调度 / worktree-builder + skills/task-board
+                   看板操作 / 信箱调度 / 看板管家 / worktree-builder + skills/task-board
   full             core + the general development pipeline agents:
                    分档开发主代理 / code-scout / solution-designer / design-reviewer /
                    implementer / code-reviewer / commit-reviewer / explore / general
