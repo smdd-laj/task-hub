@@ -28,8 +28,8 @@ const DICT = {
     activeBadgeHint: (list) => "Active sessions \u2014 click to open:\n" + list,
     activePanelTitle: "Active sessions",
     close: "Close", copyDone: "Copied", copyShort: "Double-click to copy the full session id",
-    hintJump: "Open the coordinator session this task points to",
-    coord: "coordinator", coordGroup: "coordinator here",
+    hintJump: "Open the lead session this task points to",
+    coord: "lead", coordGroup: "lead here",
     phase_active: "Active", phase_done: "Done", phase_dropped: "Dropped",
     phaseEmpty: "Nothing on this tab",
     statusBlocked: "Blocked",
@@ -59,8 +59,8 @@ const DICT = {
     activeBadgeHint: (list) => "活跃会话 — 点击打开：\n" + list,
     activePanelTitle: "活跃会话",
     close: "关闭", copyDone: "路径已复制", copyShort: "双击复制完整会话 id",
-    hintJump: "切到这件任务设定的协调会话，不带提示词",
-    coord: "协调", coordGroup: "协调所在",
+    hintJump: "切到这件任务设定的负责人会话，不带提示词",
+    coord: "负责人", coordGroup: "负责人所在",
     phase_active: "进行中", phase_done: "已完成", phase_dropped: "已废弃",
     phaseEmpty: "这个页签里还没有任务",
     statusBlocked: "阻塞",
@@ -85,6 +85,7 @@ const S = {
   selected: null, query: "", sort: "manual", phase: "active",
   me: "", loc: "en",
   live: new Map(), busy: new Set(), service: new Map(), since: new Map(),
+  pending: new Map(),
   stateNodes: [], groupNodes: [],
   expanded: new Set(),
   legacy: [], legacyOpen: false, errors: [], loadError: "", loading: false,
@@ -189,6 +190,16 @@ async function loadBoard(refresh) {
         updatedAt: Number(state && state.updatedAt) || 0
       })
     }
+    S.pending = new Map()
+    for (const [id, item] of Object.entries(runtime.pending || {})) {
+      const count = Number(item && item.count) || 0
+      if (count <= 0) continue
+      S.pending.set(id, {
+        count,
+        titles: Array.isArray(item && item.titles) ? item.titles.map((v) => String(v)) : [],
+        updatedAt: Number(item && item.updatedAt) || 0
+      })
+    }
     S.loadError = ""
   } catch (error) {
     S.loadError = String((error && error.message) || error || "ERR")
@@ -277,7 +288,15 @@ function liveOf(member) {
   return S.live.get(member.sessionId) || null
 }
 
+/** 负责人/成员未回答的 lead.digest 问题卡（来自 service runtime.pending）。 */
+function pendingOf(member) {
+  const item = S.pending.get(member.sessionId)
+  return item && item.count > 0 ? item : null
+}
+
 function stateOf(member) {
+  // 待回答优先级最高：有未回答的 lead.digest 问题卡直接算 waiting。
+  if (pendingOf(member)) return "waiting"
   const live = liveOf(member)
   if (live && (live.activity === "waiting-permission" || live.activity === "waiting-question")) return "waiting"
   const busyChild = S.busy.has(member.sessionId)
@@ -309,7 +328,8 @@ function taskStatus(task) {
   const waiters = []
   for (const member of task.members || []) {
     const live = liveOf(member)
-    if (live && (live.activity === "waiting-permission" || live.activity === "waiting-question")) {
+    const pending = pendingOf(member)
+    if (pending || (live && (live.activity === "waiting-permission" || live.activity === "waiting-question"))) {
       waiting++
       waiters.push(member)
       continue
@@ -326,7 +346,7 @@ function activeMembers(task) {
   for (const member of task.members || []) {
     const state = stateOf(member)
     if (state !== "running" && state !== "running-child") continue
-    if (member.sessionId === task.coordinator) continue
+    // 修复(2026-12-23)：负责人（coordinator/lead）处于 running/running-child 时也计入活跃。
     list.push(member)
   }
   return list
@@ -678,9 +698,14 @@ function renderList() {
       const waitTag = document.createElement("span")
       waitTag.className = "tag wait clickable"
       waitTag.textContent = status.waiting > 1 ? t("statusWaiting") + " " + status.waiting : t("statusWaiting")
-      const names = (status.waiters || []).map(memberLabel)
-      waitTag.title = names.length ? t("waitJumpHint")(names.map((n) => "\u00b7 " + n).join("\n")) : t("statusWaiting")
-      if (names.length) {
+      const lines = (status.waiters || []).map((member) => {
+        const name = memberLabel(member)
+        const pending = pendingOf(member)
+        if (pending && pending.titles && pending.titles.length) return "\u00b7 " + name + " \u2014 " + pending.titles.join(" / ")
+        return "\u00b7 " + name
+      })
+      waitTag.title = lines.length ? t("waitJumpHint")(lines.join("\n")) : t("statusWaiting")
+      if (lines.length) {
         waitTag.setAttribute("role", "button")
         waitTag.tabIndex = 0
         const go = (event) => {
@@ -1371,10 +1396,13 @@ host.onReady((ctx) => {
   void boot()
 
   if (!S.fallbackTimer) {
-    // 兜底：onSessions 丢快照时每 30 秒用 listSessions 校一次会话状态。
+    // 兜底：onSessions 丢快照时每 30 秒重取 /board（含 runtime.pending）再 listSessions 校一次会话状态。
     S.fallbackTimer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return
-      void refreshHost()
+      void (async () => {
+        await loadBoard(false)
+        await refreshHost()
+      })()
     }, FALLBACK_MS)
   }
 })

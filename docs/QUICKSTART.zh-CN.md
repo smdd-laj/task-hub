@@ -61,7 +61,7 @@ node scripts/install-integrations.mjs --main-agent "build"
 
 | 来源 | 落点 | 作用 |
 |---|---|---|
-| `integrations/opencode/agents/信箱调度.md` | `agent/信箱调度.md` | 协调/负责人：用 `taskhub record-*` 维护薄记录、按需收口、派单 |
+| `integrations/opencode/agents/信箱调度.md` | `agent/信箱调度.md` | 负责人（lead）：用 `taskhub record-*` 维护薄记录、按需收口、派单 |
 | `integrations/opencode/agents/worktree-builder.md` | `agent/worktree-builder.md` | 建 git worktree 并顺手建会话（不写记录） |
 | `integrations/opencode/agents/看板操作.md` | `agent/看板操作.md` | 已退役（2026-12-22），保留为停用说明 |
 | `integrations/opencode/skills/task-board/SKILL.md` | `skills/task-board/SKILL.md` | 已退役（2026-12-22），保留为停用说明 |
@@ -76,7 +76,15 @@ node scripts/install-integrations.mjs --main-agent "build"
 taskhub task-create --title "示例：把 X 接进来" --goal "做完什么" --accept "怎样算完成"
 ```
 
-它会建最小任务目录 `~/.task-hub/tasks/<id>/`（只建目录，不生成旧文档）、注册 OpenChamber 项目、建负责人会话（`信箱调度`）、写首版薄记录 `~/.task-hub/board/tasks/<id>.json`（`status=active`、`statusLine=待负责人补写`、`workers=[]`）。
+它会建最小任务目录 `~/.task-hub/tasks/<id>/`（只建目录，不生成旧文档）、注册 OpenChamber 项目、建负责人会话（默认代理 `信箱调度`，标题 `负责人 · <title>`）、写首版薄记录 `~/.task-hub/board/tasks/<id>.json`（`status=active`、`statusLine=待负责人补写`、`workers=[]`）。
+
+**单项目任务复用已有编排会话当负责人**（如 `分档开发主代理` 会话，不再单独建协调会话、也不注册空任务项目）：
+
+```bash
+taskhub task-create --title "示例：把 X 接进来" --goal "做完什么" --accept "怎样算完成" --lead-session ses_xxxxxxxx
+```
+
+`--lead-session` 只校验 ses 格式（不探测会话是否存在），不调用建会话、不注册项目，仍建任务目录+首版薄记录（`leadSessionId` 直接用该值）；不能与 `--agent` 同给（`bad-arg`），`leadSessionId` 事后不可改。返回 JSON 含 `reusedLead: true`、`projectId: ""`、`via: ""`。
 
 打开 Task Hub 面板，应看到该任务与它的负责人会话；之后用记录里的 `workers[]` 展示成员。读写与更新记录：
 

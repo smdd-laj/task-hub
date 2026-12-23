@@ -16,7 +16,7 @@ node scripts/install-integrations.mjs --main-agent "build"
 taskhub task-create --title "..." --goal "..." --accept "..."
 ```
 
-`task-create` 会建最小任务目录（`~/.task-hub/tasks/<id>/`）、注册 OpenChamber 项目、建负责人会话（`信箱调度`）、写首版薄记录；**不生成任何旧文档**。
+`task-create` 会建最小任务目录（`~/.task-hub/tasks/<id>/`）、注册 OpenChamber 项目、建负责人会话（默认代理 `信箱调度`，标题 `负责人 · <title>`）、写首版薄记录；**不生成任何旧文档**。单项目任务可复用已有编排会话当负责人：`taskhub task-create ... --lead-session <已存在 ses>`——不建会话、不注册空任务项目（仍建任务目录+薄记录），只校验 ses 格式不探测存在性，且不能与 `--agent` 同给；`leadSessionId` 事后不可改。
 
 重启 OpenChamber，打开 Task Hub 面板，应看到该任务、它的负责人会话以及 `workers[]` 里的成员。完整步骤见：
 
@@ -35,9 +35,9 @@ taskhub record-set --task <id> --session <ses_lead> \
   [--title ...] [--goal ...] [--accept ...] [--constraints-json JSON] \
   [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]
 
-# 新任务（最小目录 + 注册项目 + 负责人会话 + 首版记录；不产旧文档）
+# 新任务（最小目录 + 首版记录；默认注册项目 + 建负责人会话，给 --lead-session 则复用已有会话当负责人）
 taskhub task-create --title <t> --goal <g> --accept <a> \
-  [--constraints-json JSON] [--dir <abs>] [--agent 信箱调度] [--dry-run]
+  [--constraints-json JSON] [--dir <abs>] [--lead-session <已存在 ses>] [--agent 信箱调度] [--dry-run]
 
 # 工作区
 taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]
@@ -69,7 +69,7 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 
 | 文件 | 作用 |
 |---|---|
-| `agents/信箱调度.md` | 协调/负责人：用 `taskhub record-*` 维护薄记录、按需收口、派单 |
+| `agents/信箱调度.md` | 负责人（lead）：用 `taskhub record-*` 维护薄记录、按需收口、派单 |
 | `agents/worktree-builder.md` | 建 git worktree 并顺手建会话；一次一个仓库，不写记录 |
 | `agents/看板操作.md` | 已退役（2026-12-22），保留为停用说明 |
 | `skills/task-board/SKILL.md` | 已退役（2026-12-22），保留为停用说明 |
@@ -83,6 +83,7 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 - **每件任务一条薄记录**：记录含标题、目标、验收、约束、状态、一句话现状、负责人/成员指针、链接、时间与修订号；没有强制进度文档集。
 - **实时状态**：服务订阅 OpenChamber 事件流，静默超过 30 秒回退 `opencode` CLI 校准；面板通过 `host.onSessions` 收快照，并每 30 秒全量兜底一次。
 - **只读面板 + 受控「新会话」**：面板经 `host.serviceRequest` → `GET /board` 取数；唯一写入是分组头「+」→ `POST /task-worker`（校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册/旧文档）；旧写端点仍返回 410。
+- **活跃与待回答**：面板「活跃」计入负责人与成员；负责人/成员有待回答的 `lead.digest` 问题卡或等待输入（waiting-question/waiting-permission）时显示「待回答」标签，问题标题来自 service 读取宿主 session metadata 的 `runtime.pending`：主路径是面板每次 `/board` 刷新时 service 按约 1.5s TTL 从宿主 `GET /api/session?limit=500` 拉取（失败静默保留旧值并退避约 6.5s），另有 30 秒兜底刷新（`loadBoard`+`refreshHost`）。
 - **点名字跳会话**：点负责人或成员打开对应聊天；「活跃」「待回答」快捷入口跳到相关会话。
 
 ## 文件

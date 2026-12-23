@@ -75,11 +75,21 @@ test("panel/src.js keeps old UI interactions on top of GET /board without legacy
   for (const text of ["进行中", "已完成", "已废弃", "活跃", "活跃会话", "运行中", "子代理", "待回答", "空闲", "上轮"]) {
     assert.ok(src.includes(text), "src.js should keep old wording " + text)
   }
-  // 成员标签/提示词恢复旧文案（协调，不是自造的负责人）
-  for (const text of ['coord: "协调"', 'coordGroup: "协调所在"', "切到这件任务设定的协调会话，不带提示词", 'coord: "coordinator"', 'coordGroup: "coordinator here"', "noPeers:"]) {
-    assert.ok(src.includes(text), "src.js should restore old wording " + text)
+  // 面板现役文案统一为“负责人”（不再用旧“协调”字样）
+  for (const text of ['coord: "负责人"', 'coordGroup: "负责人所在"', "切到这件任务设定的负责人会话，不带提示词", 'coord: "lead"', 'coordGroup: "lead here"', "noPeers:"]) {
+    assert.ok(src.includes(text), "src.js should use lead wording " + text)
   }
-  assert.equal(src.includes("负责人所在"), false)
+  for (const old of [
+    'coord: "协调"',
+    'coordGroup: "协调所在"',
+    "协调会话，不带提示词",
+    'coord: "coordinator"',
+    'coordGroup: "coordinator here"',
+    "Open the coordinator session this task points to",
+    "Open the coordinator session that this task points to"
+  ]) {
+    assert.equal(src.includes(old), false, "src.js should drop old coordinator wording " + old)
+  }
 
   // 实时策略静态守护：事件路径只重取 /board，不做全项目 refreshHost；loadBoard/refreshHost 有占位与渲染
   const debounced = src.slice(src.indexOf("function scheduleDebouncedReload"), src.indexOf("/* ---------------- state priority"))
@@ -116,6 +126,15 @@ test("panel/main.js built bundle keeps old UI strings/interactions and has no le
   assert.equal(/host\.(?:readFile|writeFile|compose|storage)\b/.test(main), false)
   assert.equal(main.includes("patrolPrompt"), false)
   assert.equal(main.includes("settlePrompt"), false)
+  // 负责人文案（重建后 bundle 与 src 同步，旧“协调”文案不再出现；bundle 对中文做 unicode 转义）
+  assert.ok(main.includes('coordGroup: "lead here"'), "main.js should use lead wording")
+  assert.ok(main.includes("\\u8D1F\\u8D23\\u4EBA\\u6240\\u5728"), "main.js should contain escaped 负责人所在")
+  assert.equal(main.includes('coordGroup: "coordinator here"'), false, "main.js must not contain old coordinator label")
+  assert.equal(main.includes('coord: "coordinator"'), false, "main.js must not contain old coordinator label")
+  assert.equal(main.includes("Open the coordinator session this task points to"), false, "main.js must not contain old coordinator hint")
+  assert.equal(main.includes("Open the coordinator session that this task points to"), false, "main.js must not contain old coordinator hint")
+  assert.equal(main.includes("\\u534F\\u8C03\\u6240\\u5728"), false, "main.js must not contain escaped old coordinator wording")
+  assert.equal(main.includes("\\u534F\\u8C03\\u4F1A\\u8BDD"), false, "main.js must not contain escaped old coordinator hint")
 })
 
 test("panel drops legacy member role labels and group role counts (2026-12-22)", () => {
@@ -161,6 +180,42 @@ test("panel restores lead-only new session UI via POST /task-worker without role
   // duplicate-session 不显示“会话已建但记录未写”，按普通错误提示
   assert.ok(/code !== "duplicate-session"/.test(src), "duplicate-session must not use orphan created hint")
   assert.ok(/data\.sessionId && code !== "duplicate-session"/.test(src), "orphan hint only for real created session")
+})
+
+test("panel shows waiting for pending lead questions and counts lead as active", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  for (const marker of [
+    "runtime.pending",
+    "S.pending",
+    "function pendingOf",
+    "pendingOf(member)",
+    "titles.join(\" / \")",
+    "function activeMembers"
+  ]) {
+    assert.ok(src.includes(marker), "src.js should contain pending marker " + marker)
+  }
+  // 负责人不再被排除出活跃成员
+  const activeSrc = src.slice(src.indexOf("function activeMembers"), src.indexOf("function memberLabel"))
+  assert.equal(activeSrc.includes("task.coordinator"), false, "activeMembers must not exclude coordinator")
+  assert.ok(activeSrc.includes("list.push(member)"))
+  // stateOf 优先 waiting；taskStatus 识别 pending 并交给 waiters
+  const stateSrc = src.slice(src.indexOf("function stateOf"), src.indexOf("function taskStatus"))
+  assert.ok(stateSrc.indexOf('if (pendingOf(member)) return "waiting"') > 0)
+  const statusSrc = src.slice(src.indexOf("function taskStatus"), src.indexOf("function activeMembers"))
+  assert.ok(statusSrc.includes("pendingOf(member)"))
+  assert.ok(statusSrc.includes("waiters.push(member)"))
+  // 30 秒兜底同时重取 /board（pending）再 refreshHost
+  const fallbackSrc = src.slice(src.indexOf("S.fallbackTimer = setInterval"), src.indexOf("}, FALLBACK_MS)"))
+  assert.ok(fallbackSrc.includes("loadBoard(false)"))
+  assert.ok(fallbackSrc.includes("refreshHost()"))
+  for (const marker of ["runtime.pending", "pendingOf", "activeMembers"]) {
+    assert.ok(main.includes(marker), "main.js should contain pending marker " + marker)
+  }
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(ROLE_UI_RE.test(main), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
 })
 
 test("panel renders task links as standalone rows with task-link classes", () => {

@@ -193,7 +193,7 @@ test("new task-create creates minimal dir + lead session via HTTP + first record
   assert.equal(res.json.rev, 1)
   assert.equal(fake.hits, 1)
   const sent = JSON.parse(fake.requests[0].body)
-  assert.equal(sent.title, "协调 · 新任务")
+  assert.equal(sent.title, "负责人 · 新任务")
   assert.equal(sent.agent, "信箱调度")
   assert.equal(path.resolve(sent.location.directory), path.resolve(path.join(taskHub, "tasks", id)))
 
@@ -308,6 +308,125 @@ test("task-create rejects sibling prefix dir and tolerates malformed legacy task
   assert.equal(created.status, 0, created.stdout + created.stderr)
   assert.equal(created.json.leadSessionId, "ses_malformedLegacy01")
   assert.equal(fs.readFileSync(path.join(taskHub, "tasks.json"), "utf8"), legacyBad)
+})
+
+test("task-create --lead-session dry-run plans reuse without dir/session/record/settings writes", async (t) => {
+  const home = tmpDir(t)
+  const taskHub = path.join(home, ".task-hub")
+  fs.mkdirSync(taskHub, { recursive: true })
+  const legacy = legacyPayload([{ id: "task-old1", title: "旧", status: "active", coordinator: "ses_old1", members: [] }])
+  fs.writeFileSync(path.join(taskHub, "tasks.json"), legacy)
+  const fake = await startFakeSessionServer(t, () => ({ body: { data: { id: "ses_shouldnot" } } }))
+  const settings = path.join(home, ".config", "openchamber", "settings.json")
+  fs.mkdirSync(path.dirname(settings), { recursive: true })
+  const settingsRaw = JSON.stringify({ desktopLocalPort: fake.port, projects: [{ id: "keep", path: "C:\\keep" }] })
+  fs.writeFileSync(settings, settingsRaw)
+  const emptyBin = path.join(home, "empty-bin")
+  fs.mkdirSync(emptyBin, { recursive: true })
+
+  const res = runCli(
+    home,
+    ["task-create", "--title", "复用负责人", "--goal", "g", "--accept", "a", "--lead-session", "ses_reuseLead01", "--dry-run"],
+    { PATH: emptyBin }
+  )
+  assert.equal(res.status, 0, res.stdout + res.stderr)
+  assert.equal(res.json.dryRun, true)
+  assert.equal(res.json.leadSessionId, "ses_reuseLead01")
+  assert.equal(res.json.reusedLead, true)
+  assert.equal(res.json.agent, "")
+  assert.match(res.json.id, /^task-[a-z0-9-]+$/)
+  assert.equal(fake.hits, 0)
+  assert.equal(fs.existsSync(path.join(taskHub, "tasks", res.json.id)), false)
+  assert.equal(fs.existsSync(path.join(taskHub, "board")), false)
+  assert.equal(fs.readFileSync(path.join(taskHub, "tasks.json"), "utf8"), legacy)
+  assert.equal(fs.readFileSync(settings, "utf8"), settingsRaw)
+})
+
+test("task-create --lead-session reuses existing session: no session/project created, dir + record written", async (t) => {
+  const home = tmpDir(t)
+  const taskHub = path.join(home, ".task-hub")
+  fs.mkdirSync(taskHub, { recursive: true })
+  const legacy = legacyPayload([{ id: "task-old1", title: "旧", status: "active", coordinator: "ses_old1", members: [] }])
+  fs.writeFileSync(path.join(taskHub, "tasks.json"), legacy)
+  const settings = path.join(home, ".config", "openchamber", "settings.json")
+  fs.mkdirSync(path.dirname(settings), { recursive: true })
+  const settingsRaw = JSON.stringify({ projects: [{ id: "keep", path: "C:\\keep" }] }, null, 2) + "\n"
+  fs.writeFileSync(settings, settingsRaw)
+  // PATH 为空且无宿主端口：成功即证明没有调用 opencode/宿主建会话
+  const emptyBin = path.join(home, "empty-bin")
+  fs.mkdirSync(emptyBin, { recursive: true })
+
+  const res = runCli(
+    home,
+    ["task-create", "--title", "复用任务", "--goal", "目标", "--accept", "验收", "--constraints-json", '["c1"]', "--lead-session", "ses_reuseLead02"],
+    { PATH: emptyBin }
+  )
+  assert.equal(res.status, 0, res.stdout + res.stderr)
+  const id = res.json.id
+  assert.match(id, /^task-[a-z0-9-]+$/)
+  assert.equal(res.json.leadSessionId, "ses_reuseLead02")
+  assert.equal(res.json.coordinator, "ses_reuseLead02")
+  assert.equal(res.json.reusedLead, true)
+  assert.equal(res.json.projectId, "")
+  assert.equal(res.json.projectError, "")
+  assert.equal(res.json.via, "")
+  assert.equal(res.json.rev, 1)
+
+  const taskDir = path.join(taskHub, "tasks", id)
+  assert.equal(fs.existsSync(taskDir), true)
+  assert.deepEqual(fs.readdirSync(taskDir), [])
+
+  const recordPath = path.join(taskHub, "board", "tasks", id + ".json")
+  const record = JSON.parse(fs.readFileSync(recordPath, "utf8"))
+  assert.deepEqual(validateRecord(record), [])
+  assert.equal(record.version, 1)
+  assert.equal(record.id, id)
+  assert.equal(record.title, "复用任务")
+  assert.equal(record.goal, "目标")
+  assert.equal(record.acceptance, "验收")
+  assert.deepEqual(record.constraints, ["c1"])
+  assert.equal(record.status, "active")
+  assert.equal(record.statusLine, "待负责人补写")
+  assert.equal(record.leadSessionId, "ses_reuseLead02")
+  assert.deepEqual(record.workers, [])
+  assert.deepEqual(record.links, [])
+  assert.equal(record.rev, 1)
+  assert.equal(fs.readdirSync(path.join(taskHub, "board", "tasks")).length, 1)
+  assert.equal(fs.existsSync(path.join(taskHub, "board", "backup", id + ".bak")), false)
+
+  // 不注册空任务项目；旧 tasks.json 与 settings 未改
+  assert.equal(fs.readFileSync(settings, "utf8"), settingsRaw)
+  assert.equal(fs.readFileSync(path.join(taskHub, "tasks.json"), "utf8"), legacy)
+})
+
+test("task-create --lead-session rejects bad/missing value and --agent combo with no side effects", async (t) => {
+  const home = tmpDir(t)
+  const taskHub = path.join(home, ".task-hub")
+  fs.mkdirSync(taskHub, { recursive: true })
+  const legacy = legacyPayload([{ id: "task-old1", title: "旧", status: "active", coordinator: "ses_old1", members: [] }])
+  fs.writeFileSync(path.join(taskHub, "tasks.json"), legacy)
+  const settings = path.join(home, ".config", "openchamber", "settings.json")
+  fs.mkdirSync(path.dirname(settings), { recursive: true })
+  const settingsRaw = JSON.stringify({ desktopLocalPort: 1, projects: [] })
+  fs.writeFileSync(settings, settingsRaw)
+  const emptyBin = path.join(home, "empty-bin")
+  fs.mkdirSync(emptyBin, { recursive: true })
+
+  const cases = [
+    [["task-create", "--title", "t", "--goal", "g", "--accept", "a", "--lead-session", "not-a-session"], "bad-session"],
+    [["task-create", "--title", "t", "--goal", "g", "--accept", "a", "--lead-session"], "missing-fields"],
+    [["task-create", "--title", "t", "--goal", "g", "--accept", "a", "--lead-session", "ses_reuseLead03", "--agent", "信箱调度"], "bad-arg"]
+  ]
+  for (const [args, code] of cases) {
+    const res = runCli(home, args, { PATH: emptyBin })
+    assert.notEqual(res.status, 0, args.join(" "))
+    assert.equal(res.json && res.json.error, code, args.join(" ") + ": " + res.stdout)
+  }
+  const tasksRoot = path.join(taskHub, "tasks")
+  if (fs.existsSync(tasksRoot)) assert.deepEqual(fs.readdirSync(tasksRoot), [])
+  assert.equal(fs.existsSync(path.join(taskHub, "board")), false)
+  assert.equal(fs.readFileSync(settings, "utf8"), settingsRaw)
+  assert.equal(fs.readFileSync(path.join(taskHub, "tasks.json"), "utf8"), legacy)
 })
 
 test("worktree-create creates a worktree but does not touch roster or records", (t) => {

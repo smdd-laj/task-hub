@@ -47,7 +47,7 @@
 - **单写者**：只有负责人会话能写；`taskhub record-set --task <id> --session <ses_lead>` 校验 `--session == leadSessionId`，`--session` 缺失/不匹配拒绝（`not-lead`）。创建需 `--create` 且必须带 `--session`。`--json` 不得改 `id`/`leadSessionId`/`rev`/`createdAt`/`updatedAt`，未知字段拒绝。
 - **无锁**：不做文件锁；依靠单写者纪律 + `rev` + 原子替换。先备份上一版到 `~/.task-hub/board/backup/<id>.bak`，写临时文件后 rename 原子替换，回读校验；`rev` 自增、`updatedAt` 更新。`--expect-rev N` 不匹配即拒绝，防覆盖更新。
 - **读**：`record-list [--status ...]`、`record-show --task <id>` 只读；坏记录/坏文件名只报告错误，不删除、不改写。`list` / `doctor` 只读汇总薄记录 + legacy 摘要 + 孤儿任务目录。
-- **新任务**：`taskhub task-create --title ... --goal ... --accept ... [--constraints-json ...] [--dry-run]` 建最小任务目录（仅目录，必要时加可选 `deliverables/`）、注册 OpenChamber 项目、建负责人会话（`信箱调度`）、写首版记录（`status=active`、`statusLine=待负责人补写`、`workers=[]`）。不生成任何旧文档。
+- **新任务**：`taskhub task-create --title ... --goal ... --accept ... [--constraints-json ...] [--dir ...] [--lead-session <已有 ses>] [--dry-run]` 建最小任务目录（仅目录，必要时加可选 `deliverables/`）、写首版记录（`status=active`、`statusLine=待负责人补写`、`workers=[]`）；默认注册 OpenChamber 项目并建负责人会话（`负责人 · <title>`，默认代理 `信箱调度`）。给 `--lead-session` 时复用已有编排会话当负责人：不建会话、不注册空任务项目，只校验 ses 格式（不探测存在性），不可与 `--agent` 同给；`leadSessionId` 事后不可改。不生成任何旧文档。
 - **工作树/会话**：`worktree-create` 只建 git worktree，不写名册或记录；`session-create` 只建会话；成员由负责人用 `record-set --workers-json` 写进薄记录。
 
 ## 4. 服务与面板（只读 + 受控新会话）
@@ -55,7 +55,7 @@
 - **service** 保留三个只读端点：`GET /health`、`GET /states`、`GET /board`（另有 SSE/CLI 状态校准），以及一个受控写端点 `POST /task-worker`：请求体 JSON 白名单 `{taskId, session, title, directory?, agent?, label?, project?, expectRev?}`（未知字段 400、body ≤16KB）；校验 record 可读、`session == leadSessionId`（403 `lead-mismatch`）、`expectRev`（409 `rev-conflict`）、title/label/project/agent/directory（400，目录缺省为任务目录且须存在为目录）、占位记录校验；建会话走共享模块（`opencode` CLI → 宿主 HTTP `POST /api/session` 回退，带宿主 token 头），成功后追加 worker（不写 role）并 `writeRecordAtomic`（`expectRev` 原 rev、rev+1、备份）；失败响应保留旧记录并在 detail/字段里带已建 `sessionId` 与 `directory`。`GET /board` 实时拼装 records + legacy 摘要 + errors + runtime，不落任何派生文件。
 - **旧写端点停用**：`/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 一律返回 `410 deprecated`，不落盘。
 - **状态来源**：订阅 OpenChamber 事件流；静默超过 30 秒回退 `opencode` CLI 校准（`STREAM_STALE_MS=30000`，CLI 轮询 4 秒），每个请求需 Bearer service token，只监听 `127.0.0.1`。
-- **面板**：`host.serviceRequest GET /board` 取数；`host.onSessions` 接收会话实时快照（约 100ms 防抖），另有 30 秒 `listSessions` 全量校准兜底。点负责人/成员调 `host.openSession` 跳转。分组头「+」仅当当前会话是任务 `leadSessionId` 且组内能解析出唯一绝对目录时可用，展开内联表单（标题/代理下拉/可选显示名；无角色、无初始消息），提交 `POST /task-worker`，成功后刷新 `/board` 并跳新会话；失败展示错误码/补救 sessionId。
+- **面板**：`host.serviceRequest GET /board` 取数；`host.onSessions` 接收会话实时快照（约 100ms 防抖），另有 30 秒 `listSessions` 全量校准兜底。点负责人/成员调 `host.openSession` 跳转。分组头「+」仅当当前会话是任务 `leadSessionId` 且组内能解析出唯一绝对目录时可用，展开内联表单（标题/代理下拉/可选显示名；无角色、无初始消息），提交 `POST /task-worker`，成功后刷新 `/board` 并跳新会话；失败展示错误码/补救 sessionId。面板「活跃」含负责人与成员；`runtime.pending`（主路径：面板每次 `/board` 刷新时 service 按约 1.5s TTL、超时 2s 从宿主 session metadata 的 `lead.digest.questions[]` 算未回答、`lead.answered[]`/`digest.answered[]` 排除，缺少行保留旧值、失败静默保旧值并退避约 6.5s；另有 30 秒兜底刷新 `loadBoard`+`refreshHost`）让有未回答 `lead.digest` 问题的负责人/成员显示「待回答」并带问题标题。
 - **清单能力**：`package.json` 版本 `2.0.0`，`capabilities: ["sessions"]` + `service`；已删除 `filesystem` 与 `prompt`，面板不再读任务文件。
 
 ## 5. 事件与跨回合回投协议（2026-12-22 实测 P1–P8）

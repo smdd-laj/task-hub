@@ -569,12 +569,118 @@ async function cliSeed(force = false) {
       states.set(session.id, current)
     }
     cliAt = Date.now()
+    if (pendingRefs.size) {
+      applyPendingRows(rows, pendingRefs)
+      pendingAt = Date.now()
+      pendingFailed = false
+    }
     const running = [...states.values()].filter((s) => s.running).length
     log(`seed sessions=${rows.length} running=${running} ms=${Date.now() - seedStarted}`)
   })().finally(() => {
     cliInflight = null
   })
   return cliInflight
+}
+
+/* ---------------- pending lead questions（宿主 session metadata） ---------------- */
+
+const PENDING_TTL_MS = 1500
+const PENDING_FAIL_TTL_MS = 6500
+const PENDING_TIMEOUT_MS = 2000
+/** sessionId -> { count, titles, updatedAt }；只保留 /board 引用到的会话。 */
+const pendingQuestions = new Map()
+let pendingAt = 0
+let pendingFailed = false
+let pendingInflight = null
+let pendingRefs = new Set()
+
+/**
+ * 从会话 metadata 算未回答的 lead.digest 问题（等价宿主 openDigest）：
+ * questions 在 metadata.openchamber.lead.digest.questions[]，answered 在 lead.answered[]
+ * （兼容 digest.answered），键为 "<id>@<at>"。
+ */
+function leadPendingOfSession(session) {
+  try {
+    const lead = session && session.metadata && session.metadata.openchamber && session.metadata.openchamber.lead
+    if (!lead || typeof lead !== "object") return null
+    const digest = lead.digest && typeof lead.digest === "object" ? lead.digest : {}
+    const questions = Array.isArray(digest.questions) ? digest.questions : Array.isArray(lead.questions) ? lead.questions : []
+    const answeredRaw = Array.isArray(lead.answered) ? lead.answered : Array.isArray(digest.answered) ? digest.answered : []
+    const answered = new Set(answeredRaw.map((v) => String(v)))
+    const unanswered = questions.filter((q) => q && typeof q === "object" && !answered.has(`${q.id}@${q.at}`))
+    if (!unanswered.length) return null
+    const titles = unanswered
+      .slice(0, 3)
+      .map((q) => String(q.title || q.question || q.id || "").trim())
+      .filter(Boolean)
+    return { count: unanswered.length, titles }
+  } catch {
+    return null
+  }
+}
+
+function applyPendingRows(rows, referenced) {
+  if (!Array.isArray(rows)) return
+  const refs = referenced instanceof Set ? referenced : new Set()
+  const updatedAt = Date.now()
+  for (const session of rows) {
+    if (!session || typeof session !== "object" || !refs.has(session.id)) continue
+    const found = leadPendingOfSession(session)
+    if (found) pendingQuestions.set(session.id, { count: found.count, titles: found.titles, updatedAt })
+    else pendingQuestions.delete(session.id)
+  }
+  // 修复(2026-12-23)：未出现在本次 rows 里的已引用会话保留旧 pending（limit=500 截断/暂缺行不清空）；
+  // 不再被 /board 引用的会话清掉。
+  for (const id of [...pendingQuestions.keys()]) {
+    if (!refs.has(id)) pendingQuestions.delete(id)
+  }
+}
+
+/**
+ * 通过宿主本地 API 取会话列表并刷新 pending。in-flight 去重优先于 TTL（并发 /board 等同一次请求）；
+ * 成功 TTL 1500ms，失败退避 6500ms（约 1.5s TTL + 5s），fetch 完成（含失败）后才记 pendingAt。
+ * 非 200/解析失败/超时静默保留旧值，不影响 /board 返回。
+ */
+async function refreshPending(force = false, referenced = pendingRefs) {
+  const refs = referenced instanceof Set ? referenced : new Set()
+  pendingRefs = refs
+  if (pendingInflight) return pendingInflight
+  const ttl = pendingFailed ? PENDING_FAIL_TTL_MS : PENDING_TTL_MS
+  if (!force && Date.now() - pendingAt < ttl) return
+  pendingInflight = (async () => {
+    const { port, token } = hostEndpoint()
+    if (!port) {
+      pendingFailed = true
+      return
+    }
+    const headers = { Accept: "application/json" }
+    if (token) headers.Authorization = `Bearer ${token}`
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/session?limit=500`, {
+        headers,
+        signal: AbortSignal.timeout(PENDING_TIMEOUT_MS)
+      })
+      if (!res.ok) {
+        pendingFailed = true
+        return
+      }
+      const data = await res.json()
+      const rows = Array.isArray(data) ? data : data && Array.isArray(data.data) ? data.data : null
+      if (!rows) {
+        pendingFailed = true
+        return
+      }
+      applyPendingRows(rows, pendingRefs)
+      pendingFailed = false
+    } catch {
+      // 宿主不可达/超时：静默保留旧值。
+      pendingFailed = true
+    }
+  })().finally(() => {
+    pendingAt = Date.now()
+    pendingInflight = null
+  })
+  return pendingInflight
 }
 
 /* ---------------- http ---------------- */
@@ -653,6 +759,18 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const runtime = { at: now, stream: streamAlive(), source, states: runtimeStates }
+      // 负责人/成员未回答的 lead.digest 问题卡（宿主 metadata）；失败保留旧值，不影响 /board。
+      try {
+        await refreshPending(false, referenced)
+      } catch {}
+      const runtimePending = {}
+      for (const id of referenced) {
+        const pending = pendingQuestions.get(id)
+        if (pending && pending.count > 0) {
+          runtimePending[id] = { count: pending.count, titles: pending.titles, updatedAt: pending.updatedAt }
+        }
+      }
+      runtime.pending = runtimePending
       // ?refresh=1 语义同 /states?force=1：先返回当前 runtime，再异步触发 cliSeed 校准，不等待刷新完成。
       res.writeHead(200, { "content-type": "application/json" })
       res.end(JSON.stringify({ ...view, runtime }))

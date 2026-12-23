@@ -1877,9 +1877,9 @@ ${GUEST_UI_LOOK_CSS}`;
       close: "Close",
       copyDone: "Copied",
       copyShort: "Double-click to copy the full session id",
-      hintJump: "Open the coordinator session this task points to",
-      coord: "coordinator",
-      coordGroup: "coordinator here",
+      hintJump: "Open the lead session this task points to",
+      coord: "lead",
+      coordGroup: "lead here",
       phase_active: "Active",
       phase_done: "Done",
       phase_dropped: "Dropped",
@@ -1939,9 +1939,9 @@ ${GUEST_UI_LOOK_CSS}`;
       close: "\u5173\u95ED",
       copyDone: "\u8DEF\u5F84\u5DF2\u590D\u5236",
       copyShort: "\u53CC\u51FB\u590D\u5236\u5B8C\u6574\u4F1A\u8BDD id",
-      hintJump: "\u5207\u5230\u8FD9\u4EF6\u4EFB\u52A1\u8BBE\u5B9A\u7684\u534F\u8C03\u4F1A\u8BDD\uFF0C\u4E0D\u5E26\u63D0\u793A\u8BCD",
-      coord: "\u534F\u8C03",
-      coordGroup: "\u534F\u8C03\u6240\u5728",
+      hintJump: "\u5207\u5230\u8FD9\u4EF6\u4EFB\u52A1\u8BBE\u5B9A\u7684\u8D1F\u8D23\u4EBA\u4F1A\u8BDD\uFF0C\u4E0D\u5E26\u63D0\u793A\u8BCD",
+      coord: "\u8D1F\u8D23\u4EBA",
+      coordGroup: "\u8D1F\u8D23\u4EBA\u6240\u5728",
       phase_active: "\u8FDB\u884C\u4E2D",
       phase_done: "\u5DF2\u5B8C\u6210",
       phase_dropped: "\u5DF2\u5E9F\u5F03",
@@ -1985,6 +1985,7 @@ ${GUEST_UI_LOOK_CSS}`;
     busy: /* @__PURE__ */ new Set(),
     service: /* @__PURE__ */ new Map(),
     since: /* @__PURE__ */ new Map(),
+    pending: /* @__PURE__ */ new Map(),
     stateNodes: [],
     groupNodes: [],
     expanded: /* @__PURE__ */ new Set(),
@@ -2095,6 +2096,16 @@ ${GUEST_UI_LOOK_CSS}`;
           updatedAt: Number(state && state.updatedAt) || 0
         });
       }
+      S.pending = /* @__PURE__ */ new Map();
+      for (const [id, item] of Object.entries(runtime.pending || {})) {
+        const count = Number(item && item.count) || 0;
+        if (count <= 0) continue;
+        S.pending.set(id, {
+          count,
+          titles: Array.isArray(item && item.titles) ? item.titles.map((v2) => String(v2)) : [],
+          updatedAt: Number(item && item.updatedAt) || 0
+        });
+      }
       S.loadError = "";
     } catch (error) {
       S.loadError = String(error && error.message || error || "ERR");
@@ -2167,7 +2178,12 @@ ${GUEST_UI_LOOK_CSS}`;
   function liveOf(member) {
     return S.live.get(member.sessionId) || null;
   }
+  function pendingOf(member) {
+    const item = S.pending.get(member.sessionId);
+    return item && item.count > 0 ? item : null;
+  }
   function stateOf(member) {
+    if (pendingOf(member)) return "waiting";
     const live = liveOf(member);
     if (live && (live.activity === "waiting-permission" || live.activity === "waiting-question")) return "waiting";
     const busyChild = S.busy.has(member.sessionId);
@@ -2198,7 +2214,8 @@ ${GUEST_UI_LOOK_CSS}`;
     const waiters = [];
     for (const member of task.members || []) {
       const live = liveOf(member);
-      if (live && (live.activity === "waiting-permission" || live.activity === "waiting-question")) {
+      const pending = pendingOf(member);
+      if (pending || live && (live.activity === "waiting-permission" || live.activity === "waiting-question")) {
         waiting++;
         waiters.push(member);
         continue;
@@ -2214,7 +2231,6 @@ ${GUEST_UI_LOOK_CSS}`;
     for (const member of task.members || []) {
       const state = stateOf(member);
       if (state !== "running" && state !== "running-child") continue;
-      if (member.sessionId === task.coordinator) continue;
       list.push(member);
     }
     return list;
@@ -2530,9 +2546,14 @@ ${GUEST_UI_LOOK_CSS}`;
         const waitTag = document.createElement("span");
         waitTag.className = "tag wait clickable";
         waitTag.textContent = status.waiting > 1 ? t("statusWaiting") + " " + status.waiting : t("statusWaiting");
-        const names = (status.waiters || []).map(memberLabel);
-        waitTag.title = names.length ? t("waitJumpHint")(names.map((n) => "\xB7 " + n).join("\n")) : t("statusWaiting");
-        if (names.length) {
+        const lines = (status.waiters || []).map((member) => {
+          const name2 = memberLabel(member);
+          const pending = pendingOf(member);
+          if (pending && pending.titles && pending.titles.length) return "\xB7 " + name2 + " \u2014 " + pending.titles.join(" / ");
+          return "\xB7 " + name2;
+        });
+        waitTag.title = lines.length ? t("waitJumpHint")(lines.join("\n")) : t("statusWaiting");
+        if (lines.length) {
           waitTag.setAttribute("role", "button");
           waitTag.tabIndex = 0;
           const go = (event) => {
@@ -3184,7 +3205,10 @@ ${GUEST_UI_LOOK_CSS}`;
     if (!S.fallbackTimer) {
       S.fallbackTimer = setInterval(() => {
         if (typeof document !== "undefined" && document.hidden) return;
-        void refreshHost();
+        void (async () => {
+          await loadBoard(false);
+          await refreshHost();
+        })();
       }, FALLBACK_MS);
     }
   });

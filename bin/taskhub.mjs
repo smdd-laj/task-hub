@@ -267,6 +267,16 @@ async function cmdTaskCreate() {
     if (!Array.isArray(constraints)) fail("bad-json", "--constraints-json 必须是 JSON 数组")
   }
 
+  // --lead-session：复用已有编排会话当负责人（不新建会话、不注册空任务项目、不探测会话存在性）。
+  let reusedLeadSession = ""
+  if (flags["lead-session"] !== undefined) {
+    if (flags["lead-session"] === true) fail("missing-fields", "--lead-session 需要已存在的会话 id")
+    reusedLeadSession = String(flags["lead-session"]).trim()
+    if (!reusedLeadSession) fail("missing-fields", "--lead-session 需要已存在的会话 id")
+    if (!SESSION_ID_RE.test(reusedLeadSession)) fail("bad-session", reusedLeadSession)
+    if (flags.agent !== undefined) fail("bad-arg", "复用已有会话（--lead-session）时不能同时指定 --agent")
+  }
+
   let id = ""
   const legacyData = readJson(TASKS_FILE, null)
   const legacyTasks = legacyData && Array.isArray(legacyData.tasks) ? legacyData.tasks : []
@@ -289,8 +299,8 @@ async function cmdTaskCreate() {
     fail("bad-dir", "任务目录必须在 " + TASKS_ROOT + " 下")
   }
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) fail("dir-not-empty", dir)
-  const agent = String(flags.agent || "信箱调度").trim()
-  if (!AGENTS.has(agent)) fail("bad-agent", "只允许：" + [...AGENTS].join(" / "))
+  const agent = reusedLeadSession ? "" : String(flags.agent || "信箱调度").trim()
+  if (!reusedLeadSession && !AGENTS.has(agent)) fail("bad-agent", "只允许：" + [...AGENTS].join(" / "))
 
   const plan = {
     id,
@@ -300,9 +310,10 @@ async function cmdTaskCreate() {
     acceptance: accept,
     constraints,
     agent,
+    reusedLead: Boolean(reusedLeadSession),
     status: "active",
     statusLine: DEFAULT_STATUS_LINE,
-    leadSessionId: null,
+    leadSessionId: reusedLeadSession || null,
     workers: [],
     links: []
   }
@@ -319,7 +330,7 @@ async function cmdTaskCreate() {
     constraints,
     status: "active",
     statusLine: DEFAULT_STATUS_LINE,
-    leadSessionId: "ses_pending",
+    leadSessionId: reusedLeadSession || "ses_pending",
     workers: [],
     links: [],
     createdAt: now,
@@ -342,14 +353,20 @@ async function cmdTaskCreate() {
     } catch {}
   }
 
-  const sessionTitle = "协调 · " + title
-  const sess = await createSession(dir, sessionTitle, agent)
-  if (!sess || !sess.sessionId) {
-    cleanupDir()
-    fail((sess && sess.error) || "create-failed", (sess && sess.detail) || "lead session creation failed; no record written")
+  let sess
+  let project
+  if (reusedLeadSession) {
+    sess = { sessionId: reusedLeadSession, via: "" }
+    project = { id: "", error: "" }
+  } else {
+    const sessionTitle = "负责人 · " + title
+    sess = await createSession(dir, sessionTitle, agent)
+    if (!sess || !sess.sessionId) {
+      cleanupDir()
+      fail((sess && sess.error) || "create-failed", (sess && sess.detail) || "lead session creation failed; no record written")
+    }
+    project = registerProject(dir, title + " · " + id)
   }
-
-  const project = registerProject(dir, title + " · " + id)
 
   const record = { ...provisional, leadSessionId: sess.sessionId, createdAt: now, updatedAt: now, rev: 1 }
   let written
@@ -367,7 +384,8 @@ async function cmdTaskCreate() {
     projectError: project.error || "",
     coordinator: sess.sessionId,
     leadSessionId: sess.sessionId,
-    via: sess.via || "cli",
+    reusedLead: Boolean(reusedLeadSession),
+    via: sess.via || (reusedLeadSession ? "" : "cli"),
     rev: written.record.rev,
     record: written.record
   })
@@ -943,10 +961,10 @@ function cmdRecordExportLegacy() {
 
 function help() {
   const lines = [
-    "taskhub — 任务协作板受控命令（给协调会话用）",
+    "taskhub — 任务协作板受控命令（给负责人会话用；负责人可由独立协调会话或编排会话兼任）",
     "",
     "  taskhub repo-list",
-    "  taskhub task-create --title <t> --goal <g> --accept <a> [--constraints-json JSON] [--dir <abs>] [--agent 信箱调度|分档开发主代理|值班调度] [--dry-run]   # 建最小任务目录 + 注册项目 + 建 lead 会话 + 写首版薄记录（不建旧文档）",
+    "  taskhub task-create --title <t> --goal <g> --accept <a> [--constraints-json JSON] [--dir <abs>] [--lead-session <已存在 ses>] [--agent 信箱调度|分档开发主代理|值班调度] [--dry-run]   # 建最小任务目录 + 写首版薄记录；默认注册项目 + 建 lead 会话（负责人 · <t>）；给 --lead-session 则复用已有会话当负责人（不再新建会话、不注册空任务项目，仅校验 ses 格式不探测存在性，不可与 --agent 同给）",
     "  taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]   # 只建 git worktree，不写名册/记录",
     "  taskhub worker-add --task <id> --session <ses_lead> --repo <alias|abs> --branch feature/<slug> [--base <branch>] [--title <t>] [--agent 分档开发主代理|信箱调度|值班调度] [--label <s>] [--project <s>] [--expect-rev N] [--dry-run]   # 一条龙：建 worktree + 建 worker 会话 + 追加薄记录 workers（rev+1；不写 tasks.json/旧文档）",
     "  taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]",

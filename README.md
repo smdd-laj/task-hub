@@ -30,8 +30,14 @@ taskhub task-create --title "..." --goal "..." --accept "..."
 ```
 
 `task-create` creates a minimal task folder (`~/.task-hub/tasks/<id>/`),
-registers the OpenChamber project, creates the lead session (`信箱调度`), and
-writes the first thin record. It does **not** create legacy documents.
+registers the OpenChamber project, creates the lead session (default agent
+`信箱调度`, title `负责人 · <title>`), and writes the first thin record. It
+does **not** create legacy documents. Single-project tasks can reuse an
+existing orchestrator session as the lead: pass
+`--lead-session <existing ses>` — no session is created and no empty task
+project is registered (the task folder + thin record are still written), only
+the ses format is checked (existence is not probed), and `--agent` cannot be
+combined with it; `leadSessionId` is immutable afterwards.
 
 Restart OpenChamber, open the Task Hub panel, and you should see the task, its
 lead session, and its workers (from `workers[]`). Full steps:
@@ -50,9 +56,9 @@ taskhub record-set --task <id> --session <ses_lead> \
   [--title ...] [--goal ...] [--accept ...] [--constraints-json JSON] \
   [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]
 
-# New task (minimal dir + project + lead session + first record; no legacy docs)
+# New task (minimal dir + first record; default registers project + creates lead session, --lead-session reuses existing session)
 taskhub task-create --title <t> --goal <g> --accept <a> \
-  [--constraints-json JSON] [--dir <abs>] [--agent 信箱调度] [--dry-run]
+  [--constraints-json JSON] [--dir <abs>] [--lead-session <existing ses>] [--agent 信箱调度] [--dry-run]
 
 # Workspaces
 taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]
@@ -98,7 +104,7 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 
 | File | Role |
 |---|---|
-| `agents/信箱调度.md` | coordinator/lead: maintains the thin record with `taskhub record-*`, closes rounds, dispatches work |
+| `agents/信箱调度.md` | lead: maintains the thin record with `taskhub record-*`, closes rounds, dispatches work |
 | `agents/worktree-builder.md` | creates one git worktree and its session per dispatch; does not write records |
 | `agents/看板操作.md` | retired (2026-12-22); kept as a deprecation notice |
 | `skills/task-board/SKILL.md` | retired (2026-12-22); kept as a deprecation notice |
@@ -126,6 +132,13 @@ development pipeline agents.
   new-session action (`POST /task-worker`, leadSessionId + expectRev checked),
   which creates a session and appends a worker without role/prompt/legacy
   roster. All legacy write endpoints still return HTTP 410.
+- **Active and waiting.** "Active" includes the lead as well as workers; a
+  lead/worker with unanswered `lead.digest` question cards or waiting input
+  (waiting-question/waiting-permission) shows the "waiting" tag, with question
+  titles coming from the service's `runtime.pending`: on every panel `/board`
+  refresh the service fetches host session metadata (`GET
+  /api/session?limit=500`) under a ~1.5s TTL (silent keep-old value with ~6.5s
+  backoff on failure), plus a 30s fallback refresh (`loadBoard` + `refreshHost`).
 - **Jump to a session.** Click the lead or a worker to open that chat;
   "Active" and "Waiting" shortcuts jump to the relevant session.
 

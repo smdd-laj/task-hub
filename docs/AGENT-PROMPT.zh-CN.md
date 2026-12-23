@@ -32,7 +32,7 @@
 
 1. `taskhub help` 能列出命令（`record-*`、`task-create`、`worktree-create`、`list`/`doctor` 等）。
 2. `taskhub repo-list` 能读到我登记的仓库；没有就先带我建 `~/.task-hub/repos.json`。
-3. `taskhub task-create --title ... --goal ... --accept ...` 能建出最小任务目录与首版薄记录 `~/.task-hub/board/tasks/<id>.json`，面板能看到任务、负责人会话与成员；不生成旧文档。
+3. `taskhub task-create --title ... --goal ... --accept ...` 能建出最小任务目录与首版薄记录 `~/.task-hub/board/tasks/<id>.json`，面板能看到任务、负责人会话与成员；不生成旧文档。单项目任务可用 `--lead-session <已有 ses>` 复用编排会话当负责人（不新建会话、不注册空项目，仅校验 ses 格式）。
 4. 「信箱调度」会话能跑一轮收口：`record-show` 取数、`record-set` 更新薄记录；不再写 `HEAD.md`/`SUMMARY.md`/`patrol.json`，不跑 `board-gen`，不生成 Web/HTML 页面。
 
 我的环境：
