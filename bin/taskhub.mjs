@@ -26,6 +26,8 @@ import {
   SESSION_ID_RE,
   DEFAULT_STATUS_LINE
 } from "../scripts/board-store.mjs"
+import { AGENTS, createSession } from "../scripts/create-session.mjs"
+import { pendingWorkerCandidate, appendWorkerCandidate, isDuplicateWorker } from "../scripts/worker-append.mjs"
 
 const HOME = process.env.USERPROFILE || os.homedir()
 const TASKS_ROOT = path.join(HOME, ".task-hub", "tasks")
@@ -34,7 +36,6 @@ const BOARD_TASKS_DIR = path.join(HOME, ".task-hub", "board", "tasks")
 const BOARD_BACKUP_DIR = path.join(HOME, ".task-hub", "board", "backup")
 const REPOS_FILE = path.join(HOME, ".task-hub", "repos.json")
 const SETTINGS_FILE = path.join(HOME, ".config", "openchamber", "settings.json")
-const AGENTS = new Set(["信箱调度", "分档开发主代理", "值班调度"])
 
 const argv = process.argv.slice(2)
 const cmd = argv[0] || "help"
@@ -113,34 +114,6 @@ function registerProject(dir, label) {
   return { id, added: true }
 }
 
-function findOpencode() {
-  const known = path.join(
-    HOME,
-    "AppData", "Local", "Programs", "@openchamberelectron", "resources", "opencode-cli", "opencode.exe"
-  )
-  if (fs.existsSync(known)) return known
-  const dirs = String(process.env.PATH || "").split(";")
-  for (const d of dirs) {
-    for (const name of ["opencode.exe", "opencode.cmd", "opencode"]) {
-      const p = path.join(d, name)
-      if (fs.existsSync(p)) return p
-    }
-  }
-  // 修复(2026-12-07)：以前这里返回字符串 "opencode"，shell:false 下必然 spawnSync ENOENT，
-  // 报错只剩一句「create-failed」，看不出是缺 CLI。现在显式返回 null，交调用方决定走 HTTP。
-  return null
-}
-
-const OPENCODE = findOpencode()
-
-// OpenChamber 自己监听的本机端口，来自 settings.json。内置的 OpenCode 只跑 server、
-// 不提供 `opencode api` 子命令，所以没有 CLI 时改走它的 HTTP API。
-function desktopPort() {
-  const settings = readJson(SETTINGS_FILE, null)
-  const port = Number(settings && settings.desktopLocalPort)
-  return Number.isFinite(port) && port > 0 ? port : 0
-}
-
 function run(cmdPath, args, opts = {}) {
   const res = spawnSync(cmdPath, args, {
     encoding: "utf8",
@@ -160,45 +133,6 @@ function run(cmdPath, args, opts = {}) {
 
 function git(args, cwd, timeout = 120000) {
   return run("git", args, { cwd, timeout })
-}
-
-async function httpCreateSession(directory, title, agent) {
-  const port = desktopPort()
-  if (!port) return { error: "no-port", detail: "settings.json 里没有 desktopLocalPort，且本机没有 opencode CLI" }
-  const url = `http://127.0.0.1:${port}/api/session`
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title, location: { directory }, agent })
-    })
-    const text = await res.text()
-    if (!res.ok) return { error: "create-failed", detail: `HTTP ${res.status} ${text}`.slice(0, 400) }
-    const data = JSON.parse(text)
-    const id = String((data.data || data).id || "")
-    if (!/^ses_[A-Za-z0-9]+$/.test(id)) return { error: "create-failed", detail: "no session id" }
-    return { sessionId: id, via: "http" }
-  } catch (error) {
-    return { error: "create-failed", detail: `HTTP ${url}: ${String((error && error.message) || error)}`.slice(0, 400) }
-  }
-}
-
-async function createSession(directory, title, agent) {
-  if (!AGENTS.has(agent)) return { error: "bad-agent", detail: agent }
-  if (OPENCODE) {
-    const payload = JSON.stringify({ title, location: { directory }, agent })
-    const out = run(OPENCODE, ["api", "POST", "/api/session", "-d", payload], { timeout: 60000 })
-    if (out.ok) {
-      try {
-        const data = JSON.parse(out.out)
-        const id = String((data.data || data).id || "")
-        if (/^ses_[A-Za-z0-9]+$/.test(id)) return { sessionId: id, via: "cli" }
-      } catch {}
-      return { error: "create-failed", detail: out.out.slice(0, 400) }
-    }
-    // CLI 存在但失败（如内置 server 不支持 api 子命令）时，不直接判死，回退 HTTP 再试一次。
-  }
-  return httpCreateSession(directory, title, agent)
 }
 
 function loadTasks() {
@@ -544,29 +478,14 @@ async function cmdWorkerAdd() {
   const titleFlag = opt("title")
   if (titleFlag !== undefined && !titleFlag) fail("missing-fields", "--title 不能为空")
 
-  const existingWorkers = Array.isArray(existing.workers) ? existing.workers : []
-  const clone = (v) => JSON.parse(JSON.stringify(v))
-  let placeholder = "ses_pendingWorkerAdd"
-  while (placeholder === existing.leadSessionId || existingWorkers.some((w) => w && w.sessionId === placeholder)) {
-    placeholder += "X"
-  }
-
   // 先做不依赖 repo 的占位记录校验（label/project/workers 上限/记录大小），避免非法参数触发 git 操作。
   const pendingDir = path.resolve(TASKS_ROOT, "__worker-add-pending__")
-  const preCandidate = {
-    ...clone(existing),
-    workers: [
-      ...existingWorkers.map(clone),
-      {
-        sessionId: placeholder,
-        label: labelFlag !== undefined ? labelFlag : "worker",
-        ...(project !== undefined ? { project } : {}),
-        directory: pendingDir
-      }
-    ]
-  }
-  const preErrors = validateRecord(preCandidate)
-  if (preErrors.length) fail("invalid-record", preErrors.map((e) => `${e.field}: ${e.message}`).join("; "))
+  const prePending = pendingWorkerCandidate(existing, {
+    label: labelFlag !== undefined ? labelFlag : "worker",
+    ...(project !== undefined ? { project } : {}),
+    directory: pendingDir
+  })
+  if (prePending.errors.length) fail("invalid-record", prePending.errors.map((e) => `${e.field}: ${e.message}`).join("; "))
 
   // prepareWorktree 复用 worktree-create 的校验/规划：分支、仓库、base、落点已存在、分支已存在、base 未知。
   // dry-run 跳过 fetch（不联网）；真跑与 worktree-create 相同照旧 fetch。
@@ -575,12 +494,8 @@ async function cmdWorkerAdd() {
   const sessionTitle = titleFlag || `${taskId} · ${label || branch}`
   const workerFields = { label, ...(project !== undefined ? { project } : {}), directory: wt.wtPath }
 
-  const realPreCandidate = {
-    ...clone(existing),
-    workers: [...existingWorkers.map(clone), { sessionId: placeholder, ...workerFields }]
-  }
-  const realPreErrors = validateRecord(realPreCandidate)
-  if (realPreErrors.length) fail("invalid-record", realPreErrors.map((e) => `${e.field}: ${e.message}`).join("; "))
+  const realPending = pendingWorkerCandidate(existing, workerFields)
+  if (realPending.errors.length) fail("invalid-record", realPending.errors.map((e) => `${e.field}: ${e.message}`).join("; "))
 
   if (flags["dry-run"]) {
     return ok({
@@ -607,28 +522,22 @@ async function cmdWorkerAdd() {
   if (!SESSION_ID_RE.test(sid)) {
     fail("session-create-failed", `worktree=${wt.wtPath}; invalid session id: ${sid.slice(0, 80)}`)
   }
-  if (sid === existing.leadSessionId || existingWorkers.some((w) => w && w.sessionId === sid)) {
+  if (isDuplicateWorker(existing, sid)) {
     fail("duplicate-session", `sessionId=${sid}; worktree=${wt.wtPath}; 该会话已存在于本任务`)
   }
 
   const worker = { sessionId: sid, ...workerFields }
-  const candidate = {
-    ...clone(existing),
-    workers: [...existingWorkers.map(clone), worker],
-    updatedAt: Date.now(),
-    rev: existing.rev
-  }
-  const errors = validateRecord(candidate)
-  if (errors.length) {
+  const built = appendWorkerCandidate(existing, worker)
+  if (built.errors.length) {
     fail(
       "invalid-record",
-      errors.map((e) => `${e.field}: ${e.message}`).join("; ") + `; sessionId=${sid}; worktree=${wt.wtPath}`
+      built.errors.map((e) => `${e.field}: ${e.message}`).join("; ") + `; sessionId=${sid}; worktree=${wt.wtPath}`
     )
   }
 
   let written
   try {
-    written = writeRecordAtomic(BOARD_TASKS_DIR, BOARD_BACKUP_DIR, candidate, { expectRev: existing.rev })
+    written = writeRecordAtomic(BOARD_TASKS_DIR, BOARD_BACKUP_DIR, built.candidate, { expectRev: existing.rev })
   } catch (e) {
     const code = e && e.code && BOARD_STORE_CODES.has(e.code) ? e.code : "write-failed"
     fail(code, `sessionId=${sid}; worktree=${wt.wtPath}; ${(e && (e.detail || e.message)) || e}`)

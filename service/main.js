@@ -10,23 +10,28 @@
  * 每个请求带 Authorization: Bearer OPENCHAMBER_SERVICE_TOKEN，GET /health 就绪。
  */
 import http from "node:http"
-import { readFileSync, appendFileSync, mkdirSync } from "node:fs"
+import { readFileSync, appendFileSync, mkdirSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, isAbsolute, resolve } from "node:path"
 import { execFile } from "node:child_process"
-import { makeBoardView } from "../scripts/board-store.mjs"
+import { makeBoardView, readRecord, writeRecordAtomic, RECORD_ID_RE, SESSION_ID_RE } from "../scripts/board-store.mjs"
+import { AGENTS, createSession } from "../scripts/create-session.mjs"
+import { pendingWorkerCandidate, appendWorkerCandidate, isDuplicateWorker } from "../scripts/worker-append.mjs"
 
 const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT || 0)
 const TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN || ""
 
 const STREAM_STALE_MS = 30000
 const CLI_POLL_MS = 4000
+const TASK_WORKER_BODY_MAX = 16 * 1024
 
 const LOG_DIR = join(homedir(), ".task-hub")
 const LOG_FILE = join(LOG_DIR, "service.log")
 // Phase 2：tasks.json 仅作只读 legacy 摘要；薄记录真源在 board/tasks。
 const TASKS_FILE = join(LOG_DIR, "tasks.json")
+const TASKS_ROOT = join(LOG_DIR, "tasks")
 const BOARD_TASKS_DIR = join(LOG_DIR, "board", "tasks")
+const BOARD_BACKUP_DIR = join(LOG_DIR, "board", "backup")
 
 function log(line) {
   try {
@@ -219,13 +224,301 @@ function cli(args, timeout = 12000) {
   })
 }
 
+/** 共享 createSession 的 CLI runner：execFile opencode，失败返回 ok:false 供回退 HTTP。 */
+function serviceRunCli(cmdPath, args, opts = {}) {
+  return new Promise((resolvePromise) => {
+    execFile(
+      cmdPath,
+      args,
+      { timeout: opts.timeout || 30000, windowsHide: true, maxBuffer: 1024 * 1024 },
+      (error, stdout, stderr) => {
+        resolvePromise({
+          ok: !error,
+          status: error ? (typeof error.code === "number" ? error.code : 1) : 0,
+          out: String(stdout || ""),
+          err: String(stderr || ""),
+          message: error ? String(error.message || "") : ""
+        })
+      }
+    )
+  })
+}
+
+/* ---------------- task-worker (lead-only new session) ---------------- */
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, { "content-type": "application/json" })
+  res.end(JSON.stringify(payload))
+}
+
+function sendError(res, status, code, detail = "", extra = {}) {
+  sendJson(res, status, {
+    ok: false,
+    error: String(code || "error"),
+    detail: String(detail || "").slice(0, 600),
+    ...extra
+  })
+}
+
+function readJsonBody(req, limit = TASK_WORKER_BODY_MAX) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const chunks = []
+    let size = 0
+    let done = false
+    // 修复(2026-12-23)：客户端中途断连/中止时也要 settle，避免 Promise 永远挂起。
+    const settle = (fn, value) => {
+      if (done) return
+      done = true
+      fn(value)
+    }
+    req.on("data", (chunk) => {
+      if (done) return
+      size += chunk.length
+      if (size > limit) {
+        const err = new Error("body too large")
+        err.code = "body-too-large"
+        settle(rejectPromise, err)
+        try {
+          req.resume()
+        } catch {}
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on("end", () => {
+      settle(resolvePromise, Buffer.concat(chunks).toString("utf8"))
+    })
+    req.on("error", (error) => {
+      settle(rejectPromise, error)
+    })
+    req.on("aborted", () => {
+      const err = new Error("request aborted")
+      err.code = "aborted"
+      settle(rejectPromise, err)
+    })
+    req.on("close", () => {
+      if (!req.complete) {
+        const err = new Error("request closed before completion")
+        err.code = "aborted"
+        settle(rejectPromise, err)
+      }
+    })
+  })
+}
+
+const TASK_WORKER_FIELDS = new Set([
+  "taskId",
+  "session",
+  "title",
+  "directory",
+  "agent",
+  "label",
+  "project",
+  "expectRev"
+])
+
+async function handleTaskWorker(req, res) {
+  let raw = ""
+  try {
+    raw = await readJsonBody(req, TASK_WORKER_BODY_MAX)
+  } catch (error) {
+    if (error && error.code === "body-too-large") {
+      sendError(res, 413, "body-too-large", `body exceeds ${TASK_WORKER_BODY_MAX} bytes`)
+      return
+    }
+    sendError(res, 400, "bad-body", String((error && error.message) || error))
+    return
+  }
+  let body = null
+  try {
+    body = raw ? JSON.parse(raw) : null
+  } catch {
+    sendError(res, 400, "bad-json", "request body must be valid JSON")
+    return
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    sendError(res, 400, "bad-body", "request body must be a JSON object")
+    return
+  }
+  for (const key of Object.keys(body)) {
+    if (!TASK_WORKER_FIELDS.has(key)) {
+      sendError(res, 400, "unknown-field", key)
+      return
+    }
+  }
+
+  const taskId = typeof body.taskId === "string" ? body.taskId.trim() : ""
+  if (!taskId || !RECORD_ID_RE.test(taskId)) {
+    sendError(res, 400, "bad-task", String(body.taskId === undefined ? "" : body.taskId).slice(0, 120))
+    return
+  }
+  const recordRes = readRecord(BOARD_TASKS_DIR, taskId)
+  if (recordRes.error === "not-found") {
+    sendError(res, 404, "record-not-found", taskId)
+    return
+  }
+  if (recordRes.error === "bad-id") {
+    sendError(res, 400, "bad-task", taskId)
+    return
+  }
+  if (recordRes.error) {
+    sendError(res, 500, "record-unreadable", recordRes.error)
+    return
+  }
+  const existing = recordRes.record
+
+  const session = typeof body.session === "string" ? body.session.trim() : ""
+  if (!session || !SESSION_ID_RE.test(session)) {
+    sendError(res, 400, "bad-session", session.slice(0, 80))
+    return
+  }
+  if (session !== existing.leadSessionId) {
+    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}`)
+    return
+  }
+
+  if (body.expectRev !== undefined && body.expectRev !== null) {
+    if (!Number.isInteger(body.expectRev)) {
+      sendError(res, 400, "bad-arg", "expectRev must be an integer")
+      return
+    }
+    if (body.expectRev !== existing.rev) {
+      sendError(res, 409, "rev-conflict", `expected ${body.expectRev}, found ${existing.rev}`)
+      return
+    }
+  }
+
+  const title = typeof body.title === "string" ? body.title.trim() : ""
+  if (!title || title.length > 200) {
+    sendError(res, 400, "bad-title", "title must be 1..200 characters")
+    return
+  }
+  let label = title
+  if (body.label !== undefined) {
+    label = typeof body.label === "string" ? body.label.trim() : ""
+    if (!label || label.length > 120) {
+      sendError(res, 400, "bad-label", "label must be 1..120 characters")
+      return
+    }
+  } else if (label.length > 120) {
+    sendError(res, 400, "bad-label", "default label (title) exceeds 120 characters")
+    return
+  }
+  let project
+  if (body.project !== undefined) {
+    project = typeof body.project === "string" ? body.project.trim() : ""
+    if (!project || project.length > 80) {
+      sendError(res, 400, "bad-project", "project must be 1..80 characters")
+      return
+    }
+  }
+  const agent = body.agent === undefined ? "分档开发主代理" : (typeof body.agent === "string" ? body.agent.trim() : "")
+  if (!agent || !AGENTS.has(agent)) {
+    sendError(res, 400, "bad-agent", "只允许：" + [...AGENTS].join(" / "))
+    return
+  }
+
+  let dir = ""
+  if (body.directory !== undefined && body.directory !== null) {
+    if (typeof body.directory !== "string") {
+      sendError(res, 400, "bad-dir", "directory must be a string")
+      return
+    }
+    dir = body.directory.trim()
+  }
+  if (!dir) dir = join(TASKS_ROOT, taskId)
+  if (!isAbsolute(dir)) {
+    sendError(res, 400, "bad-dir", "directory must be an absolute path")
+    return
+  }
+  dir = resolve(dir)
+  let dirOk = false
+  try {
+    dirOk = statSync(dir).isDirectory()
+  } catch {}
+  if (!dirOk) {
+    sendError(res, 400, "bad-dir", dir)
+    return
+  }
+
+  const workerFields = {
+    label,
+    ...(project !== undefined ? { project } : {}),
+    directory: dir
+  }
+  const pending = pendingWorkerCandidate(existing, workerFields)
+  if (pending.errors.length) {
+    sendError(res, 400, "invalid-record", pending.errors.map((e) => `${e.field}: ${e.message}`).join("; "))
+    return
+  }
+
+  const sess = await createSession(dir, title, agent, {
+    opencode: "opencode",
+    runCli: serviceRunCli,
+    getEndpoint: hostEndpoint
+  })
+  if (!sess || !sess.sessionId || sess.error) {
+    const reason = sess
+      ? `${sess.error || "create-failed"}: ${sess.detail || "session creation failed"}`
+      : "create-failed: session creation failed"
+    sendError(res, 502, "session-create-failed", `directory=${dir}; ${reason}`)
+    return
+  }
+  const sid = String(sess.sessionId)
+  if (!SESSION_ID_RE.test(sid)) {
+    sendError(res, 502, "session-create-failed", `directory=${dir}; invalid session id: ${sid.slice(0, 80)}`)
+    return
+  }
+  if (isDuplicateWorker(existing, sid)) {
+    sendError(
+      res,
+      409,
+      "duplicate-session",
+      `sessionId=${sid}; directory=${dir}; 该会话已存在于本任务`,
+      { sessionId: sid, directory: dir }
+    )
+    return
+  }
+
+  const worker = { sessionId: sid, ...workerFields }
+  const built = appendWorkerCandidate(existing, worker)
+  if (built.errors.length) {
+    sendError(
+      res,
+      400,
+      "invalid-record",
+      built.errors.map((e) => `${e.field}: ${e.message}`).join("; ") + `; sessionId=${sid}; directory=${dir}`,
+      { sessionId: sid, directory: dir }
+    )
+    return
+  }
+  let written = null
+  try {
+    written = writeRecordAtomic(BOARD_TASKS_DIR, BOARD_BACKUP_DIR, built.candidate, { expectRev: existing.rev })
+  } catch (error) {
+    const code = error && error.code ? String(error.code) : "write-failed"
+    const detail = `sessionId=${sid}; directory=${dir}; ${(error && (error.detail || error.message)) || error}`
+    sendError(res, code === "rev-conflict" ? 409 : 500, code, detail, { sessionId: sid, directory: dir })
+    return
+  }
+
+  log(`task-worker ok task=${taskId} session=${sid} rev=${written.record.rev}`)
+  sendJson(res, 201, {
+    ok: true,
+    sessionId: sid,
+    worker,
+    record: { rev: written.record.rev, updatedAt: written.record.updatedAt }
+  })
+}
+
 /* ---------------- deprecated write endpoints ---------------- */
-// Phase 2：旧写入口（名册保存、巡检日程、建会话、发文件、归档任务、注册项目）全部停用，
-// 只保留读路径（/board、/states、/health）与 SSE/CLI 校准。任何写请求返回 410，不落盘。
+// Phase 2：旧写入口（名册保存、巡检日程、建会话、发文件、归档任务、注册项目）全部停用。
+// 现役写入口只有受控 POST /task-worker（leadSessionId+expectRev 校验，写薄记录）；其余读路径 /board、/states、/health；
+// 以下旧路径即使收到写请求也返回 410，不落盘。
 const DEPRECATED_ENDPOINTS = {
   "/tasks/save": "taskhub record-set（负责人经薄记录写入）",
   "/schedules": "已取消定时巡检；由负责人/协调会话按需处理",
-  "/createSession": "taskhub task-create 或宿主 startSession",
+  "/createSession": "POST /task-worker（面板新会话）或 taskhub task-create / 宿主 startSession",
   "/sendFile": "会话内直接发送消息",
   "/archiveTask": "不删任务目录（只读保留）",
   "/registerProject": "taskhub task-create / OpenChamber 项目设置"
@@ -379,7 +672,22 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // Phase 2：以下旧写入口全部停用（返回 410，不落盘），只保留 /board、/states、/health 只读投影。
+  // 受控写入入口：面板「新会话」按钮（仅 leadSessionId 可写，校验 expectRev，不写旧名册/旧文档）。
+  if (url.pathname === "/task-worker") {
+    if (req.method !== "POST") {
+      sendError(res, 405, "method-not-allowed", "POST /task-worker required")
+      return
+    }
+    try {
+      await handleTaskWorker(req, res)
+    } catch (error) {
+      log(`task-worker failed ${String((error && error.stack) || error).slice(0, 800)}`)
+      if (!res.headersSent) sendError(res, 500, "task-worker-failed", String((error && error.message) || error))
+    }
+    return
+  }
+
+  // Phase 2：以下旧写入口全部停用（返回 410，不落盘）；现役读投影为 /board、/states、/health，写仅受控 POST /task-worker。
   if (Object.prototype.hasOwnProperty.call(DEPRECATED_ENDPOINTS, url.pathname)) {
     deprecatedResponse(res, url.pathname)
     return
