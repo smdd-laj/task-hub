@@ -1989,7 +1989,7 @@ ${GUEST_UI_LOOK_CSS}`;
       creating: "Creating",
       cancel: "Cancel",
       noDirectory: "This group has no absolute path to create in",
-      leadOnly: "Only the lead session can create sessions",
+      leadOnly: "Only the lead session or board operator can create sessions",
       sessionCreated: "Session created",
       orphanSession: "Session created but not saved to the record \u2014 copy the id and repair with record-set",
       copyId: "Copy id",
@@ -2009,7 +2009,7 @@ ${GUEST_UI_LOOK_CSS}`;
       linksSaved: "Links saved",
       linkEmpty: "No links yet",
       linkInvalid: "Each link needs a label (1..80 chars) and an http(s):// or single-/ URL (max 1000)",
-      leadOnlyLinks: "Only the lead session can edit links",
+      leadOnlyLinks: "Only the lead session or board operator can edit links",
       tabDetail: "Details",
       tabGraph: "Exec graph",
       graphOnlyRunning: "Running only",
@@ -2084,7 +2084,7 @@ ${GUEST_UI_LOOK_CSS}`;
       creating: "\u521B\u5EFA\u4E2D",
       cancel: "\u53D6\u6D88",
       noDirectory: "\u8FD9\u4E00\u7EC4\u62FF\u4E0D\u5230\u7EDD\u5BF9\u8DEF\u5F84\uFF0C\u4E0D\u80FD\u5EFA\u4F1A\u8BDD",
-      leadOnly: "\u4EC5\u8D1F\u8D23\u4EBA\u4F1A\u8BDD\u53EF\u65B0\u5EFA",
+      leadOnly: "\u4EC5\u8D1F\u8D23\u4EBA\u6216\u770B\u677F\u7BA1\u5BB6\u53EF\u65B0\u5EFA",
       sessionCreated: "\u5DF2\u5EFA\u4F1A\u8BDD",
       orphanSession: "\u4F1A\u8BDD\u5DF2\u5EFA\u4F46\u8BB0\u5F55\u672A\u5199\uFF0C\u8BF7\u590D\u5236 id \u540E\u7528 record-set \u8865\u6551",
       copyId: "\u590D\u5236 id",
@@ -2104,7 +2104,7 @@ ${GUEST_UI_LOOK_CSS}`;
       linksSaved: "\u94FE\u63A5\u5DF2\u4FDD\u5B58",
       linkEmpty: "\u8FD8\u6CA1\u6709\u94FE\u63A5",
       linkInvalid: "\u6BCF\u6761\u94FE\u63A5\u9700\u8981 1..80 \u5B57\u6587\u6848\u548C http(s):// \u6216\u5355 / \u94FE\u63A5\u5730\u5740\uFF08\u22641000\uFF09",
-      leadOnlyLinks: "\u4EC5\u8D1F\u8D23\u4EBA\u4F1A\u8BDD\u53EF\u7BA1\u7406\u94FE\u63A5",
+      leadOnlyLinks: "\u4EC5\u8D1F\u8D23\u4EBA\u6216\u770B\u677F\u7BA1\u5BB6\u53EF\u7BA1\u7406\u94FE\u63A5",
       tabDetail: "\u8BE6\u60C5",
       tabGraph: "\u6267\u884C\u56FE",
       graphOnlyRunning: "\u4EC5\u6267\u884C\u4E2D",
@@ -2141,6 +2141,7 @@ ${GUEST_UI_LOOK_CSS}`;
     service: /* @__PURE__ */ new Map(),
     since: /* @__PURE__ */ new Map(),
     pending: /* @__PURE__ */ new Map(),
+    operators: /* @__PURE__ */ new Set(),
     stateNodes: [],
     groupNodes: [],
     expanded: /* @__PURE__ */ new Set(),
@@ -2272,6 +2273,9 @@ ${GUEST_UI_LOOK_CSS}`;
           updatedAt: Number(item && item.updatedAt) || 0
         });
       }
+      S.operators = new Set(
+        Array.isArray(runtime.operators) ? runtime.operators.filter((id) => typeof id === "string") : []
+      );
       S.loadError = "";
     } catch (error) {
       S.loadError = String(error && error.message || error || "ERR");
@@ -3011,7 +3015,7 @@ ${GUEST_UI_LOOK_CSS}`;
       toast(t("noDirectory"), "error");
       return;
     }
-    if (!S.me || S.me !== task.coordinator) {
+    if (!S.me || !canManageTask(task)) {
       toast(t("leadOnly"), "error");
       return;
     }
@@ -3118,13 +3122,13 @@ ${GUEST_UI_LOOK_CSS}`;
       renderDetail();
     };
     const dir = groupDirectory(list);
-    const lead = Boolean(S.me) && S.me === task.coordinator;
-    const canCreate = Boolean(dir) && lead;
+    const canManage = canManageTask(task);
+    const canCreate = Boolean(dir) && canManage;
     const add = document.createElement("button");
     add.type = "button";
     add.className = "btn accent group-add";
     add.textContent = "+";
-    add.title = !dir ? t("noDirectory") : !lead ? t("leadOnly") : t("newSession");
+    add.title = !dir ? t("noDirectory") : !canManage ? t("leadOnly") : t("newSession");
     add.setAttribute("aria-label", add.title);
     add.disabled = !canCreate;
     add.onclick = (event) => {
@@ -3172,12 +3176,18 @@ ${GUEST_UI_LOOK_CSS}`;
   function isLeadOf(task) {
     return Boolean(S.me) && S.me === task.coordinator;
   }
+  function isOperator() {
+    return Boolean(S.me) && S.operators instanceof Set && S.operators.has(S.me);
+  }
+  function canManageTask(task) {
+    return isLeadOf(task) || isOperator();
+  }
   function validLinkHref(href) {
     const value = String(href || "");
     return /^https?:\/\//i.test(value) || value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\");
   }
   function startLinksEdit(task) {
-    if (!isLeadOf(task)) {
+    if (!canManageTask(task)) {
       toast(t("leadOnlyLinks"), "error");
       return;
     }
@@ -3259,7 +3269,7 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   async function submitLinks(task) {
     if (S.linksBusy) return;
-    if (!isLeadOf(task)) {
+    if (!canManageTask(task)) {
       toast(t("leadOnlyLinks"), "error");
       return;
     }
@@ -3753,8 +3763,8 @@ ${GUEST_UI_LOOK_CSS}`;
         box.appendChild(grid);
       }
     }
-    const lead = isLeadOf(task);
-    if (task.links.length || lead) {
+    const canManage = canManageTask(task);
+    if (task.links.length || canManage) {
       const section = document.createElement("section");
       section.className = "task-links";
       const head2 = document.createElement("div");
@@ -3765,8 +3775,8 @@ ${GUEST_UI_LOOK_CSS}`;
       head2.appendChild(heading);
       if (S.linksEditFor !== task.id) {
         const manage = button2(t("manageLinks"), "accent", () => startLinksEdit(task));
-        manage.disabled = !lead;
-        if (!lead) {
+        manage.disabled = !canManage;
+        if (!canManage) {
           manage.title = t("leadOnlyLinks");
           manage.setAttribute("aria-disabled", "true");
         }

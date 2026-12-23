@@ -45,7 +45,7 @@ const DICT = {
     newSessionLabel: "Display name (optional)", newSessionAgent: "Agent",
     creating: "Creating", cancel: "Cancel",
     noDirectory: "This group has no absolute path to create in",
-    leadOnly: "Only the lead session can create sessions",
+    leadOnly: "Only the lead session or board operator can create sessions",
     sessionCreated: "Session created",
     orphanSession: "Session created but not saved to the record — copy the id and repair with record-set",
     copyId: "Copy id",
@@ -56,7 +56,7 @@ const DICT = {
     removeLink: "Remove", save: "Save", saving: "Saving", linksSaved: "Links saved",
     linkEmpty: "No links yet",
     linkInvalid: "Each link needs a label (1..80 chars) and an http(s):// or single-/ URL (max 1000)",
-    leadOnlyLinks: "Only the lead session can edit links",
+    leadOnlyLinks: "Only the lead session or board operator can edit links",
     tabDetail: "Details", tabGraph: "Exec graph",
     graphOnlyRunning: "Running only", graphShowHistory: "Show history sessions",
     graphCount: (running, waiting) => `${running} running \u00b7 ${waiting} waiting`,
@@ -91,7 +91,7 @@ const DICT = {
     newSessionLabel: "显示名（可选，缺省同标题）", newSessionAgent: "代理",
     creating: "创建中", cancel: "取消",
     noDirectory: "这一组拿不到绝对路径，不能建会话",
-    leadOnly: "仅负责人会话可新建",
+    leadOnly: "仅负责人或看板管家可新建",
     sessionCreated: "已建会话",
     orphanSession: "会话已建但记录未写，请复制 id 后用 record-set 补救",
     copyId: "复制 id",
@@ -102,7 +102,7 @@ const DICT = {
     removeLink: "删除", save: "保存", saving: "保存中", linksSaved: "链接已保存",
     linkEmpty: "还没有链接",
     linkInvalid: "每条链接需要 1..80 字文案和 http(s):// 或单 / 链接地址（≤1000）",
-    leadOnlyLinks: "仅负责人会话可管理链接",
+    leadOnlyLinks: "仅负责人或看板管家可管理链接",
     tabDetail: "详情", tabGraph: "执行图",
     graphOnlyRunning: "仅执行中", graphShowHistory: "显示历史会话",
     graphCount: (running, waiting) => `${running} 执行中 \u00b7 ${waiting} 等待`,
@@ -120,7 +120,7 @@ const S = {
   selected: null, query: "", sort: "manual", phase: "active",
   me: "", loc: "en",
   live: new Map(), busy: new Set(), service: new Map(), since: new Map(),
-  pending: new Map(),
+  pending: new Map(), operators: new Set(),
   stateNodes: [], groupNodes: [],
   expanded: new Set(),
   legacy: [], legacyOpen: false, errors: [], loadError: "", loading: false,
@@ -239,6 +239,9 @@ async function loadBoard(refresh) {
         updatedAt: Number(item && item.updatedAt) || 0
       })
     }
+    S.operators = new Set(
+      Array.isArray(runtime.operators) ? runtime.operators.filter((id) => typeof id === "string") : []
+    )
     S.loadError = ""
   } catch (error) {
     S.loadError = String((error && error.message) || error || "ERR")
@@ -1055,7 +1058,7 @@ async function submitNewSession(task, key, list, dir) {
     toast(t("noDirectory"), "error")
     return
   }
-  if (!S.me || S.me !== task.coordinator) {
+  if (!S.me || !canManageTask(task)) {
     toast(t("leadOnly"), "error")
     return
   }
@@ -1168,13 +1171,13 @@ function groupHeader(task, key, list, hasCoord) {
   }
 
   const dir = groupDirectory(list)
-  const lead = Boolean(S.me) && S.me === task.coordinator
-  const canCreate = Boolean(dir) && lead
+  const canManage = canManageTask(task)
+  const canCreate = Boolean(dir) && canManage
   const add = document.createElement("button")
   add.type = "button"
   add.className = "btn accent group-add"
   add.textContent = "+"
-  add.title = !dir ? t("noDirectory") : !lead ? t("leadOnly") : t("newSession")
+  add.title = !dir ? t("noDirectory") : !canManage ? t("leadOnly") : t("newSession")
   add.setAttribute("aria-label", add.title)
   add.disabled = !canCreate
   add.onclick = (event) => {
@@ -1225,13 +1228,23 @@ function isLeadOf(task) {
   return Boolean(S.me) && S.me === task.coordinator
 }
 
+/** 当前会话是否在看板管家白名单（来自 /board runtime.operators）。 */
+function isOperator() {
+  return Boolean(S.me) && S.operators instanceof Set && S.operators.has(S.me)
+}
+
+/** 可管理任务（新会话/链接）：本任务负责人或看板管家。 */
+function canManageTask(task) {
+  return isLeadOf(task) || isOperator()
+}
+
 function validLinkHref(href) {
   const value = String(href || "")
   return /^https?:\/\//i.test(value) || (value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\"))
 }
 
 function startLinksEdit(task) {
-  if (!isLeadOf(task)) {
+  if (!canManageTask(task)) {
     toast(t("leadOnlyLinks"), "error")
     return
   }
@@ -1316,7 +1329,7 @@ function linksEditor(task) {
 
 async function submitLinks(task) {
   if (S.linksBusy) return
-  if (!isLeadOf(task)) {
+  if (!canManageTask(task)) {
     toast(t("leadOnlyLinks"), "error")
     return
   }
@@ -1852,8 +1865,8 @@ function renderDetail() {
     }
   }
 
-  const lead = isLeadOf(task)
-  if (task.links.length || lead) {
+  const canManage = canManageTask(task)
+  if (task.links.length || canManage) {
     const section = document.createElement("section")
     section.className = "task-links"
     const head = document.createElement("div")
@@ -1863,10 +1876,10 @@ function renderDetail() {
     heading.textContent = t("links")
     head.appendChild(heading)
     if (S.linksEditFor !== task.id) {
-      // 修复(2026-12-23)：非负责人也显示「管理链接」占位按钮（禁用 + 提示仅负责人可管理），不再完全隐藏。
+      // 负责人或看板管家可用；其他人显示禁用占位按钮 + 提示。
       const manage = button(t("manageLinks"), "accent", () => startLinksEdit(task))
-      manage.disabled = !lead
-      if (!lead) {
+      manage.disabled = !canManage
+      if (!canManage) {
         manage.title = t("leadOnlyLinks")
         manage.setAttribute("aria-disabled", "true")
       }

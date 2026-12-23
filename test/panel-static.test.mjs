@@ -165,7 +165,7 @@ test("panel restores lead-only new session UI via POST /task-worker without role
   for (const marker of ["/task-worker", "newSessionEditor", "submitNewSession", "service-request", "isGuestRequestPath"]) {
     assert.ok(main.includes(marker), "main.js should contain new-session marker " + marker)
   }
-  for (const text of ["新会话", "仅负责人会话可新建", "会话已建但记录未写", "创建中", "取消"]) {
+  for (const text of ["新会话", "仅负责人或看板管家可新建", "会话已建但记录未写", "创建中", "取消"]) {
     assert.ok(src.includes(text), "src.js should contain new-session wording " + text)
   }
   assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false, "src.js must not restore role/initial-message UI")
@@ -237,13 +237,20 @@ test("panel adds lead-only link management via POST /task-links", () => {
     "linksSaved",
     "expectRev: task.rev",
     "task-links-editor",
-    "manage.disabled = !lead",
+    "manage.disabled = !canManage",
     "manage.title = t(\"leadOnlyLinks\")",
-    "S.linksEditFor !== task.id"
+    "S.linksEditFor !== task.id",
+    "canManageTask(task)",
+    "function isOperator",
+    "function canManageTask",
+    "runtime.operators",
+    "S.operators",
+    "仅负责人或看板管家可管理链接",
+    "仅负责人或看板管家可新建"
   ]) {
     assert.ok(src.includes(marker), "src.js should contain link management marker " + marker)
   }
-  for (const text of ["管理链接", "添加链接", "保存", "保存中", "链接已保存", "仅负责人会话可管理链接"]) {
+  for (const text of ["管理链接", "添加链接", "保存", "保存中", "链接已保存", "仅负责人或看板管家可管理链接"]) {
     assert.ok(src.includes(text), "src.js should contain link management wording " + text)
   }
   assert.ok(main.includes("/task-links"), "main.js should call /task-links")
@@ -339,6 +346,13 @@ test("panel renders task graph tab with read-only /task-graph data and prototype
   assert.ok(src.includes("stateOf({ sessionId: node.sessionId })"), "graph status must reuse stateOf")
   assert.equal(src.includes("workerHistory"), false, "worker groups must not be hidden by 24h history rule")
   assert.ok(src.includes("hiddenCounts"), "collapsed groups must surface hidden active counts")
+  // 看板管家（operator）：解析 runtime.operators、canManageTask 守卫、按钮禁用提示
+  assert.ok(src.includes("runtime.operators"), "loadBoard should read runtime.operators")
+  assert.ok(src.includes("S.operators instanceof Set"), "isOperator should check S.operators")
+  assert.equal(src.includes("if (!isLeadOf(task))"), false, "links guards must use canManageTask")
+  assert.equal(src.includes("S.me !== task.coordinator"), false, "new-session guard must use canManageTask")
+  assert.ok((src.match(/canManageTask\(task\)/g) || []).length >= 5, "canManageTask used by buttons and guards")
+  assert.ok(main.includes("runtime.operators"), "main.js should parse runtime.operators")
 })
 
 test("panel renders task links as standalone rows with task-link classes", () => {
