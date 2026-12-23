@@ -415,3 +415,45 @@ test("worker-add record write failure keeps old record and reports sessionId + w
   assert.equal(fs.readFileSync(fx.recordPath, "utf8"), fx.recordText)
   assert.equal(fs.readFileSync(fx.boardBackup, "utf8"), "not-a-dir\n")
 })
+
+test("worker-add allows board operator (whitelist) to append worker; strangers still rejected", async (t) => {
+  const fx = await setup(t, {
+    handler: () => ({ body: { data: { id: "ses_opWorker01" } } })
+  })
+  fs.writeFileSync(
+    path.join(fx.taskHub, "operators.json"),
+    JSON.stringify(
+      { version: 1, operators: [{ sessionId: "ses_opW", label: "看板管家", addedAt: 1700000000000 }] },
+      null,
+      2
+    ) + "\n"
+  )
+
+  const stranger = await runCliAsync(
+    fx.home,
+    ["worker-add", "--task", "task-wk1", "--session", "ses_stranger", "--repo", "demo", "--branch", "feature/w1-bad"],
+    fx.env
+  )
+  assert.notEqual(stranger.status, 0)
+  assert.equal(stranger.json.error, "lead-mismatch")
+  assert.ok(stranger.json.detail.includes("看板管家"), stranger.json.detail)
+  assert.equal(fx.fake.hits, 0)
+  assert.equal(fs.existsSync(fx.wtPath("w1-bad")), false)
+  assert.equal(fs.readFileSync(fx.recordPath, "utf8"), fx.recordText)
+
+  const res = await runCliAsync(
+    fx.home,
+    ["worker-add", "--task", "task-wk1", "--session", "ses_opW", "--repo", "demo", "--branch", "feature/w1-op"],
+    fx.env
+  )
+  assert.equal(res.status, 0, res.stdout + res.stderr)
+  assert.equal(res.json.by, "operator")
+  assert.equal(res.json.record.rev, 2)
+  assert.equal(res.json.worker.sessionId, "ses_opWorker01")
+  const record = JSON.parse(fs.readFileSync(fx.recordPath, "utf8"))
+  assert.equal(record.leadSessionId, "ses_leadW")
+  assert.equal(record.rev, 2)
+  assert.equal(record.workers.length, 2)
+  assert.equal(record.workers[1].sessionId, "ses_opWorker01")
+  assert.equal(fs.readFileSync(path.join(fx.boardBackup, "task-wk1.bak"), "utf8"), fx.recordText)
+})
