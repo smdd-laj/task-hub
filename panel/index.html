@@ -122,31 +122,6 @@
   .tag { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--soft); color: var(--hint); flex: 0 0 auto; }
   .tag.bad { color: var(--error-text, #c0392b); }
   .tag.coord { background: var(--accent); color: var(--accent-fg); }
-  .tree { margin: 8px 0; }
-  .tree-fold {
-    width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 6px;
-    padding: 6px 8px; margin: 4px 0 2px; border: 1px solid var(--line); border-radius: 8px;
-    background: var(--soft); color: inherit; font: inherit; text-align: start; cursor: pointer;
-  }
-  .tree-fold.sub { background: transparent; }
-  .tree-fold.long { border-style: dashed; }
-  .tree-fold .state { margin-inline-start: auto; }
-  .tree-line { display: flex; align-items: center; gap: 4px; }
-  .tree-line > .tree-fold { flex: 1; min-width: 0; width: auto; }
-  .tree-line > .group-add { margin-inline-start: 2px; }
-  .tree-line.repo {
-    border: 1px solid var(--line); border-radius: 8px; background: var(--soft);
-    padding: 6px 8px; margin: 4px 0 2px; gap: 6px;
-  }
-  .tree-line.repo > .tree-fold { border: 0; background: transparent; margin: 0; padding: 0; }
-  .tree-line.repo > .repo-exec { margin-inline-start: auto; }
-  .tree-body { padding-inline-start: 14px; }
-  .tree-slot { margin: 6px 0; }
-  .tree-slot-name { font-weight: 650; }
-  .tree-kind { color: var(--hint); font-size: 11px; font-weight: 500; margin-inline-start: 6px; }
-  .tree-note, .tree-empty { color: var(--hint); font-size: 12px; margin-top: 2px; }
-  /* 修复(2026-12-11)：创建记录型 note 收进行尾，悬停看原文，不再常驻一行。 */
-  .tree-note-mark { color: var(--hint); font-size: 11px; margin-inline-start: 6px; cursor: help; }
   .qmark {
     flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%;
     border: 1px solid var(--line); color: var(--hint); font-size: 11px;

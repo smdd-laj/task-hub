@@ -1,6 +1,6 @@
 /**
  * 面板纯逻辑（浏览器打包与 node --test 共用，无 DOM/SDK 依赖）：
- * 成员占位、按成员过滤会话快照、legacy 去重。
+ * 成员占位、按成员过滤会话快照、执行图树过滤。
  */
 
 /** 为 tasks 成员里缺少会话快照的会话补一条 unknown 占位，避免新 lead 未进 listSessions 时显示「会话不存在」。 */
@@ -69,12 +69,6 @@ export function mergeSessionSnapshots(target, sessions, projectDirectory) {
     })
   }
   return target
-}
-
-/** 历史任务仅保留未迁移的（已在薄记录里的 id 不重复出现在历史折叠里）。 */
-export function filterLegacy(legacy, recordIds) {
-  const ids = recordIds instanceof Set ? recordIds : new Set(recordIds || [])
-  return (Array.isArray(legacy) ? legacy : []).filter((row) => row && typeof row.id === "string" && !ids.has(row.id))
 }
 
 /**

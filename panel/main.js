@@ -1821,10 +1821,6 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     return target;
   }
-  function filterLegacy(legacy, recordIds) {
-    const ids = recordIds instanceof Set ? recordIds : new Set(recordIds || []);
-    return (Array.isArray(legacy) ? legacy : []).filter((row) => row && typeof row.id === "string" && !ids.has(row.id));
-  }
   function buildLiveMap(projectSnapshots, memberIds, tasks) {
     const combined = [];
     for (const snap of projectSnapshots || []) {
@@ -1978,8 +1974,6 @@ ${GUEST_UI_LOOK_CSS}`;
       acceptance: "Acceptance",
       constraints: "Constraints",
       links: "Links",
-      legacy: "History",
-      legacyEmpty: "No history",
       errors: "Errors",
       noPeers: "No session yet",
       newSession: "New session",
@@ -2073,8 +2067,6 @@ ${GUEST_UI_LOOK_CSS}`;
       acceptance: "\u9A8C\u6536",
       constraints: "\u7EA6\u675F",
       links: "\u94FE\u63A5",
-      legacy: "\u5386\u53F2\u4EFB\u52A1",
-      legacyEmpty: "\u6CA1\u6709\u5386\u53F2\u4EFB\u52A1",
       errors: "\u9519\u8BEF",
       noPeers: "\u8FD8\u6CA1\u6709\u534F\u4F5C\u65B9",
       newSession: "\u65B0\u4F1A\u8BDD",
@@ -2145,8 +2137,6 @@ ${GUEST_UI_LOOK_CSS}`;
     stateNodes: [],
     groupNodes: [],
     expanded: /* @__PURE__ */ new Set(),
-    legacy: [],
-    legacyOpen: false,
     errors: [],
     loadError: "",
     loading: false,
@@ -2250,7 +2240,6 @@ ${GUEST_UI_LOOK_CSS}`;
       const tasks = records.map(taskOfRecord);
       S.ids = tasks.map((task) => task.id);
       S.tasks = new Map(tasks.map((task) => [task.id, task]));
-      S.legacy = filterLegacy(data.legacy, new Set(S.ids));
       S.errors = Array.isArray(data.errors) ? data.errors : [];
       S.boardAt = Number(data.generatedAt) || Date.now();
       const runtime = data.runtime && typeof data.runtime === "object" ? data.runtime : {};
@@ -2607,49 +2596,6 @@ ${GUEST_UI_LOOK_CSS}`;
     };
     document.addEventListener("keydown", onKey);
   }
-  function renderLegacyList(box) {
-    if (!S.legacy.length) return;
-    const wrap = document.createElement("div");
-    wrap.className = "tree";
-    const fold = document.createElement("button");
-    fold.type = "button";
-    fold.className = "tree-fold";
-    const caret = document.createElement("span");
-    caret.className = "caret";
-    caret.textContent = S.legacyOpen ? "\u25BE" : "\u25B8";
-    const name = document.createElement("span");
-    name.className = "group-name";
-    name.textContent = t("legacy") + " (" + S.legacy.length + ")";
-    fold.append(caret, name);
-    fold.onclick = () => {
-      S.legacyOpen = !S.legacyOpen;
-      renderList();
-    };
-    wrap.appendChild(fold);
-    if (S.legacyOpen) {
-      const body = document.createElement("div");
-      body.className = "tree-body";
-      for (const row of S.legacy) {
-        const line = document.createElement("div");
-        line.className = "row";
-        line.style.cursor = "default";
-        line.style.marginBottom = "4px";
-        const info = document.createElement("span");
-        info.className = "row-info";
-        const title = document.createElement("span");
-        title.className = "row-name";
-        title.textContent = row.title || row.id;
-        const sub = document.createElement("span");
-        sub.className = "row-sub";
-        sub.textContent = ((row.status || "") + " \xB7 " + row.id).trim();
-        info.append(title, sub);
-        line.appendChild(info);
-        body.appendChild(line);
-      }
-      wrap.appendChild(body);
-    }
-    box.appendChild(wrap);
-  }
   function renderList() {
     const box = el2("list");
     if (!box) return;
@@ -2661,7 +2607,6 @@ ${GUEST_UI_LOOK_CSS}`;
       empty.className = "empty";
       empty.textContent = S.query ? t("noMatch") : t("phaseEmpty");
       box.appendChild(empty);
-      renderLegacyList(box);
       box.scrollTop = scroll;
       return;
     }
@@ -2781,7 +2726,6 @@ ${GUEST_UI_LOOK_CSS}`;
       };
       box.appendChild(item);
     }
-    renderLegacyList(box);
     box.scrollTop = scroll;
   }
   function memberRow(task, member) {

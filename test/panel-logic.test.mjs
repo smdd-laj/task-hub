@@ -5,8 +5,7 @@ import {
   collectMemberIds,
   relevantSessions,
   mergeSessionSnapshots,
-  buildLiveMap,
-  filterLegacy
+  buildLiveMap
 } from "../panel/logic.mjs"
 
 test("ensureLivePlaceholders adds unknown placeholder for missing members only", () => {
@@ -95,16 +94,4 @@ test("buildLiveMap rebuilds from empty map: drops stale sessions, keeps cross-pr
     directory: "D:\\work\\w",
     parentId: null
   })
-})
-
-test("filterLegacy hides ids already present in board records", () => {
-  const legacy = [
-    { id: "task-rcesyd", title: "已迁移", status: "active", goal: "g" },
-    { id: "task-old1", title: "旧一", status: "dropped", goal: "g" },
-    { id: "task-yszmld", title: "已迁移2", status: "active", goal: "g" }
-  ]
-  const out = filterLegacy(legacy, new Set(["task-rcesyd", "task-yszmld"]))
-  assert.deepEqual(out.map((r) => r.id), ["task-old1"])
-  assert.deepEqual(filterLegacy(null, new Set()), [])
-  assert.deepEqual(filterLegacy([{ title: "no-id" }], new Set()), [])
 })

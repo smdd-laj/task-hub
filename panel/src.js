@@ -6,7 +6,6 @@ import {
   relevantSessions,
   mergeSessionSnapshots,
   buildLiveMap,
-  filterLegacy,
   graphStatusFromState,
   filterGraphTree,
   flattenGraphTree,
@@ -39,7 +38,7 @@ const DICT = {
     phaseEmpty: "Nothing on this tab",
     statusBlocked: "Blocked",
     goal: "Goal", acceptance: "Acceptance", constraints: "Constraints", links: "Links",
-    legacy: "History", legacyEmpty: "No history", errors: "Errors",
+    errors: "Errors",
     noPeers: "No session yet",
     newSession: "New session", newSessionTitle: "Session title",
     newSessionLabel: "Display name (optional)", newSessionAgent: "Agent",
@@ -85,7 +84,7 @@ const DICT = {
     phaseEmpty: "这个页签里还没有任务",
     statusBlocked: "阻塞",
     goal: "目标", acceptance: "验收", constraints: "约束", links: "链接",
-    legacy: "历史任务", legacyEmpty: "没有历史任务", errors: "错误",
+    errors: "错误",
     noPeers: "还没有协作方",
     newSession: "新会话", newSessionTitle: "会话标题",
     newSessionLabel: "显示名（可选，缺省同标题）", newSessionAgent: "代理",
@@ -123,7 +122,7 @@ const S = {
   pending: new Map(), operators: new Set(),
   stateNodes: [], groupNodes: [],
   expanded: new Set(),
-  legacy: [], legacyOpen: false, errors: [], loadError: "", loading: false,
+  errors: [], loadError: "", loading: false,
   boardAt: 0, reloadTimer: 0, fallbackTimer: 0, ticker: 0,
   newFor: "", newTitle: "", newLabel: "", newAgent: "分档开发主代理",
   newBusy: false, newError: "", newCreated: null,
@@ -216,7 +215,6 @@ async function loadBoard(refresh) {
     const tasks = records.map(taskOfRecord)
     S.ids = tasks.map((task) => task.id)
     S.tasks = new Map(tasks.map((task) => [task.id, task]))
-    S.legacy = filterLegacy(data.legacy, new Set(S.ids))
     S.errors = Array.isArray(data.errors) ? data.errors : []
     S.boardAt = Number(data.generatedAt) || Date.now()
     const runtime = data.runtime && typeof data.runtime === "object" ? data.runtime : {}
@@ -623,50 +621,6 @@ function openActivePanel(task, members) {
 
 /* ---------------- render ---------------- */
 
-function renderLegacyList(box) {
-  if (!S.legacy.length) return
-  const wrap = document.createElement("div")
-  wrap.className = "tree"
-  const fold = document.createElement("button")
-  fold.type = "button"
-  fold.className = "tree-fold"
-  const caret = document.createElement("span")
-  caret.className = "caret"
-  caret.textContent = S.legacyOpen ? "\u25be" : "\u25b8"
-  const name = document.createElement("span")
-  name.className = "group-name"
-  name.textContent = t("legacy") + " (" + S.legacy.length + ")"
-  fold.append(caret, name)
-  fold.onclick = () => {
-    S.legacyOpen = !S.legacyOpen
-    renderList()
-  }
-  wrap.appendChild(fold)
-  if (S.legacyOpen) {
-    const body = document.createElement("div")
-    body.className = "tree-body"
-    for (const row of S.legacy) {
-      const line = document.createElement("div")
-      line.className = "row"
-      line.style.cursor = "default"
-      line.style.marginBottom = "4px"
-      const info = document.createElement("span")
-      info.className = "row-info"
-      const title = document.createElement("span")
-      title.className = "row-name"
-      title.textContent = row.title || row.id
-      const sub = document.createElement("span")
-      sub.className = "row-sub"
-      sub.textContent = ((row.status || "") + " \u00b7 " + row.id).trim()
-      info.append(title, sub)
-      line.appendChild(info)
-      body.appendChild(line)
-    }
-    wrap.appendChild(body)
-  }
-  box.appendChild(wrap)
-}
-
 function renderList() {
   const box = el("list")
   if (!box) return
@@ -678,7 +632,6 @@ function renderList() {
     empty.className = "empty"
     empty.textContent = S.query ? t("noMatch") : t("phaseEmpty")
     box.appendChild(empty)
-    renderLegacyList(box)
     box.scrollTop = scroll
     return
   }
@@ -808,7 +761,6 @@ function renderList() {
     }
     box.appendChild(item)
   }
-  renderLegacyList(box)
   box.scrollTop = scroll
 }
 

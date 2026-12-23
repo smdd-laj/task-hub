@@ -66,8 +66,7 @@ test("panel/src.js keeps old UI interactions on top of GET /board without legacy
     "renderList",
     "renderDetail",
     "memberRow",
-    "groupHeader",
-    "legacy"
+    "groupHeader"
   ]) {
     assert.ok(src.includes(marker), "src.js should keep old UI marker " + marker)
   }
@@ -104,7 +103,8 @@ test("panel/src.js keeps old UI interactions on top of GET /board without legacy
   assert.ok(emptyGuard < subscribe.indexOf("scheduleDebouncedReload"), "empty snapshot must not schedule reload")
   const loadBoardSrc = src.slice(src.indexOf("async function loadBoard"), src.indexOf("/* ---------------- sessions"))
   assert.ok(loadBoardSrc.includes("ensureLivePlaceholders"))
-  assert.ok(loadBoardSrc.includes("filterLegacy"))
+  assert.equal(loadBoardSrc.includes("filterLegacy"), false, "loadBoard must not build a legacy task list")
+  assert.equal(loadBoardSrc.includes("data.legacy"), false, "loadBoard must not read legacy tasks")
   assert.ok(loadBoardSrc.includes("render()"))
   const refreshHostSrc = src.slice(src.indexOf("async function refreshHost"), src.indexOf("function scheduleDebouncedReload"))
   assert.ok(refreshHostSrc.includes("buildLiveMap"), "refreshHost should rebuild live from empty map via buildLiveMap")
@@ -141,6 +141,21 @@ test("panel drops legacy member role labels and group role counts (2026-12-22)",
   for (const rel of ["panel/src.js", "panel/main.js", "panel/index.html"]) {
     assert.equal(ROLE_UI_RE.test(read(rel)), false, rel + " still contains legacy role UI")
   }
+})
+
+test("panel no longer renders the legacy history task list (2026-12-23)", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  for (const marker of ["历史任务", "renderLegacyList", "legacyOpen", "S.legacy", "data.legacy", "legacyEmpty", 'legacy: "History"']) {
+    assert.equal(src.includes(marker), false, "src.js must not contain " + marker)
+  }
+  assert.equal(src.includes("filterLegacy"), false, "src.js must not import/use filterLegacy")
+  for (const marker of ["历史任务", "\\u5386\\u53F2\\u4EFB\\u52A1", "renderLegacyList", "legacyOpen", "S.legacy", "data.legacy", "legacyEmpty", 'legacy: "History"']) {
+    assert.equal(main.includes(marker), false, "main.js must not contain " + marker)
+  }
+  // 旧文档/旧写端点守卫保持
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
 })
 
 test("panel restores lead-only new session UI via POST /task-worker without role/prompt/legacy UI", () => {
