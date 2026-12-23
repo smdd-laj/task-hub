@@ -1893,6 +1893,17 @@ ${GUEST_UI_LOOK_CSS}`;
       legacyEmpty: "No history",
       errors: "Errors",
       noPeers: "No session yet",
+      newSession: "New session",
+      newSessionTitle: "Session title",
+      newSessionLabel: "Display name (optional)",
+      newSessionAgent: "Agent",
+      creating: "Creating",
+      cancel: "Cancel",
+      noDirectory: "This group has no absolute path to create in",
+      leadOnly: "Only the lead session can create sessions",
+      sessionCreated: "Session created",
+      orphanSession: "Session created but not saved to the record \u2014 copy the id and repair with record-set",
+      copyId: "Copy id",
       open: "Open this session",
       gone: "Session not found",
       loading: "Loading",
@@ -1944,6 +1955,17 @@ ${GUEST_UI_LOOK_CSS}`;
       legacyEmpty: "\u6CA1\u6709\u5386\u53F2\u4EFB\u52A1",
       errors: "\u9519\u8BEF",
       noPeers: "\u8FD8\u6CA1\u6709\u534F\u4F5C\u65B9",
+      newSession: "\u65B0\u4F1A\u8BDD",
+      newSessionTitle: "\u4F1A\u8BDD\u6807\u9898",
+      newSessionLabel: "\u663E\u793A\u540D\uFF08\u53EF\u9009\uFF0C\u7F3A\u7701\u540C\u6807\u9898\uFF09",
+      newSessionAgent: "\u4EE3\u7406",
+      creating: "\u521B\u5EFA\u4E2D",
+      cancel: "\u53D6\u6D88",
+      noDirectory: "\u8FD9\u4E00\u7EC4\u62FF\u4E0D\u5230\u7EDD\u5BF9\u8DEF\u5F84\uFF0C\u4E0D\u80FD\u5EFA\u4F1A\u8BDD",
+      leadOnly: "\u4EC5\u8D1F\u8D23\u4EBA\u4F1A\u8BDD\u53EF\u65B0\u5EFA",
+      sessionCreated: "\u5DF2\u5EFA\u4F1A\u8BDD",
+      orphanSession: "\u4F1A\u8BDD\u5DF2\u5EFA\u4F46\u8BB0\u5F55\u672A\u5199\uFF0C\u8BF7\u590D\u5236 id \u540E\u7528 record-set \u8865\u6551",
+      copyId: "\u590D\u5236 id",
       open: "\u6253\u5F00\u8FD9\u4E2A\u4F1A\u8BDD",
       gone: "\u4F1A\u8BDD\u4E0D\u5B58\u5728",
       loading: "\u8BFB\u53D6\u4E2D",
@@ -1975,6 +1997,13 @@ ${GUEST_UI_LOOK_CSS}`;
     reloadTimer: 0,
     fallbackTimer: 0,
     ticker: 0,
+    newFor: "",
+    newTitle: "",
+    newLabel: "",
+    newAgent: "\u5206\u6863\u5F00\u53D1\u4E3B\u4EE3\u7406",
+    newBusy: false,
+    newError: "",
+    newCreated: null,
     subscribed: /* @__PURE__ */ new Set(),
     mounted: false
   };
@@ -2684,6 +2713,193 @@ ${GUEST_UI_LOOK_CSS}`;
     text.textContent = value === "running" || value === "running-child" ? t("running") : t(value) || "";
     node.append(icon2, text);
   }
+  function newSessionKey(task, key) {
+    return task.id + "\0" + key;
+  }
+  function groupDirectory(list) {
+    const dirs = [];
+    let opaque = 0;
+    for (const member of list) {
+      const live = liveOf(member);
+      const liveDir = String(live && live.directory || "");
+      const stored = String(member.directory || "");
+      const dir = liveDir || stored;
+      if (/^[A-Za-z]:[\\/]/.test(dir) || dir.startsWith("/")) {
+        if (!dirs.includes(dir)) dirs.push(dir);
+        continue;
+      }
+      if (/^[A-Za-z]:[\\/]/.test(stored) || stored.startsWith("/")) {
+        if (!dirs.includes(stored)) dirs.push(stored);
+        continue;
+      }
+      if (live && liveDir) opaque++;
+    }
+    return dirs.length === 1 && opaque === 0 ? dirs[0] : "";
+  }
+  function newSessionEditor(task, key, list, dir) {
+    const box = document.createElement("div");
+    box.className = "menu new-session";
+    if (S.newCreated) {
+      const note = document.createElement("div");
+      note.className = "orphan";
+      note.textContent = t("orphanSession") + " \xB7 " + (S.newCreated.code ? S.newCreated.code + " \xB7 " : "") + S.newCreated.sessionId + (S.newCreated.directory ? " \xB7 " + S.newCreated.directory : "");
+      const copy = button2(t("copyId"), "accent", async () => {
+        if (typeof host.writeClipboard !== "function") return;
+        try {
+          await host.writeClipboard(S.newCreated.sessionId);
+          toast(t("copyDone"), "success");
+        } catch (error) {
+          toast(String(error && error.code || "ERR"), "error");
+        }
+      });
+      const close = button2(t("cancel"), "", () => {
+        if (S.newBusy) return;
+        S.newCreated = null;
+        S.newError = "";
+        S.newFor = "";
+        renderDetail();
+      });
+      box.append(note, copy, close);
+      return box;
+    }
+    const titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.className = "rename";
+    titleInput.placeholder = t("newSessionTitle");
+    titleInput.value = S.newTitle;
+    titleInput.oninput = () => {
+      S.newTitle = titleInput.value;
+    };
+    const labelInput = document.createElement("input");
+    labelInput.type = "text";
+    labelInput.className = "rename";
+    labelInput.placeholder = t("newSessionLabel");
+    labelInput.value = S.newLabel;
+    labelInput.oninput = () => {
+      S.newLabel = labelInput.value;
+    };
+    const agentSelect = document.createElement("select");
+    agentSelect.className = "rename";
+    agentSelect.title = t("newSessionAgent");
+    const agentChoices = ["\u5206\u6863\u5F00\u53D1\u4E3B\u4EE3\u7406", "\u4FE1\u7BB1\u8C03\u5EA6", "\u503C\u73ED\u8C03\u5EA6"];
+    for (const agent of agentChoices) {
+      const option = document.createElement("option");
+      option.value = agent;
+      option.textContent = agent;
+      agentSelect.appendChild(option);
+    }
+    if (!agentChoices.includes(S.newAgent)) S.newAgent = "\u5206\u6863\u5F00\u53D1\u4E3B\u4EE3\u7406";
+    agentSelect.value = S.newAgent;
+    agentSelect.onchange = () => {
+      S.newAgent = agentSelect.value;
+    };
+    const create = button2(S.newBusy ? t("creating") : t("newSession"), "primary", () => void submitNewSession(task, key, list, dir));
+    create.disabled = S.newBusy;
+    const cancel = button2(t("cancel"), "", () => {
+      if (S.newBusy) return;
+      S.newFor = "";
+      S.newError = "";
+      renderDetail();
+    });
+    cancel.disabled = S.newBusy;
+    if (S.newError) {
+      const err = document.createElement("div");
+      err.className = "orphan";
+      err.textContent = S.newError;
+      box.appendChild(err);
+    }
+    box.append(titleInput, labelInput, agentSelect, create, cancel);
+    setTimeout(() => {
+      try {
+        titleInput.focus();
+      } catch {
+      }
+    }, 0);
+    return box;
+  }
+  async function submitNewSession(task, key, list, dir) {
+    if (S.newBusy) return;
+    const directory = dir || groupDirectory(list);
+    if (!directory) {
+      toast(t("noDirectory"), "error");
+      return;
+    }
+    if (!S.me || S.me !== task.coordinator) {
+      toast(t("leadOnly"), "error");
+      return;
+    }
+    const title = String(S.newTitle || "").trim() || `${task.id} \xB7 ${t("newSession")}`;
+    const label = String(S.newLabel || "").trim();
+    const agent = S.newAgent || "\u5206\u6863\u5F00\u53D1\u4E3B\u4EE3\u7406";
+    S.newBusy = true;
+    S.newError = "";
+    renderDetail();
+    let res = null;
+    let data = null;
+    let code = "";
+    let detail = "";
+    try {
+      res = await host.serviceRequest({
+        method: "POST",
+        path: "/task-worker",
+        body: JSON.stringify({
+          taskId: task.id,
+          session: S.me,
+          title,
+          directory,
+          agent,
+          ...label ? { label } : {},
+          expectRev: task.rev
+        })
+      });
+      const text = typeof res?.body === "string" ? res.body : "";
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true || !data.sessionId) {
+        const err = data && data.error;
+        code = typeof err === "string" ? err : err && (err.code || err.error) || "ERR";
+        detail = data && data.detail ? String(data.detail) : "";
+      }
+    } catch (error) {
+      code = String(error && error.code || error && error.message || "ERR");
+    }
+    if (!code) {
+      const sessionId = String(data.sessionId);
+      S.newBusy = false;
+      S.newFor = "";
+      S.newTitle = "";
+      S.newLabel = "";
+      S.newAgent = "\u5206\u6863\u5F00\u53D1\u4E3B\u4EE3\u7406";
+      S.newError = "";
+      S.newCreated = null;
+      toast(t("sessionCreated"), "success");
+      await loadBoard(false);
+      try {
+        await gotoSession(sessionId);
+      } catch (error) {
+        toast(String(error && error.code || error && error.message || "ERR"), "error");
+      }
+      return;
+    }
+    S.newBusy = false;
+    S.newCreated = null;
+    if (data && data.sessionId && code !== "duplicate-session") {
+      S.newCreated = {
+        sessionId: String(data.sessionId),
+        directory: String(data.directory || directory),
+        code
+      };
+      S.newError = "";
+    } else {
+      S.newError = code + (detail ? " \xB7 " + detail : "");
+    }
+    const message = S.newCreated ? t("orphanSession") + " \xB7 " + S.newCreated.sessionId : S.newError;
+    toast(message, "error");
+    renderDetail();
+  }
   function groupHeader(task, key, list, hasCoord) {
     const row = document.createElement("div");
     row.className = "group" + (hasCoord ? " coord" : "");
@@ -2711,9 +2927,47 @@ ${GUEST_UI_LOOK_CSS}`;
     toggle.onclick = () => {
       if (S.expanded.has(key)) S.expanded.delete(key);
       else S.expanded.add(key);
+      if (S.newFor === newSessionKey(task, key)) S.newFor = "";
       renderDetail();
     };
-    row.appendChild(toggle);
+    const dir = groupDirectory(list);
+    const lead = Boolean(S.me) && S.me === task.coordinator;
+    const canCreate = Boolean(dir) && lead;
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "btn accent group-add";
+    add.textContent = "+";
+    add.title = !dir ? t("noDirectory") : !lead ? t("leadOnly") : t("newSession");
+    add.setAttribute("aria-label", add.title);
+    add.disabled = !canCreate;
+    add.onclick = (event) => {
+      event.stopPropagation();
+      if (!canCreate) {
+        toast(add.title, "error");
+        return;
+      }
+      if (S.newBusy) return;
+      if (S.newCreated) {
+        toast(t("orphanSession"), "error");
+        return;
+      }
+      const nk = newSessionKey(task, key);
+      if (S.newFor === nk) {
+        S.newFor = "";
+        S.newError = "";
+        renderDetail();
+        return;
+      }
+      S.newFor = nk;
+      S.newTitle = `${task.id} \xB7 ${t("newSession")}`;
+      S.newLabel = "";
+      S.newAgent = "\u5206\u6863\u5F00\u53D1\u4E3B\u4EE3\u7406";
+      S.newError = "";
+      S.newCreated = null;
+      S.expanded.add(key);
+      renderDetail();
+    };
+    row.append(toggle, add);
     return row;
   }
   function infoBlock(label, text) {
@@ -2810,6 +3064,9 @@ ${GUEST_UI_LOOK_CSS}`;
       for (const entry of entries) {
         const ordered = [...entry.list].sort((a, b) => (b.sessionId === task.coordinator ? 1 : 0) - (a.sessionId === task.coordinator ? 1 : 0));
         box.appendChild(groupHeader(task, entry.key, entry.list, entry.hasCoord));
+        if (S.newFor === newSessionKey(task, entry.key)) {
+          box.appendChild(newSessionEditor(task, entry.key, entry.list, groupDirectory(entry.list)));
+        }
         if (!S.expanded.has(entry.key)) continue;
         const grid = document.createElement("div");
         grid.className = "members";
@@ -2818,21 +3075,30 @@ ${GUEST_UI_LOOK_CSS}`;
       }
     }
     if (task.links.length) {
-      const row = document.createElement("div");
-      row.className = "dirs";
-      const label = document.createElement("span");
-      label.className = "dirs-label";
-      label.textContent = t("links");
-      row.appendChild(label);
+      const section = document.createElement("section");
+      section.className = "task-links";
+      const heading = document.createElement("div");
+      heading.className = "task-links-title";
+      heading.textContent = t("links");
+      const list = document.createElement("div");
+      list.className = "task-links-list";
       for (const link of task.links) {
         const href = String(link && link.href || "");
         if (!/^https?:\/\//i.test(href) && !(href.startsWith("/") && !href.startsWith("//") && !href.startsWith("/\\"))) continue;
         const a = document.createElement("a");
-        a.className = "file click";
+        a.className = "task-link";
         a.href = href;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
-        a.textContent = link.label || href;
+        a.title = href;
+        const icon2 = document.createElement("span");
+        icon2.className = "task-link-icon";
+        icon2.setAttribute("aria-hidden", "true");
+        icon2.textContent = "\u2197";
+        const text = document.createElement("span");
+        text.className = "task-link-label";
+        text.textContent = link.label || href;
+        a.append(icon2, text);
         a.onclick = (event) => {
           if (typeof host.openUrl === "function") {
             event.preventDefault();
@@ -2840,9 +3106,10 @@ ${GUEST_UI_LOOK_CSS}`;
             });
           }
         };
-        row.appendChild(a);
+        list.appendChild(a);
       }
-      box.appendChild(row);
+      section.append(heading, list);
+      box.appendChild(section);
     }
     box.scrollTop = scroll;
   }

@@ -36,6 +36,14 @@ const DICT = {
     goal: "Goal", acceptance: "Acceptance", constraints: "Constraints", links: "Links",
     legacy: "History", legacyEmpty: "No history", errors: "Errors",
     noPeers: "No session yet",
+    newSession: "New session", newSessionTitle: "Session title",
+    newSessionLabel: "Display name (optional)", newSessionAgent: "Agent",
+    creating: "Creating", cancel: "Cancel",
+    noDirectory: "This group has no absolute path to create in",
+    leadOnly: "Only the lead session can create sessions",
+    sessionCreated: "Session created",
+    orphanSession: "Session created but not saved to the record — copy the id and repair with record-set",
+    copyId: "Copy id",
     open: "Open this session", gone: "Session not found",
     loading: "Loading", thisSession: "this session"
   },
@@ -59,6 +67,14 @@ const DICT = {
     goal: "目标", acceptance: "验收", constraints: "约束", links: "链接",
     legacy: "历史任务", legacyEmpty: "没有历史任务", errors: "错误",
     noPeers: "还没有协作方",
+    newSession: "新会话", newSessionTitle: "会话标题",
+    newSessionLabel: "显示名（可选，缺省同标题）", newSessionAgent: "代理",
+    creating: "创建中", cancel: "取消",
+    noDirectory: "这一组拿不到绝对路径，不能建会话",
+    leadOnly: "仅负责人会话可新建",
+    sessionCreated: "已建会话",
+    orphanSession: "会话已建但记录未写，请复制 id 后用 record-set 补救",
+    copyId: "复制 id",
     open: "打开这个会话", gone: "会话不存在",
     loading: "读取中", thisSession: "本会话"
   }
@@ -73,6 +89,8 @@ const S = {
   expanded: new Set(),
   legacy: [], legacyOpen: false, errors: [], loadError: "", loading: false,
   boardAt: 0, reloadTimer: 0, fallbackTimer: 0, ticker: 0,
+  newFor: "", newTitle: "", newLabel: "", newAgent: "分档开发主代理",
+  newBusy: false, newError: "", newCreated: null,
   subscribed: new Set(), mounted: false
 }
 
@@ -855,6 +873,205 @@ function paintGroupState(node, list) {
   node.append(icon, text)
 }
 
+function newSessionKey(task, key) {
+  return task.id + "\u0000" + key
+}
+
+/** 组内成员的绝对目录；宿主对 worktree 会给短名或 unknown，只有唯一绝对路径才敢用来建会话。 */
+function groupDirectory(list) {
+  const dirs = []
+  let opaque = 0
+  for (const member of list) {
+    const live = liveOf(member)
+    const liveDir = String((live && live.directory) || "")
+    const stored = String(member.directory || "")
+    const dir = liveDir || stored
+    if (/^[A-Za-z]:[\\/]/.test(dir) || dir.startsWith("/")) {
+      if (!dirs.includes(dir)) dirs.push(dir)
+      continue
+    }
+    if (/^[A-Za-z]:[\\/]/.test(stored) || stored.startsWith("/")) {
+      if (!dirs.includes(stored)) dirs.push(stored)
+      continue
+    }
+    // 会话还在、但宿主只给了短名（worktree 目录常见）：这一组的真实路径无法确定。
+    if (live && liveDir) opaque++
+  }
+  return dirs.length === 1 && opaque === 0 ? dirs[0] : ""
+}
+
+function newSessionEditor(task, key, list, dir) {
+  const box = document.createElement("div")
+  box.className = "menu new-session"
+  if (S.newCreated) {
+    const note = document.createElement("div")
+    note.className = "orphan"
+    note.textContent =
+      t("orphanSession") + " · " + (S.newCreated.code ? S.newCreated.code + " · " : "") +
+      S.newCreated.sessionId + (S.newCreated.directory ? " · " + S.newCreated.directory : "")
+    const copy = button(t("copyId"), "accent", async () => {
+      if (typeof host.writeClipboard !== "function") return
+      try {
+        await host.writeClipboard(S.newCreated.sessionId)
+        toast(t("copyDone"), "success")
+      } catch (error) {
+        toast(String((error && error.code) || "ERR"), "error")
+      }
+    })
+    const close = button(t("cancel"), "", () => {
+      if (S.newBusy) return
+      S.newCreated = null
+      S.newError = ""
+      S.newFor = ""
+      renderDetail()
+    })
+    box.append(note, copy, close)
+    return box
+  }
+
+  const titleInput = document.createElement("input")
+  titleInput.type = "text"
+  titleInput.className = "rename"
+  titleInput.placeholder = t("newSessionTitle")
+  titleInput.value = S.newTitle
+  titleInput.oninput = () => {
+    S.newTitle = titleInput.value
+  }
+  const labelInput = document.createElement("input")
+  labelInput.type = "text"
+  labelInput.className = "rename"
+  labelInput.placeholder = t("newSessionLabel")
+  labelInput.value = S.newLabel
+  labelInput.oninput = () => {
+    S.newLabel = labelInput.value
+  }
+  const agentSelect = document.createElement("select")
+  agentSelect.className = "rename"
+  agentSelect.title = t("newSessionAgent")
+  const agentChoices = ["分档开发主代理", "信箱调度", "值班调度"]
+  for (const agent of agentChoices) {
+    const option = document.createElement("option")
+    option.value = agent
+    option.textContent = agent
+    agentSelect.appendChild(option)
+  }
+  if (!agentChoices.includes(S.newAgent)) S.newAgent = "分档开发主代理"
+  agentSelect.value = S.newAgent
+  agentSelect.onchange = () => {
+    S.newAgent = agentSelect.value
+  }
+  const create = button(S.newBusy ? t("creating") : t("newSession"), "primary", () => void submitNewSession(task, key, list, dir))
+  create.disabled = S.newBusy
+  const cancel = button(t("cancel"), "", () => {
+    if (S.newBusy) return
+    S.newFor = ""
+    S.newError = ""
+    renderDetail()
+  })
+  cancel.disabled = S.newBusy
+  if (S.newError) {
+    const err = document.createElement("div")
+    err.className = "orphan"
+    err.textContent = S.newError
+    box.appendChild(err)
+  }
+  box.append(titleInput, labelInput, agentSelect, create, cancel)
+  setTimeout(() => {
+    try {
+      titleInput.focus()
+    } catch {}
+  }, 0)
+  return box
+}
+
+async function submitNewSession(task, key, list, dir) {
+  if (S.newBusy) return
+  const directory = dir || groupDirectory(list)
+  if (!directory) {
+    toast(t("noDirectory"), "error")
+    return
+  }
+  if (!S.me || S.me !== task.coordinator) {
+    toast(t("leadOnly"), "error")
+    return
+  }
+  const title = String(S.newTitle || "").trim() || `${task.id} · ${t("newSession")}`
+  const label = String(S.newLabel || "").trim()
+  const agent = S.newAgent || "分档开发主代理"
+  S.newBusy = true
+  S.newError = ""
+  renderDetail()
+
+  let res = null
+  let data = null
+  let code = ""
+  let detail = ""
+  try {
+    res = await host.serviceRequest({
+      method: "POST",
+      path: "/task-worker",
+      body: JSON.stringify({
+        taskId: task.id,
+        session: S.me,
+        title,
+        directory,
+        agent,
+        ...(label ? { label } : {}),
+        expectRev: task.rev
+      })
+    })
+    const text = typeof res?.body === "string" ? res.body : ""
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true || !data.sessionId) {
+      const err = data && data.error
+      code = typeof err === "string" ? err : (err && (err.code || err.error)) || "ERR"
+      detail = data && data.detail ? String(data.detail) : ""
+    }
+  } catch (error) {
+    code = String((error && error.code) || (error && error.message) || "ERR")
+  }
+
+  if (!code) {
+    const sessionId = String(data.sessionId)
+    S.newBusy = false
+    S.newFor = ""
+    S.newTitle = ""
+    S.newLabel = ""
+    S.newAgent = "分档开发主代理"
+    S.newError = ""
+    S.newCreated = null
+    toast(t("sessionCreated"), "success")
+    await loadBoard(false)
+    try {
+      await gotoSession(sessionId)
+    } catch (error) {
+      toast(String((error && error.code) || (error && error.message) || "ERR"), "error")
+    }
+    return
+  }
+
+  S.newBusy = false
+  S.newCreated = null
+  // 修复(2026-12-23)：duplicate-session 并未新建会话（只是 id 已存在），按普通错误提示，不走 orphan 补救提示。
+  if (data && data.sessionId && code !== "duplicate-session") {
+    S.newCreated = {
+      sessionId: String(data.sessionId),
+      directory: String(data.directory || directory),
+      code
+    }
+    S.newError = ""
+  } else {
+    S.newError = code + (detail ? " · " + detail : "")
+  }
+  const message = S.newCreated ? t("orphanSession") + " · " + S.newCreated.sessionId : S.newError
+  toast(message, "error")
+  renderDetail()
+}
+
 function groupHeader(task, key, list, hasCoord) {
   const row = document.createElement("div")
   row.className = "group" + (hasCoord ? " coord" : "")
@@ -882,9 +1099,48 @@ function groupHeader(task, key, list, hasCoord) {
   toggle.onclick = () => {
     if (S.expanded.has(key)) S.expanded.delete(key)
     else S.expanded.add(key)
+    if (S.newFor === newSessionKey(task, key)) S.newFor = ""
     renderDetail()
   }
-  row.appendChild(toggle)
+
+  const dir = groupDirectory(list)
+  const lead = Boolean(S.me) && S.me === task.coordinator
+  const canCreate = Boolean(dir) && lead
+  const add = document.createElement("button")
+  add.type = "button"
+  add.className = "btn accent group-add"
+  add.textContent = "+"
+  add.title = !dir ? t("noDirectory") : !lead ? t("leadOnly") : t("newSession")
+  add.setAttribute("aria-label", add.title)
+  add.disabled = !canCreate
+  add.onclick = (event) => {
+    event.stopPropagation()
+    if (!canCreate) {
+      toast(add.title, "error")
+      return
+    }
+    if (S.newBusy) return
+    if (S.newCreated) {
+      toast(t("orphanSession"), "error")
+      return
+    }
+    const nk = newSessionKey(task, key)
+    if (S.newFor === nk) {
+      S.newFor = ""
+      S.newError = ""
+      renderDetail()
+      return
+    }
+    S.newFor = nk
+    S.newTitle = `${task.id} · ${t("newSession")}`
+    S.newLabel = ""
+    S.newAgent = "分档开发主代理"
+    S.newError = ""
+    S.newCreated = null
+    S.expanded.add(key)
+    renderDetail()
+  }
+  row.append(toggle, add)
   return row
 }
 
@@ -989,6 +1245,9 @@ function renderDetail() {
     for (const entry of entries) {
       const ordered = [...entry.list].sort((a, b) => (b.sessionId === task.coordinator ? 1 : 0) - (a.sessionId === task.coordinator ? 1 : 0))
       box.appendChild(groupHeader(task, entry.key, entry.list, entry.hasCoord))
+      if (S.newFor === newSessionKey(task, entry.key)) {
+        box.appendChild(newSessionEditor(task, entry.key, entry.list, groupDirectory(entry.list)))
+      }
       if (!S.expanded.has(entry.key)) continue
       const grid = document.createElement("div")
       grid.className = "members"
@@ -998,30 +1257,40 @@ function renderDetail() {
   }
 
   if (task.links.length) {
-    const row = document.createElement("div")
-    row.className = "dirs"
-    const label = document.createElement("span")
-    label.className = "dirs-label"
-    label.textContent = t("links")
-    row.appendChild(label)
+    const section = document.createElement("section")
+    section.className = "task-links"
+    const heading = document.createElement("div")
+    heading.className = "task-links-title"
+    heading.textContent = t("links")
+    const list = document.createElement("div")
+    list.className = "task-links-list"
     for (const link of task.links) {
       const href = String((link && link.href) || "")
       if (!/^https?:\/\//i.test(href) && !(href.startsWith("/") && !href.startsWith("//") && !href.startsWith("/\\"))) continue
       const a = document.createElement("a")
-      a.className = "file click"
+      a.className = "task-link"
       a.href = href
       a.target = "_blank"
       a.rel = "noopener noreferrer"
-      a.textContent = link.label || href
+      a.title = href
+      const icon = document.createElement("span")
+      icon.className = "task-link-icon"
+      icon.setAttribute("aria-hidden", "true")
+      icon.textContent = "↗"
+      const text = document.createElement("span")
+      text.className = "task-link-label"
+      text.textContent = link.label || href
+      a.append(icon, text)
       a.onclick = (event) => {
         if (typeof host.openUrl === "function") {
           event.preventDefault()
           void Promise.resolve(host.openUrl(href)).catch(() => {})
         }
       }
-      row.appendChild(a)
+      list.appendChild(a)
     }
-    box.appendChild(row)
+    section.append(heading, list)
+    box.appendChild(section)
   }
   box.scrollTop = scroll
 }

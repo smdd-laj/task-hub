@@ -215,6 +215,20 @@
   .file.dir::before { content: "\25b8 "; color: var(--accent); opacity: .8; }
   .dirs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0 8px; border-bottom: 1px solid var(--line); }
   .dirs-label { font-size: 11px; color: var(--hint); }
+  .task-links { margin: 4px 0 8px; padding: 8px 0 4px; border-top: 1px solid var(--line); }
+  .task-links-title { font-size: 11px; color: var(--hint); margin-bottom: 6px; }
+  .task-links-list { display: flex; flex-direction: column; gap: 4px; }
+  .task-link {
+    display: flex; align-items: flex-start; gap: 6px;
+    padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--soft); color: var(--surface-fg);
+    text-decoration: none; font-size: 12px; line-height: 1.45;
+    overflow-wrap: anywhere; word-break: break-word;
+  }
+  .task-link:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--soft)); }
+  .task-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+  .task-link-icon { flex: 0 0 auto; color: var(--accent); font-size: 12px; line-height: 1.45; }
+  .task-link-label { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .repo-pick { flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 0 8px; }
   .repo-choice { display: flex; align-items: center; gap: 6px; font-size: 12px; }
   .repo-actions { display: flex; gap: 6px; margin-top: 4px; }

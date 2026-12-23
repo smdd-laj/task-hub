@@ -14,6 +14,8 @@ const LEGACY_DOC_RE =
 const ROLE_UI_RE =
   /主线|辅助|未标|roleMain|roleHelper|roleNone|overCap|role-main|role-helper|role-none|超过三个|over 3/
 
+const NEW_SESSION_FORBIDDEN_RE = /newSessionRole|firstMessage|initialMessage|初始消息|首条消息/
+
 test("manifest: version 2.0.0, sessions + service only (no prompt/filesystem)", () => {
   const pkg = JSON.parse(read("package.json"))
   assert.equal(pkg.version, "2.0.0")
@@ -120,4 +122,83 @@ test("panel drops legacy member role labels and group role counts (2026-12-22)",
   for (const rel of ["panel/src.js", "panel/main.js", "panel/index.html"]) {
     assert.equal(ROLE_UI_RE.test(read(rel)), false, rel + " still contains legacy role UI")
   }
+})
+
+test("panel restores lead-only new session UI via POST /task-worker without role/prompt/legacy UI", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  for (const marker of [
+    "newSessionEditor",
+    "newSessionKey",
+    "groupDirectory",
+    "submitNewSession",
+    "/task-worker",
+    'method: "POST"',
+    "newSessionTitle",
+    "newSessionLabel",
+    "newSessionAgent",
+    "leadOnly",
+    "orphanSession",
+    "noDirectory"
+  ]) {
+    assert.ok(src.includes(marker), "src.js should contain new-session marker " + marker)
+  }
+  for (const marker of ["/task-worker", "newSessionEditor", "submitNewSession", "service-request", "isGuestRequestPath"]) {
+    assert.ok(main.includes(marker), "main.js should contain new-session marker " + marker)
+  }
+  for (const text of ["新会话", "仅负责人会话可新建", "会话已建但记录未写", "创建中", "取消"]) {
+    assert.ok(src.includes(text), "src.js should contain new-session wording " + text)
+  }
+  assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false, "src.js must not restore role/initial-message UI")
+  assert.equal(NEW_SESSION_FORBIDDEN_RE.test(main), false, "main.js must not restore role/initial-message UI")
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(ROLE_UI_RE.test(main), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
+  // 仅能解析绝对目录且当前会话是任务 lead 时可用；提交带当前 record.rev
+  assert.ok(/S\.me === task\.coordinator/.test(src), "new-session button must check leadSessionId")
+  assert.ok(/expectRev:\s*task\.rev/.test(src), "submit should send expectRev from record.rev")
+  // duplicate-session 不显示“会话已建但记录未写”，按普通错误提示
+  assert.ok(/code !== "duplicate-session"/.test(src), "duplicate-session must not use orphan created hint")
+  assert.ok(/data\.sessionId && code !== "duplicate-session"/.test(src), "orphan hint only for real created session")
+})
+
+test("panel renders task links as standalone rows with task-link classes", () => {
+  const src = read("panel/src.js")
+  const html = read("panel/index.html")
+  const main = read("panel/main.js")
+  for (const marker of [
+    "task-links",
+    "task-links-title",
+    "task-links-list",
+    "task-link",
+    "task-link-icon",
+    "task-link-label",
+    "↗",
+    "a.title = href",
+    'heading.textContent = t("links")'
+  ]) {
+    assert.ok(src.includes(marker), "src.js should contain task-links marker " + marker)
+  }
+  assert.equal(src.includes('a.className = "file click"'), false, "task links must not reuse old file chip class")
+  for (const marker of [
+    ".task-links",
+    ".task-links-title",
+    ".task-links-list",
+    ".task-link",
+    ".task-link:hover",
+    ".task-link:focus-visible",
+    ".task-link-icon",
+    ".task-link-label"
+  ]) {
+    assert.ok(html.includes(marker), "index.html should contain task-links style " + marker)
+  }
+  for (const marker of ["task-links", "task-link"]) {
+    assert.ok(main.includes(marker), "main.js should contain task-links marker " + marker)
+  }
+  assert.ok(main.includes("↗") || main.includes("\\u2197"), "main.js should contain external link icon")
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(ROLE_UI_RE.test(main), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
 })
