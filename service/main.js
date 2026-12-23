@@ -688,11 +688,72 @@ async function cliSeed(force = false) {
   return cliInflight
 }
 
+/* ---------------- host session cache（/board pending 与 /task-graph 共用） ---------------- */
+
+const HOST_SESSIONS_TTL_MS = 1500
+const HOST_SESSIONS_FAIL_TTL_MS = 6500
+const HOST_SESSIONS_TIMEOUT_MS = 2000
+/** 最近一次成功拉到的宿主会话列表；失败时保留旧 rows 但 ok=false（调用方按需降级）。 */
+const hostSessions = { rows: [], at: 0, ok: false, error: "", inflight: null }
+
+/**
+ * 只读拉宿主会话列表（127.0.0.1 + Bearer token）：TTL 1500ms、失败退避 6500ms、in-flight 去重、
+ * 2s 超时；失败静默保留旧值。返回 { ok:true, rows } 或 { ok:false, error }，不抛错。
+ */
+async function getHostSessions(force = false) {
+  if (hostSessions.inflight) return hostSessions.inflight
+  const ttl = hostSessions.ok ? HOST_SESSIONS_TTL_MS : HOST_SESSIONS_FAIL_TTL_MS
+  if (!force && hostSessions.at && Date.now() - hostSessions.at < ttl) {
+    return hostSessions.ok
+      ? { ok: true, rows: hostSessions.rows }
+      : { ok: false, error: hostSessions.error || "host-unavailable" }
+  }
+  hostSessions.inflight = (async () => {
+    const { port, token } = hostEndpoint()
+    if (!port) {
+      hostSessions.ok = false
+      hostSessions.error = "no-host-port"
+      return { ok: false, error: hostSessions.error }
+    }
+    const headers = { Accept: "application/json" }
+    if (token) headers.Authorization = `Bearer ${token}`
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/session?limit=500`, {
+        headers,
+        signal: AbortSignal.timeout(HOST_SESSIONS_TIMEOUT_MS)
+      })
+      if (!res.ok) {
+        hostSessions.ok = false
+        hostSessions.error = `host-http-${res.status}`
+        return { ok: false, error: hostSessions.error }
+      }
+      const data = await res.json()
+      const rows = Array.isArray(data) ? data : data && Array.isArray(data.data) ? data.data : null
+      if (!rows) {
+        hostSessions.ok = false
+        hostSessions.error = "bad-host-sessions"
+        return { ok: false, error: hostSessions.error }
+      }
+      hostSessions.rows = rows
+      hostSessions.ok = true
+      hostSessions.error = ""
+      return { ok: true, rows }
+    } catch (error) {
+      hostSessions.ok = false
+      hostSessions.error = String((error && error.name) || (error && error.message) || error).slice(0, 80)
+      return { ok: false, error: hostSessions.error }
+    }
+  })().finally(() => {
+    hostSessions.at = Date.now()
+    hostSessions.inflight = null
+  })
+  return hostSessions.inflight
+}
+
 /* ---------------- pending lead questions（宿主 session metadata） ---------------- */
 
 const PENDING_TTL_MS = 1500
 const PENDING_FAIL_TTL_MS = 6500
-const PENDING_TIMEOUT_MS = 2000
 /** sessionId -> { count, titles, updatedAt }；只保留 /board 引用到的会话。 */
 const pendingQuestions = new Map()
 let pendingAt = 0
@@ -743,9 +804,8 @@ function applyPendingRows(rows, referenced) {
 }
 
 /**
- * 通过宿主本地 API 取会话列表并刷新 pending。in-flight 去重优先于 TTL（并发 /board 等同一次请求）；
- * 成功 TTL 1500ms，失败退避 6500ms（约 1.5s TTL + 5s），fetch 完成（含失败）后才记 pendingAt。
- * 非 200/解析失败/超时静默保留旧值，不影响 /board 返回。
+ * 通过共享宿主会话缓存刷新 pending（行为与旧实现一致：in-flight 去重优先于 TTL；
+ * 成功 TTL 1500ms，失败退避 6500ms，fetch 完成（含失败）后才记 pendingAt；失败静默保留旧值）。
  */
 async function refreshPending(force = false, referenced = pendingRefs) {
   const refs = referenced instanceof Set ? referenced : new Set()
@@ -754,32 +814,11 @@ async function refreshPending(force = false, referenced = pendingRefs) {
   const ttl = pendingFailed ? PENDING_FAIL_TTL_MS : PENDING_TTL_MS
   if (!force && Date.now() - pendingAt < ttl) return
   pendingInflight = (async () => {
-    const { port, token } = hostEndpoint()
-    if (!port) {
-      pendingFailed = true
-      return
-    }
-    const headers = { Accept: "application/json" }
-    if (token) headers.Authorization = `Bearer ${token}`
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/api/session?limit=500`, {
-        headers,
-        signal: AbortSignal.timeout(PENDING_TIMEOUT_MS)
-      })
-      if (!res.ok) {
-        pendingFailed = true
-        return
-      }
-      const data = await res.json()
-      const rows = Array.isArray(data) ? data : data && Array.isArray(data.data) ? data.data : null
-      if (!rows) {
-        pendingFailed = true
-        return
-      }
-      applyPendingRows(rows, pendingRefs)
+    const result = await getHostSessions(force)
+    if (result && result.ok) {
+      applyPendingRows(result.rows, pendingRefs)
       pendingFailed = false
-    } catch {
-      // 宿主不可达/超时：静默保留旧值。
+    } else {
       pendingFailed = true
     }
   })().finally(() => {
@@ -787,6 +826,177 @@ async function refreshPending(force = false, referenced = pendingRefs) {
     pendingInflight = null
   })
   return pendingInflight
+}
+
+/* ---------------- task-graph（只读：薄记录骨架 + 宿主会话 parentID 后代） ---------------- */
+
+function graphMs(value) {
+  const n = Number(value) || 0
+  if (!n) return 0
+  return n < 1e12 ? Math.round(n * 1000) : Math.round(n)
+}
+
+function graphModelOf(session) {
+  if (!session || typeof session !== "object") return ""
+  const raw = session.model
+  if (typeof raw === "string") return raw.trim()
+  if (raw && typeof raw === "object") {
+    const parts = [raw.providerID || raw.providerId || raw.provider, raw.modelID || raw.modelId || raw.id || raw.model].filter(Boolean)
+    if (parts.length) return parts.join("/")
+  }
+  const provider = session.providerID || session.providerId || ""
+  const model = session.modelID || session.modelId || ""
+  if (provider && model) return `${provider}/${model}`
+  if (model) return String(model)
+  const metaModel = session.metadata && session.metadata.openchamber && session.metadata.openchamber.model
+  return typeof metaModel === "string" ? metaModel : ""
+}
+
+function graphOutcomeOf(session) {
+  if (!session || typeof session !== "object") return null
+  const raw = session.outcome
+  if (typeof raw === "string" && raw.trim()) return raw.trim()
+  const metaOutcome = session.metadata && session.metadata.openchamber && session.metadata.openchamber.outcome
+  if (typeof metaOutcome === "string" && metaOutcome.trim()) return metaOutcome.trim()
+  return null
+}
+
+function graphAgentOf(session) {
+  if (!session || typeof session !== "object") return ""
+  if (typeof session.agent === "string" && session.agent.trim()) return session.agent.trim()
+  const metaAgent = session.metadata && session.metadata.openchamber && session.metadata.openchamber.agent
+  return typeof metaAgent === "string" ? metaAgent.trim() : ""
+}
+
+function graphDirectoryOf(session) {
+  if (!session || typeof session !== "object") return ""
+  return String((session.location && session.location.directory) || session.directory || "").trim()
+}
+
+function graphTimeOf(session) {
+  const time = (session && session.time) || {}
+  return { created: graphMs(time.created), updated: graphMs(time.updated) }
+}
+
+function graphParentIdOf(session) {
+  return (session && (session.parentId || session.parentID)) || null
+}
+
+function graphNode(session, { sessionId, role, title, directory } = {}) {
+  const row = session && typeof session === "object" ? session : null
+  const sid = sessionId || (row && row.id) || ""
+  const agent = graphAgentOf(row)
+  const rowTitle = row && typeof row.title === "string" ? row.title.trim() : ""
+  const fallback = agent || sid.slice(-6)
+  return {
+    sessionId: sid,
+    title: String(title !== undefined ? title : rowTitle || fallback),
+    agent,
+    model: graphModelOf(row),
+    outcome: graphOutcomeOf(row),
+    time: graphTimeOf(row),
+    directory: graphDirectoryOf(row) || String(directory || ""),
+    role
+  }
+}
+
+/**
+ * 由薄记录骨架 + 宿主会话列表构建执行图：
+ * lead/worker 为根，按 parentID 递归挂后代（多级、跨目录不限）；孤儿忽略；
+ * 同一 session 不出两次（roots 预占 visited）。
+ */
+function buildTaskGraph(record, rows) {
+  const list = Array.isArray(rows) ? rows : []
+  const byId = new Map()
+  const childrenByParent = new Map()
+  for (const session of list) {
+    if (!session || typeof session !== "object" || !session.id) continue
+    if (!byId.has(session.id)) byId.set(session.id, session)
+    const parentId = graphParentIdOf(session)
+    if (parentId) {
+      if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, [])
+      childrenByParent.get(parentId).push(session)
+    }
+  }
+
+  const leadId = String(record.leadSessionId || "")
+  const workerList = (record.workers || []).filter((w) => w && w.sessionId)
+  const visited = new Set()
+  if (leadId) visited.add(leadId)
+  for (const w of workerList) visited.add(w.sessionId)
+
+  const buildChildren = (parentId, depth = 0) => {
+    const out = []
+    if (depth > 12) return out
+    const kids = (childrenByParent.get(parentId) || []).slice().sort((a, b) => {
+      const ta = graphTimeOf(a).created
+      const tb = graphTimeOf(b).created
+      return ta - tb || String(a.id).localeCompare(String(b.id))
+    })
+    for (const kid of kids) {
+      if (!kid || !kid.id || visited.has(kid.id)) continue
+      visited.add(kid.id)
+      const node = graphNode(kid, { sessionId: kid.id, role: "subagent" })
+      node.children = buildChildren(kid.id, depth + 1)
+      out.push(node)
+    }
+    return out
+  }
+
+  const lead = graphNode(byId.get(leadId), { sessionId: leadId, role: "lead" })
+  lead.children = buildChildren(leadId)
+
+  const workers = workerList.map((worker) => {
+    const node = graphNode(byId.get(worker.sessionId), {
+      sessionId: worker.sessionId,
+      role: "worker",
+      title: worker.label ? String(worker.label) : undefined,
+      directory: worker.directory || ""
+    })
+    node.label = worker.label || ""
+    if (worker.project !== undefined) node.project = worker.project
+    node.children = buildChildren(worker.sessionId)
+    return node
+  })
+
+  return { lead, workers }
+}
+
+async function handleTaskGraph(url, req, res) {
+  if (req.method !== "GET") {
+    sendError(res, 405, "method-not-allowed", "GET /task-graph required")
+    return
+  }
+  const taskId = String(url.searchParams.get("task") || "").trim()
+  if (!taskId || !RECORD_ID_RE.test(taskId)) {
+    sendError(res, 400, "bad-task", taskId.slice(0, 120))
+    return
+  }
+  const recordRes = readRecord(BOARD_TASKS_DIR, taskId)
+  if (recordRes.error === "not-found") {
+    sendError(res, 404, "record-not-found", taskId)
+    return
+  }
+  if (recordRes.error === "bad-id") {
+    sendError(res, 400, "bad-task", taskId)
+    return
+  }
+  if (recordRes.error) {
+    sendError(res, 500, "record-unreadable", recordRes.error)
+    return
+  }
+  const hostRes = await getHostSessions(false)
+  const degraded = !(hostRes && hostRes.ok)
+  const graph = buildTaskGraph(recordRes.record, hostRes && hostRes.ok ? hostRes.rows : [])
+  sendJson(res, 200, {
+    ok: true,
+    taskId,
+    generatedAt: Date.now(),
+    degraded,
+    ...(degraded ? { hostError: String((hostRes && hostRes.error) || "host-unavailable").slice(0, 120) } : {}),
+    lead: graph.lead,
+    workers: graph.workers
+  })
 }
 
 /* ---------------- http ---------------- */
@@ -926,7 +1136,18 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // Phase 2：以下旧写入口全部停用（返回 410，不落盘）；现役读投影为 /board、/states、/health，写仅受控 POST /task-worker、POST /task-links。
+  // 只读：任务执行图（薄记录骨架 + 宿主会话 parentID 后代；不改记录/不写文件/宿主失败降级 200）。
+  if (url.pathname === "/task-graph") {
+    try {
+      await handleTaskGraph(url, req, res)
+    } catch (error) {
+      log(`task-graph failed ${String((error && error.stack) || error).slice(0, 800)}`)
+      if (!res.headersSent) sendError(res, 500, "task-graph-failed", String((error && error.message) || error))
+    }
+    return
+  }
+
+  // Phase 2：以下旧写入口全部停用（返回 410，不落盘）；现役读投影为 /board、/states、/health、/task-graph，写仅受控 POST /task-worker、POST /task-links。
   if (Object.prototype.hasOwnProperty.call(DEPRECATED_ENDPOINTS, url.pathname)) {
     deprecatedResponse(res, url.pathname)
     return
