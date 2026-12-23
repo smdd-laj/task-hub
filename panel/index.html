@@ -117,7 +117,9 @@
   /* 「等你定 N」：巡检写的待你拍板计数，用警示色，和「待回答」的橙色标签区分开。 */
   .tag.needs { color: var(--warning-text, #b26a00); border: 1px solid var(--warning-text, #b26a00); background: color-mix(in srgb, var(--warning-text, #b26a00) 12%, transparent); font-weight: 600; }
   @keyframes statusPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-  .head { display: flex; align-items: center; gap: 6px; padding: 2px 0 6px; }
+  .head { display: flex; align-items: center; gap: 6px; padding: 2px 0 6px; flex-wrap: wrap; }
+  .status-bar { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .status-bar .btn.tiny { padding: 1px 6px; font-size: 11px; margin-inline-start: 0; }
   .head-name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tag { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--soft); color: var(--hint); flex: 0 0 auto; }
   .tag.bad { color: var(--error-text, #c0392b); }
@@ -366,6 +368,7 @@
       <option value="members">Sessions</option>
     </select>
     <button id="refresh" class="btn" type="button">Refresh</button>
+    <button id="operator-entry" class="btn" type="button" hidden></button>
   </div>
   <div class="split">
     <div class="listcol">

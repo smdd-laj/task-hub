@@ -56,6 +56,10 @@ const DICT = {
     linkEmpty: "No links yet",
     linkInvalid: "Each link needs a label (1..80 chars) and an http(s):// or single-/ URL (max 1000)",
     leadOnlyLinks: "Only the lead session or board operator can edit links",
+    leadOnlyStatus: "Only the lead session or board operator can change status",
+    statusSaved: "Status updated",
+    operatorEntry: "Board operator",
+    operatorEntryTitle: "Open the board operator session",
     tabDetail: "Details", tabGraph: "Exec graph",
     graphOnlyRunning: "Running only", graphShowHistory: "Show history sessions",
     graphCount: (running, waiting) => `${running} running \u00b7 ${waiting} waiting`,
@@ -102,6 +106,10 @@ const DICT = {
     linkEmpty: "还没有链接",
     linkInvalid: "每条链接需要 1..80 字文案和 http(s):// 或单 / 链接地址（≤1000）",
     leadOnlyLinks: "仅负责人或看板管家可管理链接",
+    leadOnlyStatus: "仅负责人或看板管家可改状态",
+    statusSaved: "状态已更新",
+    operatorEntry: "看板管家",
+    operatorEntryTitle: "打开看板管家会话",
     tabDetail: "详情", tabGraph: "执行图",
     graphOnlyRunning: "仅执行中", graphShowHistory: "显示历史会话",
     graphCount: (running, waiting) => `${running} 执行中 \u00b7 ${waiting} 等待`,
@@ -127,6 +135,7 @@ const S = {
   newFor: "", newTitle: "", newLabel: "", newAgent: "分档开发主代理",
   newBusy: false, newError: "", newCreated: null,
   linksEditFor: "", linksDraft: [], linksBusy: false, linksError: "",
+  statusBusy: false,
   detailTab: "detail",
   graph: { taskId: "", loading: false, error: "", at: 0, data: null },
   graphClosed: new Set(), graphOnlyRunning: false, graphShowHistory: false, graphSelected: "", graphSeq: 0,
@@ -245,6 +254,7 @@ async function loadBoard(refresh) {
     S.loadError = String((error && error.message) || error || "ERR")
   }
   S.loading = false
+  updateOperatorEntry()
   // 新 task-create 建出的 lead 可能还没进 listSessions：先补 unknown 占位，避免显示「会话不存在」且按钮禁用。
   ensureLivePlaceholders(S.live, [...S.tasks.values()])
   const list = visibleTasks()
@@ -1185,6 +1195,33 @@ function isOperator() {
   return Boolean(S.me) && S.operators instanceof Set && S.operators.has(S.me)
 }
 
+/** 面板头部固定入口：取 runtime.operators 第一个会话；没有看板管家时隐藏按钮。 */
+function operatorSessionId() {
+  if (!(S.operators instanceof Set)) return ""
+  for (const id of S.operators) {
+    if (typeof id === "string" && id) return id
+  }
+  return ""
+}
+
+function updateOperatorEntry() {
+  const btn = el("operator-entry")
+  if (!btn) return
+  const ses = operatorSessionId()
+  btn.textContent = t("operatorEntry")
+  btn.title = t("operatorEntryTitle")
+  btn.setAttribute("aria-label", t("operatorEntryTitle"))
+  btn.hidden = !ses
+  btn.disabled = !ses
+  if (!ses) {
+    btn.onclick = null
+    return
+  }
+  btn.onclick = () => {
+    void gotoSession(ses).catch((error) => toast(String((error && error.code) || "ERR"), "error"))
+  }
+}
+
 /** 可管理任务（新会话/链接）：本任务负责人或看板管家。 */
 function canManageTask(task) {
   return isLeadOf(task) || isOperator()
@@ -1347,6 +1384,67 @@ async function submitLinks(task) {
   S.linksError = code + (detail ? " · " + detail : "")
   toast(S.linksError, "error")
   renderDetail()
+}
+
+/* ---------------- status switch（面板四态按钮，POST /task-status） ---------------- */
+
+const STATUS_OPTIONS = ["active", "blocked", "done", "dropped"]
+
+function statusLabel(status) {
+  return status === "blocked" ? t("statusBlocked") : t("phase_" + status)
+}
+
+async function submitStatus(task, status) {
+  if (S.statusBusy) return
+  if (!canManageTask(task)) {
+    toast(t("leadOnlyStatus"), "error")
+    return
+  }
+  if (task.status === status) return
+  S.statusBusy = true
+  renderDetail()
+
+  let res = null
+  let data = null
+  let code = ""
+  let detail = ""
+  try {
+    res = await host.serviceRequest({
+      method: "POST",
+      path: "/task-status",
+      body: JSON.stringify({
+        taskId: task.id,
+        session: S.me,
+        expectRev: task.rev,
+        status
+      })
+    })
+    const text = typeof res?.body === "string" ? res.body : ""
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+      const err = data && data.error
+      code = typeof err === "string" ? err : (err && (err.code || err.error)) || "ERR"
+      detail = data && data.detail ? String(data.detail) : ""
+    }
+  } catch (error) {
+    code = String((error && error.code) || (error && error.message) || "ERR")
+  }
+
+  S.statusBusy = false
+  if (code) {
+    // 修复(2026-12-23)：rev 冲突/记录已不存在时先刷新 /board 让 task.rev 与列表更新，再提示并重绘。
+    if (code === "rev-conflict" || code === "record-not-found") await loadBoard(false)
+    toast(code + (detail ? " · " + detail : ""), "error")
+    renderDetail()
+    return
+  }
+  toast(t("statusSaved") + " · " + statusLabel(status), "success")
+  // 刷新 /board：任务按新 status 移到对应页签（不在当前页签时选中会由 loadBoard 纠正）。
+  await loadBoard(false)
 }
 
 /* ---------------- task graph（执行图 tab） ---------------- */
@@ -1738,6 +1836,21 @@ function renderDetail() {
   phaseTag.className = "tag"
   phaseTag.textContent = task.status === "blocked" ? t("statusBlocked") : t("phase_" + taskPhase(task))
   head.appendChild(phaseTag)
+  // 手动切状态：负责人或看板管家可用（四态按钮，当前状态高亮）；其他会话禁用 + tooltip。
+  const canManage = canManageTask(task)
+  const statusBar = document.createElement("span")
+  statusBar.className = "status-bar"
+  for (const choice of STATUS_OPTIONS) {
+    const statusBtn = button(statusLabel(choice), "tiny" + (task.status === choice ? " active" : ""), () => void submitStatus(task, choice))
+    statusBtn.dataset.status = choice
+    statusBtn.disabled = !canManage || S.statusBusy
+    if (!canManage) {
+      statusBtn.title = t("leadOnlyStatus")
+      statusBtn.setAttribute("aria-disabled", "true")
+    }
+    statusBar.appendChild(statusBtn)
+  }
+  head.appendChild(statusBar)
   if (isMine(task)) {
     const tag = document.createElement("span")
     tag.className = "tag"
@@ -1817,7 +1930,6 @@ function renderDetail() {
     }
   }
 
-  const canManage = canManageTask(task)
   if (task.links.length || canManage) {
     const section = document.createElement("section")
     section.className = "task-links"
@@ -1900,6 +2012,7 @@ host.onReady((ctx) => {
   setText("app-title", t("tasks"))
   setText("refresh", t("refresh"))
   setText("sort-label", t("sort"))
+  updateOperatorEntry()
   const sortEl = el("sort")
   if (sortEl) {
     if (sortEl.options[0]) sortEl.options[0].textContent = t("manual")

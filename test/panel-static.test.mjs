@@ -280,6 +280,81 @@ test("panel adds lead-only link management via POST /task-links", () => {
   assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
 })
 
+test("panel adds four-state status switch via POST /task-status (lead/operator only)", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  for (const marker of [
+    "/task-status",
+    "function submitStatus",
+    'const STATUS_OPTIONS = ["active", "blocked", "done", "dropped"]',
+    "statusLabel",
+    "statusBusy",
+    "statusBar",
+    "statusBar.className = \"status-bar\"",
+    "leadOnlyStatus",
+    "statusSaved",
+    "expectRev: task.rev",
+    "taskId: task.id",
+    "session: S.me",
+    "statusBtn.disabled = !canManage || S.statusBusy",
+    "statusBtn.dataset.status = choice",
+    "task.status === choice ? \" active\" : \"\"",
+    "statusBtn.title = t(\"leadOnlyStatus\")",
+    "await loadBoard(false)",
+    "if (code === \"rev-conflict\" || code === \"record-not-found\") await loadBoard(false)"
+  ]) {
+    assert.ok(src.includes(marker), "src.js should contain status switch marker " + marker)
+  }
+  for (const text of ["仅负责人或看板管家可改状态", "状态已更新", "进行中", "阻塞", "已完成", "已废弃"]) {
+    assert.ok(src.includes(text), "src.js should contain status switch wording " + text)
+  }
+  assert.ok(/rev: Number\(record\.rev\) \|\| 0/.test(src), "taskOfRecord must expose rev for expectRev")
+  for (const marker of ["/task-status", "function submitStatus", "statusBar", "leadOnlyStatus", "STATUS_OPTIONS"]) {
+    assert.ok(main.includes(marker), "main.js should contain status switch marker " + marker)
+  }
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(ROLE_UI_RE.test(main), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
+  assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
+})
+
+test("panel header shows a fixed board-operator entry jumping to the first operator session", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  const html = read("panel/index.html")
+  for (const marker of [
+    "function operatorSessionId",
+    "function updateOperatorEntry",
+    "operatorSessionId()",
+    "S.operators instanceof Set",
+    'const btn = el("operator-entry")',
+    "btn.textContent = t(\"operatorEntry\")",
+    "btn.title = t(\"operatorEntryTitle\")",
+    "btn.setAttribute(\"aria-label\", t(\"operatorEntryTitle\"))",
+    "btn.hidden = !ses",
+    "btn.disabled = !ses",
+    "btn.onclick = () => {",
+    "void gotoSession(ses).catch((error) => toast(String((error && error.code) || \"ERR\"), \"error\"))",
+    "updateOperatorEntry()"
+  ]) {
+    assert.ok(src.includes(marker), "src.js should contain operator entry marker " + marker)
+  }
+  for (const text of ["看板管家", "打开看板管家会话", "Board operator", "Open the board operator session"]) {
+    assert.ok(src.includes(text), "src.js should contain operator entry wording " + text)
+  }
+  for (const marker of ["operator-entry", "operatorEntry", "operatorEntryTitle", "operatorSessionId", "updateOperatorEntry", "gotoSession(ses)"]) {
+    assert.ok(main.includes(marker), "main.js should contain operator entry marker " + marker)
+  }
+  assert.ok(html.includes('id="operator-entry"'), "index.html should render the operator entry button in the header")
+  assert.ok(/<button id="operator-entry"[^>]*hidden/.test(html), "operator entry starts hidden until /board runtime.operators is loaded")
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(ROLE_UI_RE.test(main), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
+  assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
+})
+
 test("panel renders task graph tab with read-only /task-graph data and prototype structure", () => {
   const src = read("panel/src.js")
   const main = read("panel/main.js")

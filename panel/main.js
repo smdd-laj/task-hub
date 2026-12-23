@@ -2004,6 +2004,10 @@ ${GUEST_UI_LOOK_CSS}`;
       linkEmpty: "No links yet",
       linkInvalid: "Each link needs a label (1..80 chars) and an http(s):// or single-/ URL (max 1000)",
       leadOnlyLinks: "Only the lead session or board operator can edit links",
+      leadOnlyStatus: "Only the lead session or board operator can change status",
+      statusSaved: "Status updated",
+      operatorEntry: "Board operator",
+      operatorEntryTitle: "Open the board operator session",
       tabDetail: "Details",
       tabGraph: "Exec graph",
       graphOnlyRunning: "Running only",
@@ -2097,6 +2101,10 @@ ${GUEST_UI_LOOK_CSS}`;
       linkEmpty: "\u8FD8\u6CA1\u6709\u94FE\u63A5",
       linkInvalid: "\u6BCF\u6761\u94FE\u63A5\u9700\u8981 1..80 \u5B57\u6587\u6848\u548C http(s):// \u6216\u5355 / \u94FE\u63A5\u5730\u5740\uFF08\u22641000\uFF09",
       leadOnlyLinks: "\u4EC5\u8D1F\u8D23\u4EBA\u6216\u770B\u677F\u7BA1\u5BB6\u53EF\u7BA1\u7406\u94FE\u63A5",
+      leadOnlyStatus: "\u4EC5\u8D1F\u8D23\u4EBA\u6216\u770B\u677F\u7BA1\u5BB6\u53EF\u6539\u72B6\u6001",
+      statusSaved: "\u72B6\u6001\u5DF2\u66F4\u65B0",
+      operatorEntry: "\u770B\u677F\u7BA1\u5BB6",
+      operatorEntryTitle: "\u6253\u5F00\u770B\u677F\u7BA1\u5BB6\u4F1A\u8BDD",
       tabDetail: "\u8BE6\u60C5",
       tabGraph: "\u6267\u884C\u56FE",
       graphOnlyRunning: "\u4EC5\u6267\u884C\u4E2D",
@@ -2155,6 +2163,7 @@ ${GUEST_UI_LOOK_CSS}`;
     linksDraft: [],
     linksBusy: false,
     linksError: "",
+    statusBusy: false,
     detailTab: "detail",
     graph: { taskId: "", loading: false, error: "", at: 0, data: null },
     graphClosed: /* @__PURE__ */ new Set(),
@@ -2270,6 +2279,7 @@ ${GUEST_UI_LOOK_CSS}`;
       S.loadError = String(error && error.message || error || "ERR");
     }
     S.loading = false;
+    updateOperatorEntry();
     ensureLivePlaceholders(S.live, [...S.tasks.values()]);
     const list = visibleTasks();
     if (S.selected && !list.some((task) => task.id === S.selected)) S.selected = list[0] ? list[0].id : null;
@@ -3123,6 +3133,30 @@ ${GUEST_UI_LOOK_CSS}`;
   function isOperator() {
     return Boolean(S.me) && S.operators instanceof Set && S.operators.has(S.me);
   }
+  function operatorSessionId() {
+    if (!(S.operators instanceof Set)) return "";
+    for (const id of S.operators) {
+      if (typeof id === "string" && id) return id;
+    }
+    return "";
+  }
+  function updateOperatorEntry() {
+    const btn = el2("operator-entry");
+    if (!btn) return;
+    const ses = operatorSessionId();
+    btn.textContent = t("operatorEntry");
+    btn.title = t("operatorEntryTitle");
+    btn.setAttribute("aria-label", t("operatorEntryTitle"));
+    btn.hidden = !ses;
+    btn.disabled = !ses;
+    if (!ses) {
+      btn.onclick = null;
+      return;
+    }
+    btn.onclick = () => {
+      void gotoSession(ses).catch((error) => toast(String(error && error.code || "ERR"), "error"));
+    };
+  }
   function canManageTask(task) {
     return isLeadOf(task) || isOperator();
   }
@@ -3277,6 +3311,58 @@ ${GUEST_UI_LOOK_CSS}`;
     S.linksError = code + (detail ? " \xB7 " + detail : "");
     toast(S.linksError, "error");
     renderDetail();
+  }
+  var STATUS_OPTIONS = ["active", "blocked", "done", "dropped"];
+  function statusLabel(status) {
+    return status === "blocked" ? t("statusBlocked") : t("phase_" + status);
+  }
+  async function submitStatus(task, status) {
+    if (S.statusBusy) return;
+    if (!canManageTask(task)) {
+      toast(t("leadOnlyStatus"), "error");
+      return;
+    }
+    if (task.status === status) return;
+    S.statusBusy = true;
+    renderDetail();
+    let res = null;
+    let data = null;
+    let code = "";
+    let detail = "";
+    try {
+      res = await host.serviceRequest({
+        method: "POST",
+        path: "/task-status",
+        body: JSON.stringify({
+          taskId: task.id,
+          session: S.me,
+          expectRev: task.rev,
+          status
+        })
+      });
+      const text = typeof res?.body === "string" ? res.body : "";
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+        const err = data && data.error;
+        code = typeof err === "string" ? err : err && (err.code || err.error) || "ERR";
+        detail = data && data.detail ? String(data.detail) : "";
+      }
+    } catch (error) {
+      code = String(error && error.code || error && error.message || "ERR");
+    }
+    S.statusBusy = false;
+    if (code) {
+      if (code === "rev-conflict" || code === "record-not-found") await loadBoard(false);
+      toast(code + (detail ? " \xB7 " + detail : ""), "error");
+      renderDetail();
+      return;
+    }
+    toast(t("statusSaved") + " \xB7 " + statusLabel(status), "success");
+    await loadBoard(false);
   }
   function graphOpenSession(sessionId) {
     void gotoSession(sessionId).catch(
@@ -3635,6 +3721,20 @@ ${GUEST_UI_LOOK_CSS}`;
     phaseTag.className = "tag";
     phaseTag.textContent = task.status === "blocked" ? t("statusBlocked") : t("phase_" + taskPhase(task));
     head.appendChild(phaseTag);
+    const canManage = canManageTask(task);
+    const statusBar = document.createElement("span");
+    statusBar.className = "status-bar";
+    for (const choice of STATUS_OPTIONS) {
+      const statusBtn = button2(statusLabel(choice), "tiny" + (task.status === choice ? " active" : ""), () => void submitStatus(task, choice));
+      statusBtn.dataset.status = choice;
+      statusBtn.disabled = !canManage || S.statusBusy;
+      if (!canManage) {
+        statusBtn.title = t("leadOnlyStatus");
+        statusBtn.setAttribute("aria-disabled", "true");
+      }
+      statusBar.appendChild(statusBtn);
+    }
+    head.appendChild(statusBar);
     if (isMine(task)) {
       const tag = document.createElement("span");
       tag.className = "tag";
@@ -3707,7 +3807,6 @@ ${GUEST_UI_LOOK_CSS}`;
         box.appendChild(grid);
       }
     }
-    const canManage = canManageTask(task);
     if (task.links.length || canManage) {
       const section = document.createElement("section");
       section.className = "task-links";
@@ -3787,6 +3886,7 @@ ${GUEST_UI_LOOK_CSS}`;
     setText2("app-title", t("tasks"));
     setText2("refresh", t("refresh"));
     setText2("sort-label", t("sort"));
+    updateOperatorEntry();
     const sortEl = el2("sort");
     if (sortEl) {
       if (sortEl.options[0]) sortEl.options[0].textContent = t("manual");
