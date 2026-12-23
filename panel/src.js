@@ -24,7 +24,6 @@ const DICT = {
     running: "running", runningChild: "subagent", waiting: "waiting for answer", idle: "idle", statusWaiting: "waiting", statusRunning: "running", failed: "failed", unknown: "—",
     waitJumpHint: (list) => "Waiting for an answer — click to open the session:\n" + list,
     lastTurn: "last", done: "done", noFolder: "no folder",
-    roleMain: "main", roleHelper: "helper", roleNone: "unset", overCap: "over 3",
     activeBadge: "Active",
     activeBadgeHint: (list) => "Active sessions \u2014 click to open:\n" + list,
     activePanelTitle: "Active sessions",
@@ -48,7 +47,6 @@ const DICT = {
     running: "运行中", runningChild: "子代理", waiting: "待回答", idle: "空闲", statusWaiting: "待回答", statusRunning: "运行中", failed: "失败", unknown: "—",
     waitJumpHint: (list) => "待回答 — 点击打开会话：\n" + list,
     lastTurn: "上轮", done: "完成", noFolder: "无目录",
-    roleMain: "主线", roleHelper: "辅助", roleNone: "未标", overCap: "超过三个",
     activeBadge: "活跃",
     activeBadgeHint: (list) => "活跃会话 — 点击打开：\n" + list,
     activePanelTitle: "活跃会话",
@@ -768,13 +766,6 @@ function memberRow(task, member) {
     tag.textContent = member.project
     title.appendChild(tag)
   }
-  const role = member.role === "main" || member.role === "helper" ? member.role : ""
-  {
-    const tag = document.createElement("span")
-    tag.className = "tag role-" + (role || "none")
-    tag.textContent = role ? t(role === "main" ? "roleMain" : "roleHelper") : t("roleNone")
-    title.appendChild(tag)
-  }
   if (member.sessionId === S.me) {
     const tag = document.createElement("span")
     tag.className = "tag"
@@ -880,12 +871,6 @@ function groupHeader(task, key, list, hasCoord) {
     tag.textContent = t("coordGroup")
     name.appendChild(tag)
   }
-  const count = document.createElement("span")
-  count.className = "group-count"
-  const mainCount = list.filter((m) => m.role !== "helper").length
-  const helperCount = list.filter((m) => m.role === "helper").length
-  count.textContent = `${mainCount} ${t("roleMain")} \u00b7 ${helperCount} ${t("roleHelper")}` + (list.length > 3 ? " \u00b7 " + t("overCap") : "")
-  count.classList.toggle("bad", list.length > 3 || mainCount > 1)
   const state = document.createElement("span")
   state.className = "state"
   paintGroupState(state, list)
@@ -893,7 +878,7 @@ function groupHeader(task, key, list, hasCoord) {
   const toggle = document.createElement("button")
   toggle.type = "button"
   toggle.className = "group-toggle"
-  toggle.append(caret, name, count, state)
+  toggle.append(caret, name, state)
   toggle.onclick = () => {
     if (S.expanded.has(key)) S.expanded.delete(key)
     else S.expanded.add(key)

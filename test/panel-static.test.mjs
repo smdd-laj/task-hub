@@ -11,6 +11,9 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8")
 const LEGACY_DOC_RE =
   /HEAD\.md|SUMMARY\.md|RUNBOOK\.md|DECISIONS\.md|progress\/|buckets\.json|patrol\.json|state\/dispatch|tasks\.json|\/tasks\/save|\/schedules|panel-timing|让协调收拢|超预算|网页看板|webBoard/
 
+const ROLE_UI_RE =
+  /主线|辅助|未标|roleMain|roleHelper|roleNone|overCap|role-main|role-helper|role-none|超过三个|over 3/
+
 test("manifest: version 2.0.0, sessions + service only (no prompt/filesystem)", () => {
   const pkg = JSON.parse(read("package.json"))
   assert.equal(pkg.version, "2.0.0")
@@ -104,11 +107,17 @@ test("panel/src.js keeps old UI interactions on top of GET /board without legacy
 
 test("panel/main.js built bundle keeps old UI strings/interactions and has no legacy refs", () => {
   const main = read("panel/main.js")
-  for (const marker of ["/board", "onSessions", "openSession", "openActivePanel", "renderTabs", "gotoSession", "activeMembers", "phase_active", "phase_done", "phase_dropped", "activePanelTitle", "statusWaiting"]) {
+  for (const marker of ["/board", "onSessions", "openSession", "openActivePanel", "renderTabs", "gotoSession", "activeMembers", "activeBadge", "phase_active", "phase_done", "phase_dropped", "activePanelTitle", "statusWaiting"]) {
     assert.ok(main.includes(marker), "main.js should contain " + marker)
   }
   assert.equal(LEGACY_DOC_RE.test(main), false)
   assert.equal(/host\.(?:readFile|writeFile|compose|storage)\b/.test(main), false)
   assert.equal(main.includes("patrolPrompt"), false)
   assert.equal(main.includes("settlePrompt"), false)
+})
+
+test("panel drops legacy member role labels and group role counts (2026-12-22)", () => {
+  for (const rel of ["panel/src.js", "panel/main.js", "panel/index.html"]) {
+    assert.equal(ROLE_UI_RE.test(read(rel)), false, rel + " still contains legacy role UI")
+  }
 })

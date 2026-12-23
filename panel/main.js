@@ -1871,10 +1871,6 @@ ${GUEST_UI_LOOK_CSS}`;
       lastTurn: "last",
       done: "done",
       noFolder: "no folder",
-      roleMain: "main",
-      roleHelper: "helper",
-      roleNone: "unset",
-      overCap: "over 3",
       activeBadge: "Active",
       activeBadgeHint: (list) => "Active sessions \u2014 click to open:\n" + list,
       activePanelTitle: "Active sessions",
@@ -1926,10 +1922,6 @@ ${GUEST_UI_LOOK_CSS}`;
       lastTurn: "\u4E0A\u8F6E",
       done: "\u5B8C\u6210",
       noFolder: "\u65E0\u76EE\u5F55",
-      roleMain: "\u4E3B\u7EBF",
-      roleHelper: "\u8F85\u52A9",
-      roleNone: "\u672A\u6807",
-      overCap: "\u8D85\u8FC7\u4E09\u4E2A",
       activeBadge: "\u6D3B\u8DC3",
       activeBadgeHint: (list) => "\u6D3B\u8DC3\u4F1A\u8BDD \u2014 \u70B9\u51FB\u6253\u5F00\uFF1A\n" + list,
       activePanelTitle: "\u6D3B\u8DC3\u4F1A\u8BDD",
@@ -2610,13 +2602,6 @@ ${GUEST_UI_LOOK_CSS}`;
       tag.textContent = member.project;
       title.appendChild(tag);
     }
-    const role = member.role === "main" || member.role === "helper" ? member.role : "";
-    {
-      const tag = document.createElement("span");
-      tag.className = "tag role-" + (role || "none");
-      tag.textContent = role ? t(role === "main" ? "roleMain" : "roleHelper") : t("roleNone");
-      title.appendChild(tag);
-    }
     if (member.sessionId === S.me) {
       const tag = document.createElement("span");
       tag.className = "tag";
@@ -2715,12 +2700,6 @@ ${GUEST_UI_LOOK_CSS}`;
       tag.textContent = t("coordGroup");
       name.appendChild(tag);
     }
-    const count = document.createElement("span");
-    count.className = "group-count";
-    const mainCount = list.filter((m) => m.role !== "helper").length;
-    const helperCount = list.filter((m) => m.role === "helper").length;
-    count.textContent = `${mainCount} ${t("roleMain")} \xB7 ${helperCount} ${t("roleHelper")}` + (list.length > 3 ? " \xB7 " + t("overCap") : "");
-    count.classList.toggle("bad", list.length > 3 || mainCount > 1);
     const state = document.createElement("span");
     state.className = "state";
     paintGroupState(state, list);
@@ -2728,7 +2707,7 @@ ${GUEST_UI_LOOK_CSS}`;
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "group-toggle";
-    toggle.append(caret, name, count, state);
+    toggle.append(caret, name, state);
     toggle.onclick = () => {
       if (S.expanded.has(key)) S.expanded.delete(key);
       else S.expanded.add(key);
