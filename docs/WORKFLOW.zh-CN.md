@@ -5,7 +5,7 @@
 ## 一、任务定位与数据流
 
 - **唯一真源**：薄记录 `~/.task-hub/board/tasks/<id>.json`（字段 `version/id/title/goal/acceptance/constraints/status/statusLine/leadSessionId/workers/links/createdAt/updatedAt/rev`）。只有任务负责人（`leadSessionId`）用 `taskhub record-set --task <id> --session <ses_lead> ...` 写；`record-list` / `record-show` 只读。
-- **看板**：只有 OpenChamber 的 Task Hub 面板，读 `GET /board` + `host.onSessions` 推送展示，按「任务 → 负责人（lead）→ workers」定位；唯一受控写入是分组头「+」→ `POST /task-worker`（仅负责人会话且能解析绝对目录时可用，校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）。面板「活跃」含负责人与成员；负责人/成员有未回答的 `lead.digest` 问题卡或等待输入时显示「待回答」标签（来自 service 读取宿主 session metadata 的 `runtime.pending`：主路径是面板每次 `/board` 刷新时 service 按约 1.5s TTL 拉取宿主会话列表，失败静默保旧值并退避约 6.5s；另有 30 秒兜底刷新 `loadBoard`+`refreshHost`）。没有 Web 站点/11239 页面，不生成 HTML。
+- **看板**：只有 OpenChamber 的 Task Hub 面板，读 `GET /board` + `host.onSessions` 推送展示，按「任务 → 负责人（lead）→ workers」定位；受控写入两个入口：分组头「+」→ `POST /task-worker`（仅负责人会话且能解析绝对目录时可用，校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与链接区「管理链接」→ `POST /task-links`（仅负责人会话，校验 `leadSessionId`+`expectRev`，仅替换 `links`，body ≤64KB，非法链接 400 `invalid-links`）。面板「活跃」含负责人与成员；负责人/成员有未回答的 `lead.digest` 问题卡或等待输入时显示「待回答」标签（来自 service 读取宿主 session metadata 的 `runtime.pending`：主路径是面板每次 `/board` 刷新时 service 按约 1.5s TTL 拉取宿主会话列表，失败静默保旧值并退避约 6.5s；另有 30 秒兜底刷新 `loadBoard`+`refreshHost`）。没有 Web 站点/11239 页面，不生成 HTML。
 - **旧三级目录（仓库 → 主检出/执行 → 会话，`board.repos`）随 v1 退役**。`repos.json` 只用于 `taskhub repo-list` 与 `worktree-create`/`worker-add` 选仓库；成员目录写在薄记录 `workers[].directory`（绝对路径）。
 - **工作区约定**：worktree 落在 `D:\work\<repo>--worktrees\<名字>`；一个工作区钉一条分支。主检出平时只读（仅 `fetch`/`log`/`show`/`diff`）；合并 `test`/`develop`/`release` 时在仓库主检出临时 `git switch --detach origin/<branch>`，合完切回 `master|main`。`taskhub worktree-create` 只建 git worktree，不写名册/不写记录；**新增 worker 优先用一条龙 `taskhub worker-add --task <id> --session <ses_lead> --repo <alias|abs> --branch feature/<slug> [--project <s>] [--label <s>] [--expect-rev N] [--dry-run]`**：校验 `--session == leadSessionId`，建 worktree + 在该目录建 worker 会话，再把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers[]`（`rev+1`；不写旧 `role`；不写 `tasks.json`/旧文档）。
 - **只读检查**：`taskhub record-list [--status active|blocked|done|dropped]`、`taskhub record-show --task <id>`、`taskhub list [--active]`、`taskhub doctor`（薄记录 + legacy 摘要 + 孤儿任务目录）。旧任务可用 `task-show`/`overview`/`check` 只读旧 `tasks.json`。
@@ -32,7 +32,7 @@
 
 | 位置 | 谁写 | 说明 |
 |---|---|---|
-| `~/.task-hub/board/tasks/<id>.json` | **仅负责人**（`record-set` / 面板新会话 `POST /task-worker` / `worker-add`） | 唯一真源；原子写、`rev+1`、写前备份、`--expect-rev` 防覆盖；未知字段拒绝；`/task-worker` 校验 leadSessionId+expectRev，建会话后只追加 `{sessionId,label,project?,directory}`（不写 role/prompt/旧名册） |
+| `~/.task-hub/board/tasks/<id>.json` | **仅负责人**（`record-set` / 面板新会话 `POST /task-worker` / 面板链接管理 `POST /task-links` / `worker-add`） | 唯一真源；原子写、`rev+1`、写前备份、`--expect-rev` 防覆盖；未知字段拒绝；`/task-worker` 校验 leadSessionId+expectRev，建会话后只追加 `{sessionId,label,project?,directory}`（不写 role/prompt/旧名册）；`/task-links` 同校验，仅替换 `links[]`（≤20 条 `{label,href}`，label 1..80、href `http(s)://` 或单 `/` ≤1000，非法 400 `invalid-links`） |
 | `~/.task-hub/tasks/<id>/deliverables/` | 各会话按需 | 方案、提测、工单等成品；可选，不强制 |
 | 自己的可选工作底稿（如 `progress/progress-<id后6位>.md`） | 本人 | 可选，不作验收/看板依据；不强制、无预算门禁 |
 | `HEAD.md` / `SUMMARY.md` / `RUNBOOK.md` / `DECISIONS.md` / `progress/` 旧文件 / `buckets.json` / `patrol.json` / `state/dispatch` | — | **不再要求、不再生成**；旧任务里已有文件原地冻结只读不删 |
@@ -54,7 +54,7 @@
    - 子代理只回报父会话，禁止直发协调（指令写「只回报父会话，不要跨会话发消息」）。
    - 协调收到 `[INTERIM]` 按在跑记、不结案；超时无 `[FINAL]` 用 `session.status` + `session.messages` 查；收到 `[FINAL]` 核验证据后才 `record-set` 收口；`NO_CROSS_SESSION_TOOL` 走查 `session.messages` 取回。
    - 回执固定四行：回执 / 证据 / 卡点 / 下一步；成员不自己向用户弹问题，选项写进回执卡点由负责人统一问。
-6. **维护薄记录**：有变化才写，`taskhub record-set --task <id> --session <ses_lead> --expect-rev <rev> --line "..." [--status ...] [--workers-json ...] [--links-json ...]`；先用 `record-show` 取 `rev`；非 lead 会被拒（`not-lead`）；失败原样回报。
+6. **维护薄记录**：有变化才写，`taskhub record-set --task <id> --session <ses_lead> --expect-rev <rev> --line "..." [--status ...] [--workers-json ...] [--links-json ...]`；先用 `record-show` 取 `rev`；非 lead 会被拒（`not-lead`）；失败原样回报。链接按 `rules/task-collab.md` 第十节「任务链接（links）规范」：只放本任务直接相关外部入口（成员 MR/DMS、云效需求/任务、飞书话题/文档等），label 用 `<类型> <编号>（<用途>·<状态>）` 并随进展更新状态，撤回/驳回/完成后不再需要的移除；负责人可在面板链接区「管理链接」（`POST /task-links`）增改删。
 7. **收口**：有出处的结论写进 `statusLine`/`status`/`workers`/`links`；成品放可选 `deliverables/`；不再写 `HEAD.md`/`SUMMARY.md`/`RUNBOOK.md`/`DECISIONS.md`/`progress`/`patrol.json`/`state/dispatch`，不跑 `board-gen`。
 
 ## 五、停点

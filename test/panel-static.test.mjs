@@ -218,6 +218,43 @@ test("panel shows waiting for pending lead questions and counts lead as active",
   assert.equal(LEGACY_DOC_RE.test(main), false)
 })
 
+test("panel adds lead-only link management via POST /task-links", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  const html = read("panel/index.html")
+  for (const marker of [
+    "/task-links",
+    "function isLeadOf",
+    "function startLinksEdit",
+    "function linksEditor",
+    "async function submitLinks",
+    "linksEditFor",
+    "S.me === task.coordinator",
+    "manageLinks",
+    "addLink",
+    "removeLink",
+    "linkInvalid",
+    "linksSaved",
+    "expectRev: task.rev",
+    "task-links-editor"
+  ]) {
+    assert.ok(src.includes(marker), "src.js should contain link management marker " + marker)
+  }
+  for (const text of ["管理链接", "添加链接", "保存", "保存中", "链接已保存", "仅负责人会话可管理链接"]) {
+    assert.ok(src.includes(text), "src.js should contain link management wording " + text)
+  }
+  assert.ok(main.includes("/task-links"), "main.js should call /task-links")
+  assert.ok(main.includes("linksEditor") && main.includes("submitLinks"), "main.js should include link editor helpers")
+  for (const marker of [".task-links-head", ".task-links-editor", ".task-link-row", ".task-links-actions", ".task-links-empty"]) {
+    assert.ok(html.includes(marker), "index.html should contain link editor style " + marker)
+  }
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(ROLE_UI_RE.test(main), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
+  assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
+})
+
 test("panel renders task links as standalone rows with task-link classes", () => {
   const src = read("panel/src.js")
   const html = read("panel/index.html")

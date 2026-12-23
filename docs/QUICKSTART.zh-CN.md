@@ -12,10 +12,10 @@
 
 OpenChamber → **设置 → 扩展** → 粘贴本仓库地址（或本地文件夹、ZIP）→ 添加。
 
-2.0.0 清单只声明 `sessions` 能力与 service（只读接口 + 受控新会话 `POST /task-worker`），已删除 `filesystem`/`prompt`：
+2.0.0 清单只声明 `sessions` 能力与 service（只读接口 + 受控 `POST /task-worker`、`POST /task-links`），已删除 `filesystem`/`prompt`：
 
 - `sessions`：列项目和会话、打开聊天；宿主要求批准时批准这一项即可；
-- 服务保留只读 `GET /health`、`GET /states`、`GET /board`，外加受控写入 `POST /task-worker`（面板分组头「新会话」：校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）；旧写端点返回 `410 deprecated`。
+- 服务保留只读 `GET /health`、`GET /states`、`GET /board`，外加两个受控写入：`POST /task-worker`（面板分组头「新会话」：校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与 `POST /task-links`（面板链接区「管理链接」：同校验，仅替换 `links`，经记录 schema 拒绝非法链接，body ≤64KB）；旧写端点返回 `410 deprecated`。
 
 从 1.x 升级：替换扩展后重载扩展并重启 service/OpenChamber；不再需要旧的 `~/.task-hub/**` 文件系统授权；只有宿主提示时才重新批准 `sessions`。
 
@@ -102,7 +102,9 @@ taskhub worker-add --task task-xxxxxx --session ses_xxx --repo cashier --branch 
 
 它会校验 `--session == leadSessionId`（否则 `lead-mismatch`）、按 `worktree-create` 同款规则建 git worktree、在 worktree 目录建 worker 会话（默认代理 `分档开发主代理`，标题默认 `<taskId> · <label || branch>`）、把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers`（`rev+1` + 备份；不写旧 `role`）；不写 `tasks.json`/旧文档。也可分步：`worktree-create`（只建 git worktree）+ `session-create` + `record-set --workers-json`。
 
-面板分组头的「+」是面板唯一的受控写入入口：仅当当前会话等于该任务 `leadSessionId` 且该组能解析出绝对目录时可用；点击展开内联表单（标题、代理下拉、可选显示名；无角色、无初始消息），提交 `POST /task-worker`（带 `leadSessionId`+`expectRev` 校验）后刷新 `/board` 并跳到新会话。失败显示错误码；若会话已建但记录未写，会提示复制 sessionId 以便 `record-set` 补救。
+面板分组头的「+」与详情底部链接区的「管理链接」是面板仅有的两个受控写入入口：分组头「+」仅当当前会话等于该任务 `leadSessionId` 且该组能解析出绝对目录时可用；点击展开内联表单（标题、代理下拉、可选显示名；无角色、无初始消息），提交 `POST /task-worker`（带 `leadSessionId`+`expectRev` 校验）后刷新 `/board` 并跳到新会话。失败显示错误码；若会话已建但记录未写，会提示复制 sessionId 以便 `record-set` 补救。
+
+链接区「管理链接」仅负责人可见（负责人即使当前无链接也能添加；非负责人只读、无链接时不显示该块）：内联编辑逐条 label/href + 删除/添加，保存提交 `POST /task-links`（`{taskId, session, links, expectRev}`，label 1..80、href `http(s)://` 或单 `/` 且 ≤1000、最多 20 条；客户端先做基本校验，以服务端为准），成功刷新 `/board` 并关闭编辑，失败保留编辑内容并显示错误码/detail；全部删完可保存空数组。链接规范见 `rules/task-collab.md` 第十节「任务链接（links）规范」。
 
 只读检查（不写文件、不 fetch、不切分支）：
 

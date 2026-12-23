@@ -216,8 +216,14 @@
   .dirs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0 8px; border-bottom: 1px solid var(--line); }
   .dirs-label { font-size: 11px; color: var(--hint); }
   .task-links { margin: 4px 0 8px; padding: 8px 0 4px; border-top: 1px solid var(--line); }
-  .task-links-title { font-size: 11px; color: var(--hint); margin-bottom: 6px; }
+  .task-links-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+  .task-links-title { font-size: 11px; color: var(--hint); }
   .task-links-list { display: flex; flex-direction: column; gap: 4px; }
+  .task-links-editor { display: flex; flex-direction: column; gap: 4px; }
+  .task-link-row { display: flex; align-items: center; gap: 4px; }
+  .task-link-row .rename { min-width: 4rem; }
+  .task-links-actions { display: flex; align-items: center; gap: 6px; padding-top: 2px; }
+  .task-links-empty { font-size: 11px; color: var(--hint); padding: 2px 0; }
   .task-link {
     display: flex; align-items: flex-start; gap: 6px;
     padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px;

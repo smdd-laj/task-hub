@@ -45,7 +45,13 @@ const DICT = {
     orphanSession: "Session created but not saved to the record — copy the id and repair with record-set",
     copyId: "Copy id",
     open: "Open this session", gone: "Session not found",
-    loading: "Loading", thisSession: "this session"
+    loading: "Loading", thisSession: "this session",
+    manageLinks: "Edit links", addLink: "Add link", linkLabel: "Label", linkHref: "URL",
+    linkLabelHint: "e.g. MR 123 (purpose · status)", linkHrefHint: "https://... or /path",
+    removeLink: "Remove", save: "Save", saving: "Saving", linksSaved: "Links saved",
+    linkEmpty: "No links yet",
+    linkInvalid: "Each link needs a label (1..80 chars) and an http(s):// or single-/ URL (max 1000)",
+    leadOnlyLinks: "Only the lead session can edit links"
   },
   zh: {
     tasks: "任务", refresh: "刷新",
@@ -76,7 +82,13 @@ const DICT = {
     orphanSession: "会话已建但记录未写，请复制 id 后用 record-set 补救",
     copyId: "复制 id",
     open: "打开这个会话", gone: "会话不存在",
-    loading: "读取中", thisSession: "本会话"
+    loading: "读取中", thisSession: "本会话",
+    manageLinks: "管理链接", addLink: "添加链接", linkLabel: "显示文案", linkHref: "链接地址",
+    linkLabelHint: "如 MR 123（用途·状态）", linkHrefHint: "https://... 或 /路径",
+    removeLink: "删除", save: "保存", saving: "保存中", linksSaved: "链接已保存",
+    linkEmpty: "还没有链接",
+    linkInvalid: "每条链接需要 1..80 字文案和 http(s):// 或单 / 链接地址（≤1000）",
+    leadOnlyLinks: "仅负责人会话可管理链接"
   }
 }
 
@@ -92,6 +104,7 @@ const S = {
   boardAt: 0, reloadTimer: 0, fallbackTimer: 0, ticker: 0,
   newFor: "", newTitle: "", newLabel: "", newAgent: "分档开发主代理",
   newBusy: false, newError: "", newCreated: null,
+  linksEditFor: "", linksDraft: [], linksBusy: false, linksError: "",
   subscribed: new Set(), mounted: false
 }
 
@@ -1182,6 +1195,169 @@ function infoBlock(label, text) {
   return box
 }
 
+function isLeadOf(task) {
+  return Boolean(S.me) && S.me === task.coordinator
+}
+
+function validLinkHref(href) {
+  const value = String(href || "")
+  return /^https?:\/\//i.test(value) || (value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\"))
+}
+
+function startLinksEdit(task) {
+  if (!isLeadOf(task)) {
+    toast(t("leadOnlyLinks"), "error")
+    return
+  }
+  if (S.linksBusy) return
+  // 不同任务的旧草稿直接丢弃，草稿只服务当前 task.id。
+  if (S.linksEditFor && S.linksEditFor !== task.id) {
+    S.linksDraft = []
+    S.linksError = ""
+  }
+  S.linksEditFor = task.id
+  S.linksDraft = (task.links || []).map((link) => ({
+    label: String((link && link.label) || ""),
+    href: String((link && link.href) || "")
+  }))
+  S.linksError = ""
+  renderDetail()
+}
+
+function linksEditor(task) {
+  const box = document.createElement("div")
+  box.className = "task-links-editor"
+  S.linksDraft.forEach((item, index) => {
+    const row = document.createElement("div")
+    row.className = "task-link-row"
+    const labelInput = document.createElement("input")
+    labelInput.type = "text"
+    labelInput.className = "rename"
+    labelInput.placeholder = t("linkLabelHint")
+    labelInput.title = t("linkLabel")
+    labelInput.value = item.label
+    labelInput.disabled = S.linksBusy
+    labelInput.oninput = () => {
+      S.linksDraft[index].label = labelInput.value
+    }
+    const hrefInput = document.createElement("input")
+    hrefInput.type = "text"
+    hrefInput.className = "rename"
+    hrefInput.placeholder = t("linkHrefHint")
+    hrefInput.title = t("linkHref")
+    hrefInput.value = item.href
+    hrefInput.disabled = S.linksBusy
+    hrefInput.oninput = () => {
+      S.linksDraft[index].href = hrefInput.value
+    }
+    const remove = button(t("removeLink"), "danger", () => {
+      if (S.linksBusy) return
+      S.linksDraft.splice(index, 1)
+      renderDetail()
+    })
+    remove.disabled = S.linksBusy
+    row.append(labelInput, hrefInput, remove)
+    box.appendChild(row)
+  })
+  const actions = document.createElement("div")
+  actions.className = "task-links-actions"
+  const add = button(t("addLink"), "", () => {
+    if (S.linksBusy) return
+    S.linksDraft.push({ label: "", href: "" })
+    renderDetail()
+  })
+  add.disabled = S.linksBusy
+  const save = button(S.linksBusy ? t("saving") : t("save"), "primary", () => void submitLinks(task))
+  save.disabled = S.linksBusy
+  const cancel = button(t("cancel"), "", () => {
+    if (S.linksBusy) return
+    S.linksEditFor = ""
+    S.linksDraft = []
+    S.linksError = ""
+    renderDetail()
+  })
+  cancel.disabled = S.linksBusy
+  actions.append(add, save, cancel)
+  if (S.linksError) {
+    const err = document.createElement("div")
+    err.className = "orphan"
+    err.textContent = S.linksError
+    box.appendChild(err)
+  }
+  box.appendChild(actions)
+  return box
+}
+
+async function submitLinks(task) {
+  if (S.linksBusy) return
+  if (!isLeadOf(task)) {
+    toast(t("leadOnlyLinks"), "error")
+    return
+  }
+  const cleaned = []
+  for (const item of S.linksDraft) {
+    const label = String((item && item.label) || "").trim()
+    const href = String((item && item.href) || "").trim()
+    if (!label || label.length > 80 || !href || href.length > 1000 || !validLinkHref(href)) {
+      S.linksError = t("linkInvalid")
+      renderDetail()
+      return
+    }
+    cleaned.push({ label, href })
+  }
+  if (cleaned.length > 20) {
+    S.linksError = t("linkInvalid")
+    renderDetail()
+    return
+  }
+  S.linksBusy = true
+  S.linksError = ""
+  renderDetail()
+
+  let res = null
+  let data = null
+  let code = ""
+  let detail = ""
+  try {
+    res = await host.serviceRequest({
+      method: "POST",
+      path: "/task-links",
+      body: JSON.stringify({
+        taskId: task.id,
+        session: S.me,
+        links: cleaned,
+        expectRev: task.rev
+      })
+    })
+    const text = typeof res?.body === "string" ? res.body : ""
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+      const err = data && data.error
+      code = typeof err === "string" ? err : (err && (err.code || err.error)) || "ERR"
+      detail = data && data.detail ? String(data.detail) : ""
+    }
+  } catch (error) {
+    code = String((error && error.code) || (error && error.message) || "ERR")
+  }
+
+  S.linksBusy = false
+  if (!code) {
+    S.linksEditFor = ""
+    S.linksDraft = []
+    S.linksError = ""
+    toast(t("linksSaved"), "success")
+    await loadBoard(false)
+    return
+  }
+  S.linksError = code + (detail ? " · " + detail : "")
+  toast(S.linksError, "error")
+  renderDetail()
+}
+
 function renderDetail() {
   const box = el("detail")
   if (!box) return
@@ -1217,6 +1393,12 @@ function renderDetail() {
     box.appendChild(empty)
     box.scrollTop = scroll
     return
+  }
+  // 修复(2026-12-23)：链接编辑态只对当前任务生效；切到别的任务时清掉上一个任务的草稿与错误。
+  if (S.linksEditFor && S.linksEditFor !== task.id) {
+    S.linksEditFor = ""
+    S.linksDraft = []
+    S.linksError = ""
   }
 
   const head = document.createElement("div")
@@ -1281,40 +1463,57 @@ function renderDetail() {
     }
   }
 
-  if (task.links.length) {
+  const lead = isLeadOf(task)
+  if (task.links.length || lead) {
     const section = document.createElement("section")
     section.className = "task-links"
+    const head = document.createElement("div")
+    head.className = "task-links-head"
     const heading = document.createElement("div")
     heading.className = "task-links-title"
     heading.textContent = t("links")
-    const list = document.createElement("div")
-    list.className = "task-links-list"
-    for (const link of task.links) {
-      const href = String((link && link.href) || "")
-      if (!/^https?:\/\//i.test(href) && !(href.startsWith("/") && !href.startsWith("//") && !href.startsWith("/\\"))) continue
-      const a = document.createElement("a")
-      a.className = "task-link"
-      a.href = href
-      a.target = "_blank"
-      a.rel = "noopener noreferrer"
-      a.title = href
-      const icon = document.createElement("span")
-      icon.className = "task-link-icon"
-      icon.setAttribute("aria-hidden", "true")
-      icon.textContent = "↗"
-      const text = document.createElement("span")
-      text.className = "task-link-label"
-      text.textContent = link.label || href
-      a.append(icon, text)
-      a.onclick = (event) => {
-        if (typeof host.openUrl === "function") {
-          event.preventDefault()
-          void Promise.resolve(host.openUrl(href)).catch(() => {})
-        }
-      }
-      list.appendChild(a)
+    head.appendChild(heading)
+    if (lead && S.linksEditFor !== task.id) {
+      head.appendChild(button(t("manageLinks"), "accent", () => startLinksEdit(task)))
     }
-    section.append(heading, list)
+    section.appendChild(head)
+    if (S.linksEditFor === task.id) {
+      section.appendChild(linksEditor(task))
+    } else if (task.links.length) {
+      const list = document.createElement("div")
+      list.className = "task-links-list"
+      for (const link of task.links) {
+        const href = String((link && link.href) || "")
+        if (!validLinkHref(href)) continue
+        const a = document.createElement("a")
+        a.className = "task-link"
+        a.href = href
+        a.target = "_blank"
+        a.rel = "noopener noreferrer"
+        a.title = href
+        const icon = document.createElement("span")
+        icon.className = "task-link-icon"
+        icon.setAttribute("aria-hidden", "true")
+        icon.textContent = "↗"
+        const text = document.createElement("span")
+        text.className = "task-link-label"
+        text.textContent = link.label || href
+        a.append(icon, text)
+        a.onclick = (event) => {
+          if (typeof host.openUrl === "function") {
+            event.preventDefault()
+            void Promise.resolve(host.openUrl(href)).catch(() => {})
+          }
+        }
+        list.appendChild(a)
+      }
+      section.appendChild(list)
+    } else {
+      const empty = document.createElement("div")
+      empty.className = "task-links-empty"
+      empty.textContent = t("linkEmpty")
+      section.appendChild(empty)
+    }
     box.appendChild(section)
   }
   box.scrollTop = scroll

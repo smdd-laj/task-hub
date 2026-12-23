@@ -8,12 +8,14 @@ Task Hub is an OpenChamber panel, a small local status service, and the
 `taskhub` CLI for work that more than one session has to move forward. Each
 task has one small JSON record under `~/.task-hub/board/tasks/<id>.json`. The
 task lead (the session named by `leadSessionId`) is the only writer and updates
-the record through `taskhub record-set`. The panel is read-only except one
-controlled write: the lead session can add a new session from a group's `+`
+the record through `taskhub record-set`. The panel is read-only except two
+controlled writes: the lead session can add a new session from a group's `+`
 button (`POST /task-worker`, which validates `leadSessionId` and `expectRev`,
-creates the session, and appends a worker without role/prompt/legacy roster).
-The panel loads the board from the extension service (`GET /board`) and
-receives live session state through `host.onSessions`.
+creates the session, and appends a worker without role/prompt/legacy roster),
+and edit the task's `links` from the detail links section (`POST /task-links`,
+same checks, only replaces `links`). The panel loads the board from the
+extension service (`GET /board`) and receives live session state through
+`host.onSessions`.
 
 Task Hub 2.0 does not generate a web dashboard or any HTML pages, and there is
 no shared progress folder. The old `tasks.json` roster and the old per-task
@@ -124,14 +126,20 @@ development pipeline agents.
 - **One thin record per task.** The record stores title, goal, acceptance,
   constraints, status, status line, lead/worker pointers, links, timestamps,
   and revision. There is no required progress-document set.
+- **Links.** `links[]` holds at most 20 `{label, href}` entries for
+  task-relevant external entries (member MR/DMS tickets, Yunxiao items,
+  Feishu threads/docs); `href` must be `http(s)://` or a single-`/` site path;
+  the lead manages them in the panel (`POST /task-links`) or with
+  `taskhub record-set --links-json`.
 - **Live status.** The service watches the OpenChamber event stream and falls
   back to the `opencode` CLI after 30 seconds of silence. The panel receives
   session snapshots through `host.onSessions` and reconciles every 30 seconds.
-- **Read-only panel + lead-only new session.** The panel reads data via
-  `host.serviceRequest` → `GET /board`; the only write is the group `+`
+- **Read-only panel + two controlled writes.** The panel reads data via
+  `host.serviceRequest` → `GET /board`; the only writes are the group `+`
   new-session action (`POST /task-worker`, leadSessionId + expectRev checked),
   which creates a session and appends a worker without role/prompt/legacy
-  roster. All legacy write endpoints still return HTTP 410.
+  roster, and the lead-only links editor (`POST /task-links`, same checks,
+  replaces only `links`). All legacy write endpoints still return HTTP 410.
 - **Active and waiting.** "Active" includes the lead as well as workers; a
   lead/worker with unanswered `lead.digest` question cards or waiting input
   (waiting-question/waiting-permission) shows the "waiting" tag, with question
@@ -178,16 +186,18 @@ files (11239 site, `/board/`, `board-data.js`, `status.js`, `panel-data.js`).
 Settings → Extensions → paste the folder, ZIP or git URL → Add.
 
 The 2.0.0 manifest declares the `sessions` capability and the local service
-(read projections + controlled `POST /task-worker`). It no longer declares
+(read projections + controlled `POST /task-worker` and `POST /task-links`). It no longer declares
 `filesystem` or `prompt`. Approve `sessions` if OpenChamber asks; the old
 `~/.task-hub/**` filesystem approval is no longer required. After upgrading
 from 1.x, reload the extension and restart the service/OpenChamber (agents and
 skills load at session start); re-approve `sessions` only if the host prompts.
 
 The service exposes read paths `GET /health`, `GET /states`, `GET /board`
-(plus SSE/CLI state calibration), and the controlled write endpoint
+(plus SSE/CLI state calibration), and two controlled write endpoints:
 `POST /task-worker` (leadSessionId + expectRev checked; creates a session and
-appends a worker without role/prompt/legacy roster). Legacy write endpoints
+appends a worker without role/prompt/legacy roster) and `POST /task-links`
+(same checks; body `{taskId, session, links, expectRev?}`, replaces only
+`links`, validated by the record schema). Legacy write endpoints
 `/tasks/save`, `/schedules`, `/createSession`, `/sendFile`, `/archiveTask`, and
 `/registerProject` return `410 deprecated`. The service needs the `opencode`
 CLI on `PATH`; that is the only external command it runs.

@@ -1907,7 +1907,20 @@ ${GUEST_UI_LOOK_CSS}`;
       open: "Open this session",
       gone: "Session not found",
       loading: "Loading",
-      thisSession: "this session"
+      thisSession: "this session",
+      manageLinks: "Edit links",
+      addLink: "Add link",
+      linkLabel: "Label",
+      linkHref: "URL",
+      linkLabelHint: "e.g. MR 123 (purpose \xB7 status)",
+      linkHrefHint: "https://... or /path",
+      removeLink: "Remove",
+      save: "Save",
+      saving: "Saving",
+      linksSaved: "Links saved",
+      linkEmpty: "No links yet",
+      linkInvalid: "Each link needs a label (1..80 chars) and an http(s):// or single-/ URL (max 1000)",
+      leadOnlyLinks: "Only the lead session can edit links"
     },
     zh: {
       tasks: "\u4EFB\u52A1",
@@ -1969,7 +1982,20 @@ ${GUEST_UI_LOOK_CSS}`;
       open: "\u6253\u5F00\u8FD9\u4E2A\u4F1A\u8BDD",
       gone: "\u4F1A\u8BDD\u4E0D\u5B58\u5728",
       loading: "\u8BFB\u53D6\u4E2D",
-      thisSession: "\u672C\u4F1A\u8BDD"
+      thisSession: "\u672C\u4F1A\u8BDD",
+      manageLinks: "\u7BA1\u7406\u94FE\u63A5",
+      addLink: "\u6DFB\u52A0\u94FE\u63A5",
+      linkLabel: "\u663E\u793A\u6587\u6848",
+      linkHref: "\u94FE\u63A5\u5730\u5740",
+      linkLabelHint: "\u5982 MR 123\uFF08\u7528\u9014\xB7\u72B6\u6001\uFF09",
+      linkHrefHint: "https://... \u6216 /\u8DEF\u5F84",
+      removeLink: "\u5220\u9664",
+      save: "\u4FDD\u5B58",
+      saving: "\u4FDD\u5B58\u4E2D",
+      linksSaved: "\u94FE\u63A5\u5DF2\u4FDD\u5B58",
+      linkEmpty: "\u8FD8\u6CA1\u6709\u94FE\u63A5",
+      linkInvalid: "\u6BCF\u6761\u94FE\u63A5\u9700\u8981 1..80 \u5B57\u6587\u6848\u548C http(s):// \u6216\u5355 / \u94FE\u63A5\u5730\u5740\uFF08\u22641000\uFF09",
+      leadOnlyLinks: "\u4EC5\u8D1F\u8D23\u4EBA\u4F1A\u8BDD\u53EF\u7BA1\u7406\u94FE\u63A5"
     }
   };
   var S = {
@@ -2005,6 +2031,10 @@ ${GUEST_UI_LOOK_CSS}`;
     newBusy: false,
     newError: "",
     newCreated: null,
+    linksEditFor: "",
+    linksDraft: [],
+    linksBusy: false,
+    linksError: "",
     subscribed: /* @__PURE__ */ new Set(),
     mounted: false
   };
@@ -3003,6 +3033,161 @@ ${GUEST_UI_LOOK_CSS}`;
     box.append(head, body);
     return box;
   }
+  function isLeadOf(task) {
+    return Boolean(S.me) && S.me === task.coordinator;
+  }
+  function validLinkHref(href) {
+    const value = String(href || "");
+    return /^https?:\/\//i.test(value) || value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\");
+  }
+  function startLinksEdit(task) {
+    if (!isLeadOf(task)) {
+      toast(t("leadOnlyLinks"), "error");
+      return;
+    }
+    if (S.linksBusy) return;
+    if (S.linksEditFor && S.linksEditFor !== task.id) {
+      S.linksDraft = [];
+      S.linksError = "";
+    }
+    S.linksEditFor = task.id;
+    S.linksDraft = (task.links || []).map((link) => ({
+      label: String(link && link.label || ""),
+      href: String(link && link.href || "")
+    }));
+    S.linksError = "";
+    renderDetail();
+  }
+  function linksEditor(task) {
+    const box = document.createElement("div");
+    box.className = "task-links-editor";
+    S.linksDraft.forEach((item, index) => {
+      const row = document.createElement("div");
+      row.className = "task-link-row";
+      const labelInput = document.createElement("input");
+      labelInput.type = "text";
+      labelInput.className = "rename";
+      labelInput.placeholder = t("linkLabelHint");
+      labelInput.title = t("linkLabel");
+      labelInput.value = item.label;
+      labelInput.disabled = S.linksBusy;
+      labelInput.oninput = () => {
+        S.linksDraft[index].label = labelInput.value;
+      };
+      const hrefInput = document.createElement("input");
+      hrefInput.type = "text";
+      hrefInput.className = "rename";
+      hrefInput.placeholder = t("linkHrefHint");
+      hrefInput.title = t("linkHref");
+      hrefInput.value = item.href;
+      hrefInput.disabled = S.linksBusy;
+      hrefInput.oninput = () => {
+        S.linksDraft[index].href = hrefInput.value;
+      };
+      const remove = button2(t("removeLink"), "danger", () => {
+        if (S.linksBusy) return;
+        S.linksDraft.splice(index, 1);
+        renderDetail();
+      });
+      remove.disabled = S.linksBusy;
+      row.append(labelInput, hrefInput, remove);
+      box.appendChild(row);
+    });
+    const actions = document.createElement("div");
+    actions.className = "task-links-actions";
+    const add = button2(t("addLink"), "", () => {
+      if (S.linksBusy) return;
+      S.linksDraft.push({ label: "", href: "" });
+      renderDetail();
+    });
+    add.disabled = S.linksBusy;
+    const save = button2(S.linksBusy ? t("saving") : t("save"), "primary", () => void submitLinks(task));
+    save.disabled = S.linksBusy;
+    const cancel = button2(t("cancel"), "", () => {
+      if (S.linksBusy) return;
+      S.linksEditFor = "";
+      S.linksDraft = [];
+      S.linksError = "";
+      renderDetail();
+    });
+    cancel.disabled = S.linksBusy;
+    actions.append(add, save, cancel);
+    if (S.linksError) {
+      const err = document.createElement("div");
+      err.className = "orphan";
+      err.textContent = S.linksError;
+      box.appendChild(err);
+    }
+    box.appendChild(actions);
+    return box;
+  }
+  async function submitLinks(task) {
+    if (S.linksBusy) return;
+    if (!isLeadOf(task)) {
+      toast(t("leadOnlyLinks"), "error");
+      return;
+    }
+    const cleaned = [];
+    for (const item of S.linksDraft) {
+      const label = String(item && item.label || "").trim();
+      const href = String(item && item.href || "").trim();
+      if (!label || label.length > 80 || !href || href.length > 1e3 || !validLinkHref(href)) {
+        S.linksError = t("linkInvalid");
+        renderDetail();
+        return;
+      }
+      cleaned.push({ label, href });
+    }
+    if (cleaned.length > 20) {
+      S.linksError = t("linkInvalid");
+      renderDetail();
+      return;
+    }
+    S.linksBusy = true;
+    S.linksError = "";
+    renderDetail();
+    let res = null;
+    let data = null;
+    let code = "";
+    let detail = "";
+    try {
+      res = await host.serviceRequest({
+        method: "POST",
+        path: "/task-links",
+        body: JSON.stringify({
+          taskId: task.id,
+          session: S.me,
+          links: cleaned,
+          expectRev: task.rev
+        })
+      });
+      const text = typeof res?.body === "string" ? res.body : "";
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+        const err = data && data.error;
+        code = typeof err === "string" ? err : err && (err.code || err.error) || "ERR";
+        detail = data && data.detail ? String(data.detail) : "";
+      }
+    } catch (error) {
+      code = String(error && error.code || error && error.message || "ERR");
+    }
+    S.linksBusy = false;
+    if (!code) {
+      S.linksEditFor = "";
+      S.linksDraft = [];
+      S.linksError = "";
+      toast(t("linksSaved"), "success");
+      await loadBoard(false);
+      return;
+    }
+    S.linksError = code + (detail ? " \xB7 " + detail : "");
+    toast(S.linksError, "error");
+    renderDetail();
+  }
   function renderDetail() {
     const box = el2("detail");
     if (!box) return;
@@ -3036,6 +3221,11 @@ ${GUEST_UI_LOOK_CSS}`;
       box.appendChild(empty);
       box.scrollTop = scroll;
       return;
+    }
+    if (S.linksEditFor && S.linksEditFor !== task.id) {
+      S.linksEditFor = "";
+      S.linksDraft = [];
+      S.linksError = "";
     }
     const head = document.createElement("div");
     head.className = "head";
@@ -3095,41 +3285,58 @@ ${GUEST_UI_LOOK_CSS}`;
         box.appendChild(grid);
       }
     }
-    if (task.links.length) {
+    const lead = isLeadOf(task);
+    if (task.links.length || lead) {
       const section = document.createElement("section");
       section.className = "task-links";
+      const head2 = document.createElement("div");
+      head2.className = "task-links-head";
       const heading = document.createElement("div");
       heading.className = "task-links-title";
       heading.textContent = t("links");
-      const list = document.createElement("div");
-      list.className = "task-links-list";
-      for (const link of task.links) {
-        const href = String(link && link.href || "");
-        if (!/^https?:\/\//i.test(href) && !(href.startsWith("/") && !href.startsWith("//") && !href.startsWith("/\\"))) continue;
-        const a = document.createElement("a");
-        a.className = "task-link";
-        a.href = href;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.title = href;
-        const icon2 = document.createElement("span");
-        icon2.className = "task-link-icon";
-        icon2.setAttribute("aria-hidden", "true");
-        icon2.textContent = "\u2197";
-        const text = document.createElement("span");
-        text.className = "task-link-label";
-        text.textContent = link.label || href;
-        a.append(icon2, text);
-        a.onclick = (event) => {
-          if (typeof host.openUrl === "function") {
-            event.preventDefault();
-            void Promise.resolve(host.openUrl(href)).catch(() => {
-            });
-          }
-        };
-        list.appendChild(a);
+      head2.appendChild(heading);
+      if (lead && S.linksEditFor !== task.id) {
+        head2.appendChild(button2(t("manageLinks"), "accent", () => startLinksEdit(task)));
       }
-      section.append(heading, list);
+      section.appendChild(head2);
+      if (S.linksEditFor === task.id) {
+        section.appendChild(linksEditor(task));
+      } else if (task.links.length) {
+        const list = document.createElement("div");
+        list.className = "task-links-list";
+        for (const link of task.links) {
+          const href = String(link && link.href || "");
+          if (!validLinkHref(href)) continue;
+          const a = document.createElement("a");
+          a.className = "task-link";
+          a.href = href;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.title = href;
+          const icon2 = document.createElement("span");
+          icon2.className = "task-link-icon";
+          icon2.setAttribute("aria-hidden", "true");
+          icon2.textContent = "\u2197";
+          const text = document.createElement("span");
+          text.className = "task-link-label";
+          text.textContent = link.label || href;
+          a.append(icon2, text);
+          a.onclick = (event) => {
+            if (typeof host.openUrl === "function") {
+              event.preventDefault();
+              void Promise.resolve(host.openUrl(href)).catch(() => {
+              });
+            }
+          };
+          list.appendChild(a);
+        }
+        section.appendChild(list);
+      } else {
+        const empty = document.createElement("div");
+        empty.className = "task-links-empty";
+        empty.textContent = t("linkEmpty");
+        section.appendChild(empty);
+      }
       box.appendChild(section);
     }
     box.scrollTop = scroll;
