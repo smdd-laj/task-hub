@@ -247,6 +247,60 @@ function validBranch(branch) {
   return true
 }
 
+/**
+ * worktree-create / worker-add 共用的校验与规划核心：解析仓库、校验分支/base、
+ * 落点与已存在分支，并做只读 fetch/rev-parse（dry-run 也会走到这里）。
+ */
+function prepareWorktree(repoArg, branch, baseFlag, opts = {}) {
+  if (!validBranch(branch)) fail("bad-branch", "只允许 feature/<slug> 或 hotfix/<slug>，ASCII，≤60 字符")
+
+  const repo = resolveRepo(repoArg)
+  const repoPath = path.normalize(expandHome(repo.path))
+  if (!isGitRoot(repoPath)) fail("repo-not-git-root", repoPath)
+
+  const base = String(baseFlag || repo.base || "master").trim()
+  const name = branch.split("/").slice(1).join("-")
+  const wtPath = worktreePathFor(repoPath, name, repo.worktreeStyle)
+  if (fs.existsSync(wtPath)) fail("path-exists", wtPath)
+
+  let fetchNote = ""
+  if (opts.skipFetch) {
+    // worker-add --dry-run 不联网：baseRef 以本地已知 refs 为准（真跑仍照旧 fetch）。
+    fetchNote = "dry-run: fetch skipped; baseRef uses local refs"
+  } else {
+    const fetched = git(["fetch", "origin", "--prune"], repoPath, 60000)
+    if (!fetched.ok) fetchNote = "fetch-failed: " + (fetched.err || fetched.message).slice(0, 160)
+  }
+
+  const branchExists = git(["rev-parse", "--verify", "refs/heads/" + branch], repoPath, 15000)
+  if (branchExists.ok) fail("branch-exists", branch)
+  const originBase = "origin/" + base
+  const hasOrigin = git(["rev-parse", "--verify", originBase], repoPath, 15000).ok
+  const baseRef = hasOrigin ? originBase : base
+  const baseCheck = git(["rev-parse", "--verify", baseRef], repoPath, 15000)
+  if (!baseCheck.ok) fail("base-unknown", baseRef)
+
+  return {
+    repo,
+    repoName: repo.alias || path.basename(repoPath),
+    repoPath,
+    name,
+    wtPath,
+    branch,
+    baseRef,
+    baseSha: (baseCheck.out || "").trim(),
+    fetchNote
+  }
+}
+
+/** 真正执行 git worktree add 并取短 HEAD（worker-add / worktree-create 共用）。 */
+function addWorktree(plan) {
+  const added = git(["worktree", "add", "-b", plan.branch, plan.wtPath, plan.baseRef], plan.repoPath, 900000)
+  if (!added.ok) fail("worktree-failed", (added.err || added.message || added.out).slice(0, 600))
+  const head = git(["rev-parse", "--short", "HEAD"], plan.wtPath, 15000)
+  return { head: (head.out || "").trim() }
+}
+
 /* ---------------- commands ---------------- */
 
 function cmdRepoList() {
@@ -403,48 +457,22 @@ function cmdWorktreeCreate() {
   if (flags["long-lived"]) {
     fail("long-lived-removed", "长期 worktree 已取消（2026-12-16）：合 test/develop/release 请在仓库主检出临时 git switch --detach origin/<branch>，合并 push 后 git switch master|main 切回；不再新建长期 worktree")
   }
-  if (!validBranch(branch)) fail("bad-branch", "只允许 feature/<slug> 或 hotfix/<slug>，ASCII，≤60 字符")
 
-  const repo = resolveRepo(repoArg)
-  const repoPath = path.normalize(expandHome(repo.path))
-  if (!isGitRoot(repoPath)) fail("repo-not-git-root", repoPath)
-
-  const base = String(flags.base || repo.base || "master").trim()
-  const name = branch.split("/").slice(1).join("-")
-  const wtPath = worktreePathFor(repoPath, name, repo.worktreeStyle)
-  if (fs.existsSync(wtPath)) fail("path-exists", wtPath)
-
-  let fetchNote = ""
-  const fetched = git(["fetch", "origin", "--prune"], repoPath, 60000)
-  if (!fetched.ok) fetchNote = "fetch-failed: " + (fetched.err || fetched.message).slice(0, 160)
-
-  const branchExists = git(["rev-parse", "--verify", "refs/heads/" + branch], repoPath, 15000)
-  if (branchExists.ok) fail("branch-exists", branch)
-  const originBase = "origin/" + base
-  const hasOrigin = git(["rev-parse", "--verify", originBase], repoPath, 15000).ok
-  const baseRef = hasOrigin ? originBase : base
-  const baseCheck = git(["rev-parse", "--verify", baseRef], repoPath, 15000)
-  if (!baseCheck.ok) fail("base-unknown", baseRef)
-  const addArgs = ["worktree", "add", "-b", branch, wtPath, baseRef]
-
-  const baseSha = (git(["rev-parse", "--verify", baseRef], repoPath, 15000).out || "").trim()
-  const plan = { task: taskId, repo: repo.alias || path.basename(repoPath), path: wtPath, branch, baseRef, baseSha, fetchNote }
+  const wt = prepareWorktree(repoArg, branch, flags.base)
+  const plan = { task: taskId, repo: wt.repoName, path: wt.wtPath, branch: wt.branch, baseRef: wt.baseRef, baseSha: wt.baseSha, fetchNote: wt.fetchNote }
   if (flags["dry-run"]) return ok({ dryRun: true, ...plan })
 
-  const added = git(addArgs, repoPath, 900000)
-  if (!added.ok) fail("worktree-failed", (added.err || added.message || added.out).slice(0, 600))
-
-  const head = git(["rev-parse", "--short", "HEAD"], wtPath, 15000)
+  const { head } = addWorktree(wt)
   // Phase 2：worktree-create 只建 git worktree，不再记账、不写 tasks.json / 薄记录。
   ok({
     task: taskId,
-    repo: repo.alias || path.basename(repoPath),
-    path: wtPath,
-    branch,
-    baseRef,
-    head: head.out.trim(),
+    repo: wt.repoName,
+    path: wt.wtPath,
+    branch: wt.branch,
+    baseRef: wt.baseRef,
+    head,
     recorded: "",
-    fetchNote
+    fetchNote: wt.fetchNote
   })
 }
 
@@ -459,6 +487,160 @@ async function cmdSessionCreate() {
   const res = await createSession(dir, title, agent)
   if (res.error) fail(res.error, res.detail)
   ok({ sessionId: res.sessionId, directory: dir, title, agent, via: res.via || "cli" })
+}
+
+/**
+ * worker-add：给现有薄记录新增一个 worker，一条命令完成「建 worktree → 建会话 → 追加 workers[]」。
+ * 参数与副作用边界见 help；任何前置校验失败都不建目录/不建会话/不写记录。
+ */
+async function cmdWorkerAdd() {
+  const req = (name, desc) => {
+    if (flags[name] === undefined) fail("missing-fields", `worker-add 需要 --${name} ${desc}`)
+    if (flags[name] === true) fail("missing-fields", `--${name} 需要值`)
+    const value = String(flags[name]).trim()
+    if (!value) fail("missing-fields", `worker-add 需要 --${name} ${desc}`)
+    return value
+  }
+  const opt = (name) => {
+    if (flags[name] === undefined) return undefined
+    if (flags[name] === true) fail("missing-fields", `--${name} 需要值`)
+    return String(flags[name]).trim()
+  }
+
+  const taskId = req("task", "<id>")
+  if (!RECORD_ID_RE.test(taskId)) fail("bad-task", taskId)
+  const session = req("session", "<ses_lead>")
+  if (!SESSION_ID_RE.test(session)) fail("bad-session", session)
+  const repoArg = req("repo", "<alias|abs>")
+  const branch = req("branch", "feature/<slug>")
+  const baseFlag = opt("base") || ""
+
+  const res = readRecord(BOARD_TASKS_DIR, taskId)
+  if (res.error === "not-found") fail("record-not-found", taskId)
+  if (res.error === "bad-id") fail("bad-task", taskId)
+  if (res.error) fail("record-unreadable", res.error)
+  const existing = res.record
+  if (session !== existing.leadSessionId) {
+    fail("lead-mismatch", `--session ${session} != leadSessionId ${existing.leadSessionId}`)
+  }
+
+  let expectRev
+  if (flags["expect-rev"] !== undefined) {
+    if (flags["expect-rev"] === true) fail("missing-fields", "--expect-rev 需要整数")
+    expectRev = Number(flags["expect-rev"])
+    if (!Number.isInteger(expectRev)) fail("bad-arg", "--expect-rev 必须是整数")
+    if (expectRev !== existing.rev) fail("rev-conflict", `expected ${expectRev}, found ${existing.rev}`)
+  }
+
+  const agentRaw = opt("agent")
+  const agent = agentRaw === undefined ? "分档开发主代理" : agentRaw
+  if (!agent) fail("missing-fields", "--agent 需要值")
+  if (!AGENTS.has(agent)) fail("bad-agent", "只允许：" + [...AGENTS].join(" / "))
+
+  const labelFlag = opt("label")
+  if (labelFlag !== undefined && !labelFlag) fail("missing-fields", "--label 不能为空")
+  const project = opt("project")
+  if (project !== undefined && !project) fail("missing-fields", "--project 不能为空")
+  const titleFlag = opt("title")
+  if (titleFlag !== undefined && !titleFlag) fail("missing-fields", "--title 不能为空")
+
+  const existingWorkers = Array.isArray(existing.workers) ? existing.workers : []
+  const clone = (v) => JSON.parse(JSON.stringify(v))
+  let placeholder = "ses_pendingWorkerAdd"
+  while (placeholder === existing.leadSessionId || existingWorkers.some((w) => w && w.sessionId === placeholder)) {
+    placeholder += "X"
+  }
+
+  // 先做不依赖 repo 的占位记录校验（label/project/workers 上限/记录大小），避免非法参数触发 git 操作。
+  const pendingDir = path.resolve(TASKS_ROOT, "__worker-add-pending__")
+  const preCandidate = {
+    ...clone(existing),
+    workers: [
+      ...existingWorkers.map(clone),
+      {
+        sessionId: placeholder,
+        label: labelFlag !== undefined ? labelFlag : "worker",
+        ...(project !== undefined ? { project } : {}),
+        directory: pendingDir
+      }
+    ]
+  }
+  const preErrors = validateRecord(preCandidate)
+  if (preErrors.length) fail("invalid-record", preErrors.map((e) => `${e.field}: ${e.message}`).join("; "))
+
+  // prepareWorktree 复用 worktree-create 的校验/规划：分支、仓库、base、落点已存在、分支已存在、base 未知。
+  // dry-run 跳过 fetch（不联网）；真跑与 worktree-create 相同照旧 fetch。
+  const wt = prepareWorktree(repoArg, branch, baseFlag || undefined, { skipFetch: Boolean(flags["dry-run"]) })
+  const label = labelFlag || `${wt.repoName} · ${wt.branch}`
+  const sessionTitle = titleFlag || `${taskId} · ${label || branch}`
+  const workerFields = { label, ...(project !== undefined ? { project } : {}), directory: wt.wtPath }
+
+  const realPreCandidate = {
+    ...clone(existing),
+    workers: [...existingWorkers.map(clone), { sessionId: placeholder, ...workerFields }]
+  }
+  const realPreErrors = validateRecord(realPreCandidate)
+  if (realPreErrors.length) fail("invalid-record", realPreErrors.map((e) => `${e.field}: ${e.message}`).join("; "))
+
+  if (flags["dry-run"]) {
+    return ok({
+      dryRun: true,
+      task: taskId,
+      repo: wt.repoName,
+      worktree: { path: wt.wtPath, branch: wt.branch, baseRef: wt.baseRef, baseSha: wt.baseSha, fetchNote: wt.fetchNote },
+      session: { title: sessionTitle, agent },
+      worker: workerFields,
+      rev: existing.rev + 1
+    })
+  }
+
+  const { head } = addWorktree(wt)
+
+  const sess = await createSession(wt.wtPath, sessionTitle, agent)
+  if (!sess || !sess.sessionId || sess.error) {
+    const reason = sess
+      ? `${sess.error || "create-failed"}: ${sess.detail || "session creation failed"}`
+      : "create-failed: session creation failed"
+    fail("session-create-failed", `worktree=${wt.wtPath}; ${reason}`)
+  }
+  const sid = String(sess.sessionId)
+  if (!SESSION_ID_RE.test(sid)) {
+    fail("session-create-failed", `worktree=${wt.wtPath}; invalid session id: ${sid.slice(0, 80)}`)
+  }
+  if (sid === existing.leadSessionId || existingWorkers.some((w) => w && w.sessionId === sid)) {
+    fail("duplicate-session", `sessionId=${sid}; worktree=${wt.wtPath}; 该会话已存在于本任务`)
+  }
+
+  const worker = { sessionId: sid, ...workerFields }
+  const candidate = {
+    ...clone(existing),
+    workers: [...existingWorkers.map(clone), worker],
+    updatedAt: Date.now(),
+    rev: existing.rev
+  }
+  const errors = validateRecord(candidate)
+  if (errors.length) {
+    fail(
+      "invalid-record",
+      errors.map((e) => `${e.field}: ${e.message}`).join("; ") + `; sessionId=${sid}; worktree=${wt.wtPath}`
+    )
+  }
+
+  let written
+  try {
+    written = writeRecordAtomic(BOARD_TASKS_DIR, BOARD_BACKUP_DIR, candidate, { expectRev: existing.rev })
+  } catch (e) {
+    const code = e && e.code && BOARD_STORE_CODES.has(e.code) ? e.code : "write-failed"
+    fail(code, `sessionId=${sid}; worktree=${wt.wtPath}; ${(e && (e.detail || e.message)) || e}`)
+  }
+
+  ok({
+    task: taskId,
+    worktree: { path: wt.wtPath, branch: wt.branch, baseRef: wt.baseRef, head },
+    worker,
+    record: { rev: written.record.rev, updatedAt: written.record.updatedAt },
+    session: { agent, via: sess.via || "cli" }
+  })
 }
 
 function cmdTaskShow() {
@@ -857,6 +1039,7 @@ function help() {
     "  taskhub repo-list",
     "  taskhub task-create --title <t> --goal <g> --accept <a> [--constraints-json JSON] [--dir <abs>] [--agent 信箱调度|分档开发主代理|值班调度] [--dry-run]   # 建最小任务目录 + 注册项目 + 建 lead 会话 + 写首版薄记录（不建旧文档）",
     "  taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]   # 只建 git worktree，不写名册/记录",
+    "  taskhub worker-add --task <id> --session <ses_lead> --repo <alias|abs> --branch feature/<slug> [--base <branch>] [--title <t>] [--agent 分档开发主代理|信箱调度|值班调度] [--label <s>] [--project <s>] [--expect-rev N] [--dry-run]   # 一条龙：建 worktree + 建 worker 会话 + 追加薄记录 workers（rev+1；不写 tasks.json/旧文档）",
     "  taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]",
     "  taskhub task-show --task <id>   # 只读：旧 tasks.json 单条",
     "  taskhub list [--active]   # 只读：薄记录 + 旧 tasks.json 摘要",
@@ -882,6 +1065,7 @@ const table = {
   "task-create": cmdTaskCreate,
   "board-add": cmdDeprecated,
   "worktree-create": cmdWorktreeCreate,
+  "worker-add": cmdWorkerAdd,
   "repo-record": cmdDeprecated,
   "session-create": cmdSessionCreate,
   "member-add": cmdDeprecated,
@@ -908,4 +1092,4 @@ else if (table[cmd]) {
   } catch (error) {
     fail("command-failed", String((error && error.stack) || error))
   }
-} else fail("unknown-command", cmd)
+} else fail("unknown-command", `${cmd}；运行 taskhub help 查看可用命令（含 worker-add / record-* / task-create）`)

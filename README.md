@@ -53,6 +53,9 @@ taskhub task-create --title <t> --goal <g> --accept <a> \
 
 # Workspaces
 taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]
+taskhub worker-add --task <id> --session <ses_lead> --repo <alias|abs> --branch feature/<slug> \
+  [--base <branch>] [--title <t>] [--agent 分档开发主代理|信箱调度|值班调度] [--label <s>] [--project <s>] \
+  [--expect-rev N] [--dry-run]
 taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]
 taskhub repo-list
 
@@ -73,6 +76,14 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
   without deleting them.
 - `worktree-create` only creates a git worktree; it does not write a roster or
   a task record. `session-create` creates an OpenChamber session.
+- `worker-add` is the one-step path for adding a worktree worker: it reuses the
+  worktree-create validation/creation logic, creates a worker session in the
+  worktree (default agent `分档开发主代理`, default title
+  `<taskId> · <label || branch>`), and appends `{ sessionId, label, project?,
+  directory }` to the thin record's `workers[]` (`rev+1`, backup, validation;
+  no legacy `role`). `--session` must be the task lead, `--expect-rev` guards
+  concurrent updates, and `--dry-run` prints the plan with no worktree/session/
+  record side effects.
 - `task-show` / `overview` / `check` read the legacy `tasks.json` only.
 - **Deprecated (non-zero exit, do not use):** `board-add`, `repo-record`,
   `member-add`, `coordinator`, the old `task-create --repos` form, and

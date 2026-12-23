@@ -28,7 +28,7 @@ npm link          # 或 npm install -g .
 taskhub help
 ```
 
-`taskhub` 是给协调/负责人会话用的受控命令：`task-create`、`record-*`、`worktree-create`（只建 git worktree，不记账）、`session-create`、`repo-list`，以及只读的 `record-list`/`record-show`/`list`/`doctor`。它只写 `~/.task-hub/`，不碰业务仓库。
+`taskhub` 是给协调/负责人会话用的受控命令：`task-create`、`record-*`、`worker-add`（一条龙：建 worktree + 建 worker 会话 + 追加薄记录 `workers`）、`worktree-create`（只建 git worktree，不记账）、`session-create`、`repo-list`，以及只读的 `record-list`/`record-show`/`list`/`doctor`。它只写 `~/.task-hub/`，不碰业务仓库。
 
 旧写命令已停用（`deprecated` 非 0，不要调用）：`board-add`、`repo-record`、`member-add`、`coordinator`、旧 `task-create --repos` 写法、`board-gen`。
 
@@ -85,13 +85,14 @@ taskhub record-show --task task-xxxxxx
 taskhub record-set --task task-xxxxxx --session ses_xxx --expect-rev 1 --line "现在到哪了" --status active
 ```
 
-成员/工作区按需补：
+新增 worktree + worker 一步完成（推荐）：
 
 ```bash
-taskhub worktree-create --repo cashier --branch feature/xxx
-taskhub session-create --dir "D:\work\cashier--worktrees\xxx" --title "cashier - 事项" --agent 分档开发主代理
-taskhub record-set --task task-xxxxxx --session ses_xxx --expect-rev 2 --workers-json '[{"sessionId":"ses_yyy","label":"cashier - 事项","project":"cashier","directory":"D:\\work\\cashier--worktrees\\xxx","role":"main"}]'
+taskhub worker-add --task task-xxxxxx --session ses_xxx --repo cashier --branch feature/xxx --project cashier --expect-rev 1 --dry-run
+taskhub worker-add --task task-xxxxxx --session ses_xxx --repo cashier --branch feature/xxx --project cashier --expect-rev 1
 ```
+
+它会校验 `--session == leadSessionId`（否则 `lead-mismatch`）、按 `worktree-create` 同款规则建 git worktree、在 worktree 目录建 worker 会话（默认代理 `分档开发主代理`，标题默认 `<taskId> · <label || branch>`）、把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers`（`rev+1` + 备份；不写旧 `role`）；不写 `tasks.json`/旧文档。也可分步：`worktree-create`（只建 git worktree）+ `session-create` + `record-set --workers-json`。
 
 只读检查（不写文件、不 fetch、不切分支）：
 

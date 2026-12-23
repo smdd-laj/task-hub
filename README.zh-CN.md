@@ -41,6 +41,9 @@ taskhub task-create --title <t> --goal <g> --accept <a> \
 
 # 工作区
 taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]
+taskhub worker-add --task <id> --session <ses_lead> --repo <alias|abs> --branch feature/<slug> \
+  [--base <branch>] [--title <t>] [--agent 分档开发主代理|信箱调度|值班调度] [--label <s>] [--project <s>] \
+  [--expect-rev N] [--dry-run]
 taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]
 taskhub repo-list
 
@@ -56,6 +59,7 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 - `record-set` 是单写者：`--session` 必须等于该任务的 `leadSessionId`；写入用 tmp+rename 原子落盘，自动 `rev+1`，写前把上一版备份到 `~/.task-hub/board/backup/<id>.bak`；支持 `--expect-rev` 防覆盖；未知字段拒绝。
 - `record-list` / `record-show` 只读；遇到坏记录文件只报错、不删除。
 - `worktree-create` 只建 git worktree，不写名册、不写薄记录；`session-create` 负责建会话。
+- `worker-add` 是「新增 worktree + worker」的一条龙：复用 worktree-create 的校验与建树逻辑，在 worktree 目录建 worker 会话（默认代理 `分档开发主代理`，标题默认 `<taskId> · <label || branch>`），并把 `{ sessionId, label, project?, directory }` 追加进薄记录 `workers[]`（`rev+1`、写前备份、原子写；不写旧 `role`）。`--session` 必须等于 `leadSessionId`（否则 `lead-mismatch`），`--expect-rev` 防覆盖，`--dry-run` 只输出计划、不建目录/worktree/会话、不写记录。
 - `task-show` / `overview` / `check` 只读旧 `tasks.json`。
 - **已停用（`deprecated` 非 0，不要调用）**：`board-add`、`repo-record`、`member-add`、`coordinator`、旧 `task-create --repos` 写法、`board-gen`。
 

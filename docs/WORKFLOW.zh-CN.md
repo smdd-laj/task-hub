@@ -6,8 +6,8 @@
 
 - **唯一真源**：薄记录 `~/.task-hub/board/tasks/<id>.json`（字段 `version/id/title/goal/acceptance/constraints/status/statusLine/leadSessionId/workers/links/createdAt/updatedAt/rev`）。只有任务负责人（`leadSessionId`）用 `taskhub record-set --task <id> --session <ses_lead> ...` 写；`record-list` / `record-show` 只读。
 - **看板**：只有 OpenChamber 的 Task Hub 面板，只读 `GET /board` + `host.onSessions` 推送；按「任务 → 负责人（lead）→ workers」定位。没有 Web 站点/11239 页面，不生成 HTML。
-- **旧三级目录（仓库 → 主检出/执行 → 会话，`board.repos`）随 v1 退役**。`repos.json` 只用于 `taskhub repo-list` 与 `worktree-create` 选仓库；成员目录写在薄记录 `workers[].directory`（绝对路径）。
-- **工作区约定**：worktree 落在 `D:\work\<repo>--worktrees\<名字>`；一个工作区钉一条分支。主检出平时只读（仅 `fetch`/`log`/`show`/`diff`）；合并 `test`/`develop`/`release` 时在仓库主检出临时 `git switch --detach origin/<branch>`，合完切回 `master|main`。`taskhub worktree-create` 只建 git worktree，不写名册/不写记录。
+- **旧三级目录（仓库 → 主检出/执行 → 会话，`board.repos`）随 v1 退役**。`repos.json` 只用于 `taskhub repo-list` 与 `worktree-create`/`worker-add` 选仓库；成员目录写在薄记录 `workers[].directory`（绝对路径）。
+- **工作区约定**：worktree 落在 `D:\work\<repo>--worktrees\<名字>`；一个工作区钉一条分支。主检出平时只读（仅 `fetch`/`log`/`show`/`diff`）；合并 `test`/`develop`/`release` 时在仓库主检出临时 `git switch --detach origin/<branch>`，合完切回 `master|main`。`taskhub worktree-create` 只建 git worktree，不写名册/不写记录；**新增 worker 优先用一条龙 `taskhub worker-add --task <id> --session <ses_lead> --repo <alias|abs> --branch feature/<slug> [--project <s>] [--label <s>] [--expect-rev N] [--dry-run]`**：校验 `--session == leadSessionId`，建 worktree + 在该目录建 worker 会话，再把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers[]`（`rev+1`；不写旧 `role`；不写 `tasks.json`/旧文档）。
 - **只读检查**：`taskhub record-list [--status active|blocked|done|dropped]`、`taskhub record-show --task <id>`、`taskhub list [--active]`、`taskhub doctor`（薄记录 + legacy 摘要 + 孤儿任务目录）。旧任务可用 `task-show`/`overview`/`check` 只读旧 `tasks.json`。
 
 ## 二、角色
@@ -15,8 +15,7 @@
 | 角色 | 谁 | 只做什么 |
 |---|---|---|
 | **协调/负责人（lead）** | 主代理「信箱调度」（记录的 `leadSessionId`） | 读薄记录、查状态、派单、用 `record-set` 收口；不读代码、不查库、不改业务 |
-| **主线** | 成员会话（`workers[].role: main`） | 推进这件任务，持有完整上下文 |
-| **辅助** | 派生会话（`role: helper`） | 查代码、核事实、小问询；用完就结束 |
+| **worker（成员）** | `workers[]` 里的会话（`worker-add` 新建时不写 `role`；旧记录的 `role: main/helper` 仅兼容保留） | 推进任务或按派单范围协作；派单正文第一行可用 `【主线】`/`【辅助】` 标注用途 |
 
 子代理分工：
 
@@ -25,7 +24,7 @@
 - **cli-operator**（可选）：飞书、云效、SLS、数据库只读、Apifox。没装就在派单里报缺。
 - **看板操作 / task-board 技能**：已退役（2026-12-22），保留为停用说明；被派到旧流程时回报 `deprecated`，不要执行旧命令。
 
-每个 worktree 最多三个会话：一条主线 + 至多两个辅助。超过就先报「哪几个该合并或结束」。
+成员数量按任务需要控制，不再按「主线/辅助」角色做固定上限计数；`workers[].role` 仅兼容旧记录（`main`/`helper`），新 `worker-add` 不写 role。
 
 ## 三、写域
 
