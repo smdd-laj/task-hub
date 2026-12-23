@@ -1999,6 +1999,27 @@ function render() {
   tickStates()
 }
 
+/**
+ * 当前会话切换（宿主 onSession）：S.me 只来自 onReady 的话切会话后会过期，
+ * 导致「本会话」标签与负责人/operator 权限判定误判。空/相同 id 直接忽略，不同则更新并重绘。
+ */
+function syncCurrentSession(session) {
+  const id = session && typeof session.id === "string" ? session.id : ""
+  if (!id || id === S.me) return
+  S.me = id
+  // 修复(2026-12-23)：切会话后旧会话里打开的新会话/链接编辑器与草稿失效，清掉非请求态字段（不碰 busy 进行中状态）。
+  S.newFor = ""
+  S.newTitle = ""
+  S.newLabel = ""
+  S.newError = ""
+  S.newCreated = null
+  S.linksEditFor = ""
+  S.linksDraft = []
+  S.linksError = ""
+  // 未 mounted 时由 onReady 流程稍后渲染；仅 S.me 变化，/board 数据无需重取（不会引起循环）。
+  if (S.mounted) render()
+}
+
 host.onReady((ctx) => {
   applyHostReady(ctx, document.documentElement)
   document.documentElement.dataset.theme = ctx.theme.mode
@@ -2088,3 +2109,6 @@ host.onReady((ctx) => {
     }, FALLBACK_MS)
   }
 })
+
+// 订阅当前会话切换；订阅时宿主若已 ready 会立即回调一次（幂等：与 onReady 已设的 S.me 相同则忽略）。
+if (typeof host.onSession === "function") host.onSession(syncCurrentSession)

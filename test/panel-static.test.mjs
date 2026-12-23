@@ -355,6 +355,52 @@ test("panel header shows a fixed board-operator entry jumping to the first opera
   assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
 })
 
+test("panel syncs the current session (S.me) when the host switches sessions", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  for (const marker of [
+    "function syncCurrentSession(session)",
+    'if (typeof host.onSession === "function") host.onSession(syncCurrentSession)',
+    'const id = session && typeof session.id === "string" ? session.id : ""',
+    "if (!id || id === S.me) return",
+    "S.me = id",
+    "if (S.mounted) render()",
+    "if (ctx.session && ctx.session.id) S.me = ctx.session.id"
+  ]) {
+    assert.ok(src.includes(marker), "src.js should contain session sync marker " + marker)
+  }
+  for (const marker of ["function syncCurrentSession", "host.onSession(syncCurrentSession)", "S.me = id"]) {
+    assert.ok(main.includes(marker), "main.js should contain session sync marker " + marker)
+  }
+  // 权限仍从 S.me 派生（切会话后随新 S.me 生效）
+  assert.ok(src.includes("return Boolean(S.me) && S.me === task.coordinator"), "isLeadOf must follow S.me")
+  assert.ok(src.includes("return Boolean(S.me) && S.operators instanceof Set && S.operators.has(S.me)"), "isOperator must follow S.me")
+  assert.ok(src.includes("return isLeadOf(task) || isOperator()"), "canManageTask must stay derived from S.me")
+  // 同一 id 不得重复渲染（只在不同 id 更新分支里 render）
+  const fn = src.slice(src.indexOf("function syncCurrentSession"), src.indexOf("host.onReady("))
+  assert.ok(fn.indexOf("if (!id || id === S.me) return") < fn.indexOf("S.me = id"), "same/empty id must return before updating S.me")
+  // 切换会话清掉旧会话打开的新会话/链接编辑器草稿与错误（不动 newBusy/linksBusy 进行中状态）
+  for (const marker of [
+    'S.newFor = ""',
+    'S.newTitle = ""',
+    'S.newLabel = ""',
+    'S.newError = ""',
+    "S.newCreated = null",
+    'S.linksEditFor = ""',
+    "S.linksDraft = []",
+    'S.linksError = ""'
+  ]) {
+    assert.ok(fn.includes(marker), "session sync must reset editor state " + marker)
+  }
+  assert.equal(fn.includes("S.newBusy"), false, "session sync must not touch in-flight new-session request state")
+  assert.equal(fn.includes("S.linksBusy"), false, "session sync must not touch in-flight links request state")
+  assert.equal(fn.includes("loadBoard("), false, "session sync must not trigger extra /board reloads")
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(ROLE_UI_RE.test(main), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
+})
+
 test("panel renders task graph tab with read-only /task-graph data and prototype structure", () => {
   const src = read("panel/src.js")
   const main = read("panel/main.js")

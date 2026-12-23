@@ -3874,6 +3874,20 @@ ${GUEST_UI_LOOK_CSS}`;
     renderDetail();
     tickStates();
   }
+  function syncCurrentSession(session) {
+    const id = session && typeof session.id === "string" ? session.id : "";
+    if (!id || id === S.me) return;
+    S.me = id;
+    S.newFor = "";
+    S.newTitle = "";
+    S.newLabel = "";
+    S.newError = "";
+    S.newCreated = null;
+    S.linksEditFor = "";
+    S.linksDraft = [];
+    S.linksError = "";
+    if (S.mounted) render();
+  }
   host.onReady((ctx) => {
     applyHostReady(ctx, document.documentElement);
     document.documentElement.dataset.theme = ctx.theme.mode;
@@ -3954,4 +3968,5 @@ ${GUEST_UI_LOOK_CSS}`;
       }, FALLBACK_MS);
     }
   });
+  if (typeof host.onSession === "function") host.onSession(syncCurrentSession);
 })();
