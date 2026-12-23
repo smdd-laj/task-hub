@@ -1840,6 +1840,78 @@ ${GUEST_UI_LOOK_CSS}`;
     ensureLivePlaceholders(next, tasks);
     return next;
   }
+  var GRAPH_HISTORY_MS = 24 * 60 * 60 * 1e3;
+  function graphStatus(node, live, pending = false) {
+    if (pending) return "wait";
+    const outcome = String(node && node.outcome || "").trim().toLowerCase();
+    const outcomeStatus = outcome ? /^(succeeded|success|completed|complete|done|ok)$/.test(outcome) ? "done" : "failed" : "";
+    const activity = live && live.activity;
+    if (activity === "running" || activity === "retrying") return "run";
+    if (activity === "waiting-question" || activity === "waiting-permission") return "wait";
+    if (activity === "idle") return outcomeStatus || "idle";
+    if (outcomeStatus) return outcomeStatus;
+    return "idle";
+  }
+  function isGraphHistory(node, status, now = Date.now(), historyMs = GRAPH_HISTORY_MS) {
+    if (status === "run" || status === "wait") return false;
+    if (!node || !node.outcome) return false;
+    const updated = Number(node.time && node.time.updated) || 0;
+    if (!updated) return false;
+    return now - updated > historyMs;
+  }
+  function filterGraphTree(nodes, opts = {}) {
+    const { statusOf, now = Date.now(), onlyRunning = false, showHistory = false, historyMs = GRAPH_HISTORY_MS } = opts;
+    const walk = (list) => {
+      const out = [];
+      for (const node of list || []) {
+        if (!node) continue;
+        const status = typeof statusOf === "function" ? statusOf(node) : graphStatus(node, null, false);
+        const children = walk(node.children || []);
+        const selfMatches = !onlyRunning || status === "run" || status === "wait";
+        const history = isGraphHistory(node, status, now, historyMs);
+        const selfVisible = selfMatches && (showHistory || !history);
+        if (selfVisible) {
+          out.push({ node, status, history, children });
+        } else if (children.length) {
+          out.push({ node, status, history, children, ancestorOnly: true });
+        }
+      }
+      return out;
+    };
+    return walk(nodes);
+  }
+  function flattenGraphTree(tree, depth = 0, out = []) {
+    for (const item of tree || []) {
+      out.push({ ...item, depth });
+      if (item.children && item.children.length) flattenGraphTree(item.children, depth + 1, out);
+    }
+    return out;
+  }
+  function graphStatusCounts(items) {
+    let running = 0;
+    let waiting = 0;
+    for (const item of items || []) {
+      if (!item) continue;
+      if (item.status === "run") running++;
+      else if (item.status === "wait") waiting++;
+    }
+    return { running, waiting };
+  }
+  function agentBadge(agent) {
+    const raw = String(agent || "").trim();
+    if (!raw) return "agent";
+    const lower = raw.toLowerCase();
+    if (lower.includes("scout")) return "scout";
+    if (lower.includes("designer")) return "designer";
+    if (lower.includes("reviewer")) return "reviewer";
+    if (lower.includes("implementer")) return "implementer";
+    if (lower.includes("tester") || lower.includes("qa") || raw.includes("\u6D4B\u8BD5")) return "tester";
+    if (lower.includes("explore")) return "explore";
+    if (lower.includes("operator")) return "operator";
+    if (lower.includes("builder")) return "builder";
+    if (lower.includes("planner") || raw.includes("\u65B9\u6848")) return "planner";
+    return raw;
+  }
 
   // panel/src.js
   var host = connectHost();
@@ -1920,7 +1992,26 @@ ${GUEST_UI_LOOK_CSS}`;
       linksSaved: "Links saved",
       linkEmpty: "No links yet",
       linkInvalid: "Each link needs a label (1..80 chars) and an http(s):// or single-/ URL (max 1000)",
-      leadOnlyLinks: "Only the lead session can edit links"
+      leadOnlyLinks: "Only the lead session can edit links",
+      tabDetail: "Details",
+      tabGraph: "Exec graph",
+      graphOnlyRunning: "Running only",
+      graphShowHistory: "Show history sessions",
+      graphCount: (running, waiting) => `${running} running \xB7 ${waiting} waiting`,
+      graphLeadSession: "Lead session",
+      graphLeadBadge: "Lead",
+      graphOrchestrator: "orchestrator",
+      graphRunning: "Running",
+      graphWaiting: "Waiting",
+      graphIdle: "Idle",
+      graphDone: "Done",
+      graphFailed: "Failed",
+      graphEmpty: "No assigned sessions/subagents",
+      graphLoading: "Loading",
+      graphLoadFailed: "Failed to load graph",
+      graphRetry: "Retry",
+      graphOpenHint: "double-click to open session",
+      graphDegraded: "Host session list unavailable \u2014 showing record skeleton only"
     },
     zh: {
       tasks: "\u4EFB\u52A1",
@@ -1995,7 +2086,26 @@ ${GUEST_UI_LOOK_CSS}`;
       linksSaved: "\u94FE\u63A5\u5DF2\u4FDD\u5B58",
       linkEmpty: "\u8FD8\u6CA1\u6709\u94FE\u63A5",
       linkInvalid: "\u6BCF\u6761\u94FE\u63A5\u9700\u8981 1..80 \u5B57\u6587\u6848\u548C http(s):// \u6216\u5355 / \u94FE\u63A5\u5730\u5740\uFF08\u22641000\uFF09",
-      leadOnlyLinks: "\u4EC5\u8D1F\u8D23\u4EBA\u4F1A\u8BDD\u53EF\u7BA1\u7406\u94FE\u63A5"
+      leadOnlyLinks: "\u4EC5\u8D1F\u8D23\u4EBA\u4F1A\u8BDD\u53EF\u7BA1\u7406\u94FE\u63A5",
+      tabDetail: "\u8BE6\u60C5",
+      tabGraph: "\u6267\u884C\u56FE",
+      graphOnlyRunning: "\u4EC5\u6267\u884C\u4E2D",
+      graphShowHistory: "\u663E\u793A\u5386\u53F2\u4F1A\u8BDD",
+      graphCount: (running, waiting) => `${running} \u6267\u884C\u4E2D \xB7 ${waiting} \u7B49\u5F85`,
+      graphLeadSession: "\u8D1F\u8D23\u4EBA\u4F1A\u8BDD",
+      graphLeadBadge: "\u8D1F\u8D23\u4EBA",
+      graphOrchestrator: "\u7F16\u6392",
+      graphRunning: "\u6267\u884C\u4E2D",
+      graphWaiting: "\u7B49\u5F85\u56DE\u7B54",
+      graphIdle: "\u7A7A\u95F2",
+      graphDone: "\u5DF2\u5B8C\u6210",
+      graphFailed: "\u5931\u8D25",
+      graphEmpty: "\u6682\u65E0\u5F52\u5C5E\u4F1A\u8BDD/\u5B50\u4EE3\u7406",
+      graphLoading: "\u52A0\u8F7D\u4E2D",
+      graphLoadFailed: "\u52A0\u8F7D\u5931\u8D25",
+      graphRetry: "\u91CD\u8BD5",
+      graphOpenHint: "\u53CC\u51FB\u6253\u5F00\u4F1A\u8BDD",
+      graphDegraded: "\u5BBF\u4E3B\u4F1A\u8BDD\u5217\u8868\u4E0D\u53EF\u7528\uFF0C\u4EC5\u663E\u793A\u8BB0\u5F55\u9AA8\u67B6"
     }
   };
   var S = {
@@ -2035,6 +2145,13 @@ ${GUEST_UI_LOOK_CSS}`;
     linksDraft: [],
     linksBusy: false,
     linksError: "",
+    detailTab: "detail",
+    graph: { taskId: "", loading: false, error: "", at: 0, data: null },
+    graphClosed: /* @__PURE__ */ new Set(),
+    graphOnlyRunning: false,
+    graphShowHistory: false,
+    graphSelected: "",
+    graphSeq: 0,
     subscribed: /* @__PURE__ */ new Set(),
     mounted: false
   };
@@ -3188,6 +3305,297 @@ ${GUEST_UI_LOOK_CSS}`;
     toast(S.linksError, "error");
     renderDetail();
   }
+  function graphOpenSession(sessionId) {
+    void gotoSession(sessionId).catch(
+      (error) => toast(String(error && error.code || error && error.message || "ERR"), "error")
+    );
+  }
+  function graphNodeStatus(node) {
+    if (!node) return "idle";
+    return graphStatus(node, liveOf({ sessionId: node.sessionId }), Boolean(pendingOf({ sessionId: node.sessionId })));
+  }
+  function graphStatusKey(status) {
+    if (status === "run") return "graphRunning";
+    if (status === "wait") return "graphWaiting";
+    if (status === "done") return "graphDone";
+    if (status === "failed") return "graphFailed";
+    return "graphIdle";
+  }
+  async function loadTaskGraph(task, force = false) {
+    if (!task || !task.id) return;
+    if (typeof host.serviceRequest !== "function") {
+      S.graph = { taskId: task.id, loading: false, error: "no-service-api", at: 0, data: null };
+      if (S.detailTab === "graph") renderDetail();
+      return;
+    }
+    const same = S.graph.taskId === task.id;
+    if (!force && same && (S.graph.loading || S.graph.data)) return;
+    const seq = ++S.graphSeq;
+    S.graph = {
+      taskId: task.id,
+      loading: true,
+      error: "",
+      at: same ? S.graph.at : 0,
+      data: same ? S.graph.data : null
+    };
+    if (S.detailTab === "graph") renderDetail();
+    let res = null;
+    let data = null;
+    let err = "";
+    try {
+      res = await host.serviceRequest({ method: "GET", path: "/task-graph", query: { task: task.id } });
+      const text = typeof res?.body === "string" ? res.body : "";
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true || !data.lead) {
+        const raw = data && data.error;
+        const detail = data && data.detail ? String(data.detail) : "";
+        const code = typeof raw === "string" ? raw : raw && (raw.code || raw.error) || "status " + (res && res.status);
+        err = code + (detail ? " \xB7 " + detail : "");
+      }
+    } catch (error) {
+      err = String(error && error.code || error && error.message || "ERR");
+    }
+    const cur = currentTask();
+    if (!cur || cur.id !== task.id) return;
+    if (seq !== S.graphSeq) return;
+    S.graph = {
+      taskId: task.id,
+      loading: false,
+      error: err,
+      at: err ? 0 : Date.now(),
+      data: err ? same ? S.graph.data : null : data
+    };
+    if (S.detailTab === "graph") renderDetail();
+  }
+  function renderTaskGraph(box, task) {
+    const wrap = document.createElement("div");
+    wrap.className = "graph";
+    const g = S.graph && S.graph.taskId === task.id ? S.graph : null;
+    const data = g && g.data ? g.data : null;
+    const bar = document.createElement("div");
+    bar.className = "graph-bar";
+    const mkCheck = (label, checked, onChange) => {
+      const lab = document.createElement("label");
+      lab.className = "graph-check";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = Boolean(checked);
+      input.onchange = () => {
+        onChange(Boolean(input.checked));
+        renderDetail();
+      };
+      const span = document.createElement("span");
+      span.textContent = label;
+      lab.append(input, span);
+      return lab;
+    };
+    bar.append(
+      mkCheck(t("graphOnlyRunning"), S.graphOnlyRunning, (value) => {
+        S.graphOnlyRunning = value;
+      }),
+      mkCheck(t("graphShowHistory"), S.graphShowHistory, (value) => {
+        S.graphShowHistory = value;
+      })
+    );
+    const countEl = document.createElement("span");
+    countEl.className = "graph-count";
+    bar.appendChild(countEl);
+    wrap.appendChild(bar);
+    const now = Date.now();
+    const statusOf = (node) => graphNodeStatus(node);
+    const treeOpts = { statusOf, now, onlyRunning: S.graphOnlyRunning, showHistory: S.graphShowHistory };
+    let dataReady = false;
+    let groups = [];
+    let leadVisible = false;
+    let leadRows = [];
+    const subRowsAll = [];
+    if (data && data.lead) {
+      dataReady = true;
+      const lead = data.lead;
+      const leadStatus = statusOf(lead);
+      leadVisible = !S.graphOnlyRunning || leadStatus === "run" || leadStatus === "wait";
+      leadRows = flattenGraphTree(filterGraphTree(lead.children || [], treeOpts));
+      const workersData = Array.isArray(data.workers) ? data.workers : [];
+      for (const worker of workersData) {
+        const workerStatus = statusOf(worker);
+        const rows = flattenGraphTree(filterGraphTree(worker.children || [], treeOpts));
+        const workerHistory = isGraphHistory(worker, workerStatus, now);
+        const visible = S.graphOnlyRunning ? (workerStatus === "run" || workerStatus === "wait") && rows.length > 0 : S.graphShowHistory || !workerHistory || rows.length > 0;
+        if (!visible) continue;
+        groups.push({ worker, workerStatus, workerHistory, rows, collapsed: S.graphClosed.has(worker.sessionId) });
+        for (const row of rows) subRowsAll.push(row);
+      }
+      for (const row of leadRows) subRowsAll.push(row);
+    }
+    const counts = graphStatusCounts(subRowsAll);
+    countEl.textContent = t("graphCount")(counts.running, counts.waiting);
+    if (!g) {
+      const loading = document.createElement("div");
+      loading.className = "graph-empty";
+      loading.textContent = t("graphLoading");
+      wrap.appendChild(loading);
+      box.appendChild(wrap);
+      return;
+    }
+    if (g.error && !data) {
+      const err = document.createElement("div");
+      err.className = "graph-error";
+      err.textContent = t("graphLoadFailed") + ": " + g.error;
+      wrap.appendChild(err);
+      wrap.appendChild(button2(t("graphRetry"), "accent", () => void loadTaskGraph(task, true)));
+      box.appendChild(wrap);
+      return;
+    }
+    if (!dataReady) {
+      const empty = document.createElement("div");
+      empty.className = "graph-empty";
+      empty.textContent = data && data.lead ? t("graphEmpty") : t("graphLoading");
+      wrap.appendChild(empty);
+      box.appendChild(wrap);
+      return;
+    }
+    if (data.degraded) {
+      const deg = document.createElement("div");
+      deg.className = "graph-degraded";
+      deg.textContent = t("graphDegraded");
+      wrap.appendChild(deg);
+    }
+    if (g.error) {
+      const err = document.createElement("div");
+      err.className = "graph-error";
+      err.textContent = t("graphLoadFailed") + ": " + g.error;
+      err.appendChild(button2(t("graphRetry"), "accent", () => void loadTaskGraph(task, true)));
+      wrap.appendChild(err);
+    }
+    const tree = document.createElement("div");
+    tree.className = "graph-tree";
+    const makeDot = (status) => {
+      const dot = document.createElement("span");
+      dot.className = "graph-dot";
+      dot.dataset.state = status;
+      dot.setAttribute("aria-hidden", "true");
+      return dot;
+    };
+    const makeStatus = (status) => {
+      const st = document.createElement("span");
+      st.className = "graph-status";
+      st.dataset.state = status;
+      st.textContent = t(graphStatusKey(status));
+      return st;
+    };
+    const renderSubRows = (container, rows) => {
+      for (const row of rows) {
+        const node = row.node;
+        const rowEl = document.createElement("div");
+        rowEl.className = "graph-row" + (row.history ? " hist" : "") + (row.ancestorOnly ? " ancestor" : "") + (S.graphSelected === node.sessionId ? " selected" : "");
+        rowEl.dataset.session = node.sessionId;
+        if (row.depth > 0) rowEl.style.marginInlineStart = row.depth * 12 + "px";
+        rowEl.title = [node.agent, node.model, node.directory, node.sessionId, t("graphOpenHint")].filter(Boolean).join(" \xB7 ");
+        const title = document.createElement("span");
+        title.className = "graph-row-title";
+        title.textContent = node.title || node.agent || node.sessionId;
+        const badge = document.createElement("span");
+        badge.className = "graph-badge";
+        badge.textContent = agentBadge(node.agent);
+        rowEl.append(makeDot(row.status), title, badge, makeStatus(row.status));
+        rowEl.onclick = () => {
+          S.graphSelected = node.sessionId;
+          for (const el3 of box.querySelectorAll(".graph-row.selected")) el3.classList.remove("selected");
+          rowEl.classList.add("selected");
+        };
+        rowEl.ondblclick = (event) => {
+          event.preventDefault();
+          graphOpenSession(node.sessionId);
+        };
+        container.appendChild(rowEl);
+      }
+    };
+    if (leadVisible) {
+      const lead = data.lead;
+      const leadStatus = statusOf(lead);
+      const card = document.createElement("div");
+      card.className = "graph-lead";
+      card.title = [lead.agent, lead.model, lead.directory, t("graphOpenHint")].filter(Boolean).join(" \xB7 ");
+      const text = document.createElement("span");
+      text.className = "graph-lead-title";
+      text.textContent = t("graphLeadSession");
+      const badge = document.createElement("span");
+      badge.className = "graph-badge lead";
+      badge.textContent = t("graphLeadBadge");
+      card.append(makeDot(leadStatus), text, badge, makeStatus(leadStatus));
+      card.ondblclick = (event) => {
+        event.preventDefault();
+        graphOpenSession(lead.sessionId);
+      };
+      tree.appendChild(card);
+      if (leadRows.length) {
+        const leadRowsEl = document.createElement("div");
+        leadRowsEl.className = "graph-children graph-lead-children";
+        renderSubRows(leadRowsEl, leadRows);
+        tree.appendChild(leadRowsEl);
+      }
+    }
+    if (groups.length) {
+      const stem = document.createElement("div");
+      stem.className = "graph-stem";
+      tree.appendChild(stem);
+      const groupsEl = document.createElement("div");
+      groupsEl.className = "graph-groups";
+      for (const group of groups) {
+        const worker = group.worker;
+        const groupEl = document.createElement("div");
+        groupEl.className = "graph-group";
+        const head = document.createElement("div");
+        head.className = "graph-group-head" + (group.workerHistory ? " hist" : "");
+        head.title = [worker.project, worker.directory, worker.model, t("graphOpenHint")].filter(Boolean).join(" \xB7 ");
+        const caret = document.createElement("span");
+        caret.className = "graph-caret";
+        caret.textContent = group.collapsed ? "\u25B8" : "\u25BE";
+        const name = document.createElement("span");
+        name.className = "graph-group-name";
+        name.textContent = worker.title || worker.label || worker.sessionId;
+        const badge = document.createElement("span");
+        badge.className = "graph-badge";
+        badge.textContent = t("graphOrchestrator");
+        head.append(caret, makeDot(group.workerStatus), name, badge, makeStatus(group.workerStatus));
+        let clickTimer = 0;
+        head.onclick = () => {
+          clearTimeout(clickTimer);
+          clickTimer = setTimeout(() => {
+            if (S.graphClosed.has(worker.sessionId)) S.graphClosed.delete(worker.sessionId);
+            else S.graphClosed.add(worker.sessionId);
+            renderDetail();
+          }, 220);
+        };
+        head.ondblclick = (event) => {
+          clearTimeout(clickTimer);
+          event.preventDefault();
+          graphOpenSession(worker.sessionId);
+        };
+        groupEl.appendChild(head);
+        if (!group.collapsed && group.rows.length) {
+          const rowsEl = document.createElement("div");
+          rowsEl.className = "graph-children";
+          renderSubRows(rowsEl, group.rows);
+          groupEl.appendChild(rowsEl);
+        }
+        groupsEl.appendChild(groupEl);
+      }
+      tree.appendChild(groupsEl);
+    }
+    if (!groups.length && !leadRows.length) {
+      const empty = document.createElement("div");
+      empty.className = "graph-empty";
+      empty.textContent = t("graphEmpty");
+      tree.appendChild(empty);
+    }
+    wrap.appendChild(tree);
+    box.appendChild(wrap);
+  }
   function renderDetail() {
     const box = el2("detail");
     if (!box) return;
@@ -3248,6 +3656,34 @@ ${GUEST_UI_LOOK_CSS}`;
       head.appendChild(tag);
     }
     box.appendChild(head);
+    const detailTabs = document.createElement("div");
+    detailTabs.className = "detail-tabs";
+    const makeDetailTab = (id, label) => {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "detail-tab" + (S.detailTab === id ? " active" : "");
+      tab.textContent = label;
+      tab.onclick = () => {
+        if (S.detailTab === id) return;
+        S.detailTab = id;
+        if (id === "graph" && (S.graph.taskId !== task.id || !S.graph.data)) void loadTaskGraph(task);
+        renderDetail();
+      };
+      return tab;
+    };
+    detailTabs.append(makeDetailTab("detail", t("tabDetail")), makeDetailTab("graph", t("tabGraph")));
+    box.appendChild(detailTabs);
+    if (S.detailTab === "graph") {
+      if (S.graph.taskId !== task.id) {
+        setTimeout(() => {
+          const cur = currentTask();
+          if (cur && cur.id === task.id && S.detailTab === "graph") void loadTaskGraph(cur);
+        }, 0);
+      }
+      renderTaskGraph(box, task);
+      box.scrollTop = scroll;
+      return;
+    }
     if (task.statusLine) {
       const line = document.createElement("div");
       line.className = "statusline";
@@ -3380,8 +3816,13 @@ ${GUEST_UI_LOOK_CSS}`;
     if (refreshEl) {
       refreshEl.onclick = () => {
         void loadBoard(true).then(() => {
+          const cur = currentTask();
+          if (S.detailTab === "graph" && cur) void loadTaskGraph(cur, true);
           setTimeout(() => {
-            void loadBoard(false).then(() => refreshHost());
+            void loadBoard(false).then(() => refreshHost()).then(() => {
+              const now = currentTask();
+              if (S.detailTab === "graph" && now) void loadTaskGraph(now, true);
+            });
           }, 800);
         });
       };
@@ -3421,6 +3862,8 @@ ${GUEST_UI_LOOK_CSS}`;
         void (async () => {
           await loadBoard(false);
           await refreshHost();
+          const cur = currentTask();
+          if (S.detailTab === "graph" && cur) await loadTaskGraph(cur, true);
         })();
       }, FALLBACK_MS);
     }

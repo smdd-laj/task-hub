@@ -258,6 +258,78 @@ test("panel adds lead-only link management via POST /task-links", () => {
   assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
 })
 
+test("panel renders task graph tab with read-only /task-graph data and prototype structure", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  const html = read("panel/index.html")
+  for (const marker of [
+    "detailTab",
+    "tabDetail",
+    "tabGraph",
+    "/task-graph",
+    "loadTaskGraph",
+    "renderTaskGraph",
+    "graphOnlyRunning",
+    "graphShowHistory",
+    "graphClosed",
+    "graphNodeStatus",
+    "graphOpenSession",
+    "filterGraphTree",
+    "flattenGraphTree",
+    "graphStatusCounts",
+    "agentBadge",
+    "ondblclick",
+    "graph-lead",
+    "graph-groups",
+    "graph-row",
+    "graph-badge",
+    "graph-status",
+    "graph-empty",
+    "graph-degraded"
+  ]) {
+    assert.ok(src.includes(marker), "src.js should contain graph marker " + marker)
+  }
+  for (const text of ["详情", "执行图", "仅执行中", "显示历史会话", "负责人会话", "编排", "执行中", "等待回答", "空闲", "已完成", "失败", "暂无归属会话/子代理", "加载中", "加载失败", "重试", "双击打开会话"]) {
+    assert.ok(src.includes(text), "src.js should contain graph wording " + text)
+  }
+  for (const marker of ["/task-graph", "renderTaskGraph", "loadTaskGraph", "graphOnlyRunning", "graphShowHistory"]) {
+    assert.ok(main.includes(marker), "main.js should contain graph marker " + marker)
+  }
+  assert.ok(main.includes("\\u6267\\u884C\\u56FE"), "main.js should contain escaped 执行图")
+  for (const marker of [
+    ".detail-tabs",
+    ".detail-tab",
+    ".graph-bar",
+    ".graph-check",
+    ".graph-count",
+    ".graph-lead",
+    ".graph-dot[data-state=\"run\"]",
+    ".graph-groups",
+    ".graph-group-head",
+    ".graph-row",
+    ".graph-row.hist",
+    ".graph-badge",
+    ".graph-status",
+    ".graph-empty",
+    ".graph-error",
+    ".graph-degraded"
+  ]) {
+    assert.ok(html.includes(marker), "index.html should contain graph style " + marker)
+  }
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(ROLE_UI_RE.test(main), false)
+  assert.equal(ROLE_UI_RE.test(html), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
+  assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
+  // 30 秒兜底与刷新按钮延迟刷新必须强制重新请求 /task-graph（不能因已有数据早退）
+  assert.ok(src.includes("loadTaskGraph(cur, true)"), "fallback refresh must force graph reload")
+  assert.ok(src.includes("loadTaskGraph(now, true)"), "delayed refresh must force graph reload")
+  assert.equal(src.includes("loadTaskGraph(cur, false)"), false)
+  assert.equal(src.includes("loadTaskGraph(now, false)"), false)
+  assert.ok(src.includes("S.graphSeq"), "concurrent graph loads must be guarded by sequence")
+})
+
 test("panel renders task links as standalone rows with task-link classes", () => {
   const src = read("panel/src.js")
   const html = read("panel/index.html")

@@ -97,3 +97,107 @@ export function buildLiveMap(projectSnapshots, memberIds, tasks) {
   ensureLivePlaceholders(next, tasks)
   return next
 }
+
+/* ---------------- task-graph pure logic（执行图 tab 共用，无 DOM/SDK 依赖） ---------------- */
+
+export const GRAPH_HISTORY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * 图节点状态归一：run|wait|idle|done|failed。
+ * 宿主 live activity 优先（running/retrying→run；waiting-*→wait；idle→idle）；
+ * 未回答 lead 问题卡（pending）按 wait；无 live（或 activity 未知）时按 outcome 回退，最后 idle。
+ */
+export function graphStatus(node, live, pending = false) {
+  if (pending) return "wait"
+  const outcome = String((node && node.outcome) || "").trim().toLowerCase()
+  // 修复(2026-12-23)：宿主 live 对已完成/失败子代理也常给 idle，idle 时须先按 outcome 映射 done/failed。
+  const outcomeStatus = outcome
+    ? /^(succeeded|success|completed|complete|done|ok)$/.test(outcome)
+      ? "done"
+      : "failed"
+    : ""
+  const activity = live && live.activity
+  if (activity === "running" || activity === "retrying") return "run"
+  if (activity === "waiting-question" || activity === "waiting-permission") return "wait"
+  if (activity === "idle") return outcomeStatus || "idle"
+  if (outcomeStatus) return outcomeStatus
+  return "idle"
+}
+
+/**
+ * 历史判定（24h）：运行中/等待中永不算历史；outcome 为空（未完成）显示；
+ * 已终止（outcome 非空）且 time.updated 超过 24h 算历史；无时间信息按可见处理。
+ */
+export function isGraphHistory(node, status, now = Date.now(), historyMs = GRAPH_HISTORY_MS) {
+  if (status === "run" || status === "wait") return false
+  if (!node || !node.outcome) return false
+  const updated = Number(node.time && node.time.updated) || 0
+  if (!updated) return false
+  return now - updated > historyMs
+}
+
+/**
+ * 按「仅执行中 / 显示历史会话」过滤子会话树（保留祖先链语义）：
+ * - onlyRunning：仅 run/wait 节点自身保留；后代命中时保留祖先（ancestorOnly）；
+ * - showHistory=false：历史节点隐藏（后代仍可见时保留祖先）。
+ * 返回 [{ node, status, history, children, ancestorOnly? }]。
+ */
+export function filterGraphTree(nodes, opts = {}) {
+  const { statusOf, now = Date.now(), onlyRunning = false, showHistory = false, historyMs = GRAPH_HISTORY_MS } = opts
+  const walk = (list) => {
+    const out = []
+    for (const node of list || []) {
+      if (!node) continue
+      const status = typeof statusOf === "function" ? statusOf(node) : graphStatus(node, null, false)
+      const children = walk(node.children || [])
+      const selfMatches = !onlyRunning || status === "run" || status === "wait"
+      const history = isGraphHistory(node, status, now, historyMs)
+      const selfVisible = selfMatches && (showHistory || !history)
+      if (selfVisible) {
+        out.push({ node, status, history, children })
+      } else if (children.length) {
+        out.push({ node, status, history, children, ancestorOnly: true })
+      }
+    }
+    return out
+  }
+  return walk(nodes)
+}
+
+/** 把过滤后的树扁平成按深度排序的行（DFS 先序）。 */
+export function flattenGraphTree(tree, depth = 0, out = []) {
+  for (const item of tree || []) {
+    out.push({ ...item, depth })
+    if (item.children && item.children.length) flattenGraphTree(item.children, depth + 1, out)
+  }
+  return out
+}
+
+/** 子代理级状态计数（执行中/等待回答）。 */
+export function graphStatusCounts(items) {
+  let running = 0
+  let waiting = 0
+  for (const item of items || []) {
+    if (!item) continue
+    if (item.status === "run") running++
+    else if (item.status === "wait") waiting++
+  }
+  return { running, waiting }
+}
+
+/** 子会话角色短徽标：scout/designer/reviewer/implementer… 未知回退 agent 原值。 */
+export function agentBadge(agent) {
+  const raw = String(agent || "").trim()
+  if (!raw) return "agent"
+  const lower = raw.toLowerCase()
+  if (lower.includes("scout")) return "scout"
+  if (lower.includes("designer")) return "designer"
+  if (lower.includes("reviewer")) return "reviewer"
+  if (lower.includes("implementer")) return "implementer"
+  if (lower.includes("tester") || lower.includes("qa") || raw.includes("测试")) return "tester"
+  if (lower.includes("explore")) return "explore"
+  if (lower.includes("operator")) return "operator"
+  if (lower.includes("builder")) return "builder"
+  if (lower.includes("planner") || raw.includes("方案")) return "planner"
+  return raw
+}

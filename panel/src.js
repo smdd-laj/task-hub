@@ -6,7 +6,13 @@ import {
   relevantSessions,
   mergeSessionSnapshots,
   buildLiveMap,
-  filterLegacy
+  filterLegacy,
+  graphStatus,
+  isGraphHistory,
+  filterGraphTree,
+  flattenGraphTree,
+  graphStatusCounts,
+  agentBadge
 } from "./logic.mjs"
 
 const host = connectHost()
@@ -51,7 +57,16 @@ const DICT = {
     removeLink: "Remove", save: "Save", saving: "Saving", linksSaved: "Links saved",
     linkEmpty: "No links yet",
     linkInvalid: "Each link needs a label (1..80 chars) and an http(s):// or single-/ URL (max 1000)",
-    leadOnlyLinks: "Only the lead session can edit links"
+    leadOnlyLinks: "Only the lead session can edit links",
+    tabDetail: "Details", tabGraph: "Exec graph",
+    graphOnlyRunning: "Running only", graphShowHistory: "Show history sessions",
+    graphCount: (running, waiting) => `${running} running \u00b7 ${waiting} waiting`,
+    graphLeadSession: "Lead session", graphLeadBadge: "Lead", graphOrchestrator: "orchestrator",
+    graphRunning: "Running", graphWaiting: "Waiting", graphIdle: "Idle", graphDone: "Done", graphFailed: "Failed",
+    graphEmpty: "No assigned sessions/subagents",
+    graphLoading: "Loading", graphLoadFailed: "Failed to load graph", graphRetry: "Retry",
+    graphOpenHint: "double-click to open session",
+    graphDegraded: "Host session list unavailable — showing record skeleton only"
   },
   zh: {
     tasks: "任务", refresh: "刷新",
@@ -88,7 +103,16 @@ const DICT = {
     removeLink: "删除", save: "保存", saving: "保存中", linksSaved: "链接已保存",
     linkEmpty: "还没有链接",
     linkInvalid: "每条链接需要 1..80 字文案和 http(s):// 或单 / 链接地址（≤1000）",
-    leadOnlyLinks: "仅负责人会话可管理链接"
+    leadOnlyLinks: "仅负责人会话可管理链接",
+    tabDetail: "详情", tabGraph: "执行图",
+    graphOnlyRunning: "仅执行中", graphShowHistory: "显示历史会话",
+    graphCount: (running, waiting) => `${running} 执行中 \u00b7 ${waiting} 等待`,
+    graphLeadSession: "负责人会话", graphLeadBadge: "负责人", graphOrchestrator: "编排",
+    graphRunning: "执行中", graphWaiting: "等待回答", graphIdle: "空闲", graphDone: "已完成", graphFailed: "失败",
+    graphEmpty: "暂无归属会话/子代理",
+    graphLoading: "加载中", graphLoadFailed: "加载失败", graphRetry: "重试",
+    graphOpenHint: "双击打开会话",
+    graphDegraded: "宿主会话列表不可用，仅显示记录骨架"
   }
 }
 
@@ -105,6 +129,9 @@ const S = {
   newFor: "", newTitle: "", newLabel: "", newAgent: "分档开发主代理",
   newBusy: false, newError: "", newCreated: null,
   linksEditFor: "", linksDraft: [], linksBusy: false, linksError: "",
+  detailTab: "detail",
+  graph: { taskId: "", loading: false, error: "", at: 0, data: null },
+  graphClosed: new Set(), graphOnlyRunning: false, graphShowHistory: false, graphSelected: "", graphSeq: 0,
   subscribed: new Set(), mounted: false
 }
 
@@ -1358,6 +1385,321 @@ async function submitLinks(task) {
   renderDetail()
 }
 
+/* ---------------- task graph（执行图 tab） ---------------- */
+
+function graphOpenSession(sessionId) {
+  void gotoSession(sessionId).catch((error) =>
+    toast(String((error && error.code) || (error && error.message) || "ERR"), "error")
+  )
+}
+
+function graphNodeStatus(node) {
+  if (!node) return "idle"
+  return graphStatus(node, liveOf({ sessionId: node.sessionId }), Boolean(pendingOf({ sessionId: node.sessionId })))
+}
+
+function graphStatusKey(status) {
+  if (status === "run") return "graphRunning"
+  if (status === "wait") return "graphWaiting"
+  if (status === "done") return "graphDone"
+  if (status === "failed") return "graphFailed"
+  return "graphIdle"
+}
+
+async function loadTaskGraph(task, force = false) {
+  if (!task || !task.id) return
+  if (typeof host.serviceRequest !== "function") {
+    S.graph = { taskId: task.id, loading: false, error: "no-service-api", at: 0, data: null }
+    if (S.detailTab === "graph") renderDetail()
+    return
+  }
+  const same = S.graph.taskId === task.id
+  if (!force && same && (S.graph.loading || S.graph.data)) return
+  const seq = ++S.graphSeq
+  S.graph = {
+    taskId: task.id,
+    loading: true,
+    error: "",
+    at: same ? S.graph.at : 0,
+    data: same ? S.graph.data : null
+  }
+  if (S.detailTab === "graph") renderDetail()
+  let res = null
+  let data = null
+  let err = ""
+  try {
+    res = await host.serviceRequest({ method: "GET", path: "/task-graph", query: { task: task.id } })
+    const text = typeof res?.body === "string" ? res.body : ""
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true || !data.lead) {
+      const raw = data && data.error
+      const detail = data && data.detail ? String(data.detail) : ""
+      const code = typeof raw === "string" ? raw : (raw && (raw.code || raw.error)) || "status " + (res && res.status)
+      err = code + (detail ? " \u00b7 " + detail : "")
+    }
+  } catch (error) {
+    err = String((error && error.code) || (error && error.message) || "ERR")
+  }
+  const cur = currentTask()
+  if (!cur || cur.id !== task.id) return
+  // 修复(2026-12-23)：并发刷新按请求序号写回，慢响应不覆盖新响应。
+  if (seq !== S.graphSeq) return
+  S.graph = {
+    taskId: task.id,
+    loading: false,
+    error: err,
+    at: err ? 0 : Date.now(),
+    data: err ? (same ? S.graph.data : null) : data
+  }
+  if (S.detailTab === "graph") renderDetail()
+}
+
+function renderTaskGraph(box, task) {
+  const wrap = document.createElement("div")
+  wrap.className = "graph"
+  const g = S.graph && S.graph.taskId === task.id ? S.graph : null
+  const data = g && g.data ? g.data : null
+
+  const bar = document.createElement("div")
+  bar.className = "graph-bar"
+  const mkCheck = (label, checked, onChange) => {
+    const lab = document.createElement("label")
+    lab.className = "graph-check"
+    const input = document.createElement("input")
+    input.type = "checkbox"
+    input.checked = Boolean(checked)
+    input.onchange = () => {
+      onChange(Boolean(input.checked))
+      renderDetail()
+    }
+    const span = document.createElement("span")
+    span.textContent = label
+    lab.append(input, span)
+    return lab
+  }
+  bar.append(
+    mkCheck(t("graphOnlyRunning"), S.graphOnlyRunning, (value) => {
+      S.graphOnlyRunning = value
+    }),
+    mkCheck(t("graphShowHistory"), S.graphShowHistory, (value) => {
+      S.graphShowHistory = value
+    })
+  )
+  const countEl = document.createElement("span")
+  countEl.className = "graph-count"
+  bar.appendChild(countEl)
+  wrap.appendChild(bar)
+
+  const now = Date.now()
+  const statusOf = (node) => graphNodeStatus(node)
+  const treeOpts = { statusOf, now, onlyRunning: S.graphOnlyRunning, showHistory: S.graphShowHistory }
+  let dataReady = false
+  let groups = []
+  let leadVisible = false
+  let leadRows = []
+  const subRowsAll = []
+  if (data && data.lead) {
+    dataReady = true
+    const lead = data.lead
+    const leadStatus = statusOf(lead)
+    leadVisible = !S.graphOnlyRunning || leadStatus === "run" || leadStatus === "wait"
+    leadRows = flattenGraphTree(filterGraphTree(lead.children || [], treeOpts))
+    const workersData = Array.isArray(data.workers) ? data.workers : []
+    for (const worker of workersData) {
+      const workerStatus = statusOf(worker)
+      const rows = flattenGraphTree(filterGraphTree(worker.children || [], treeOpts))
+      const workerHistory = isGraphHistory(worker, workerStatus, now)
+      // 仅执行中：负责人/分组头/行都按状态保留；分组头没有可见行时整组隐藏。
+      // 历史：默认隐藏 24h 前完成的节点；有可见子行时保留祖先分组，勾选「显示历史会话」全部显示。
+      const visible = S.graphOnlyRunning
+        ? (workerStatus === "run" || workerStatus === "wait") && rows.length > 0
+        : S.graphShowHistory || !workerHistory || rows.length > 0
+      if (!visible) continue
+      groups.push({ worker, workerStatus, workerHistory, rows, collapsed: S.graphClosed.has(worker.sessionId) })
+      for (const row of rows) subRowsAll.push(row)
+    }
+    for (const row of leadRows) subRowsAll.push(row)
+  }
+  const counts = graphStatusCounts(subRowsAll)
+  countEl.textContent = t("graphCount")(counts.running, counts.waiting)
+
+  if (!g) {
+    const loading = document.createElement("div")
+    loading.className = "graph-empty"
+    loading.textContent = t("graphLoading")
+    wrap.appendChild(loading)
+    box.appendChild(wrap)
+    return
+  }
+  if (g.error && !data) {
+    const err = document.createElement("div")
+    err.className = "graph-error"
+    err.textContent = t("graphLoadFailed") + ": " + g.error
+    wrap.appendChild(err)
+    wrap.appendChild(button(t("graphRetry"), "accent", () => void loadTaskGraph(task, true)))
+    box.appendChild(wrap)
+    return
+  }
+  if (!dataReady) {
+    const empty = document.createElement("div")
+    empty.className = "graph-empty"
+    empty.textContent = data && data.lead ? t("graphEmpty") : t("graphLoading")
+    wrap.appendChild(empty)
+    box.appendChild(wrap)
+    return
+  }
+  if (data.degraded) {
+    const deg = document.createElement("div")
+    deg.className = "graph-degraded"
+    deg.textContent = t("graphDegraded")
+    wrap.appendChild(deg)
+  }
+  if (g.error) {
+    const err = document.createElement("div")
+    err.className = "graph-error"
+    err.textContent = t("graphLoadFailed") + ": " + g.error
+    err.appendChild(button(t("graphRetry"), "accent", () => void loadTaskGraph(task, true)))
+    wrap.appendChild(err)
+  }
+
+  const tree = document.createElement("div")
+  tree.className = "graph-tree"
+  const makeDot = (status) => {
+    const dot = document.createElement("span")
+    dot.className = "graph-dot"
+    dot.dataset.state = status
+    dot.setAttribute("aria-hidden", "true")
+    return dot
+  }
+  const makeStatus = (status) => {
+    const st = document.createElement("span")
+    st.className = "graph-status"
+    st.dataset.state = status
+    st.textContent = t(graphStatusKey(status))
+    return st
+  }
+  const renderSubRows = (container, rows) => {
+    for (const row of rows) {
+      const node = row.node
+      const rowEl = document.createElement("div")
+      rowEl.className =
+        "graph-row" +
+        (row.history ? " hist" : "") +
+        (row.ancestorOnly ? " ancestor" : "") +
+        (S.graphSelected === node.sessionId ? " selected" : "")
+      rowEl.dataset.session = node.sessionId
+      if (row.depth > 0) rowEl.style.marginInlineStart = row.depth * 12 + "px"
+      rowEl.title = [node.agent, node.model, node.directory, node.sessionId, t("graphOpenHint")]
+        .filter(Boolean)
+        .join(" \u00b7 ")
+      const title = document.createElement("span")
+      title.className = "graph-row-title"
+      title.textContent = node.title || node.agent || node.sessionId
+      const badge = document.createElement("span")
+      badge.className = "graph-badge"
+      badge.textContent = agentBadge(node.agent)
+      rowEl.append(makeDot(row.status), title, badge, makeStatus(row.status))
+      rowEl.onclick = () => {
+        S.graphSelected = node.sessionId
+        for (const el of box.querySelectorAll(".graph-row.selected")) el.classList.remove("selected")
+        rowEl.classList.add("selected")
+      }
+      rowEl.ondblclick = (event) => {
+        event.preventDefault()
+        graphOpenSession(node.sessionId)
+      }
+      container.appendChild(rowEl)
+    }
+  }
+
+  if (leadVisible) {
+    const lead = data.lead
+    const leadStatus = statusOf(lead)
+    const card = document.createElement("div")
+    card.className = "graph-lead"
+    card.title = [lead.agent, lead.model, lead.directory, t("graphOpenHint")].filter(Boolean).join(" \u00b7 ")
+    const text = document.createElement("span")
+    text.className = "graph-lead-title"
+    text.textContent = t("graphLeadSession")
+    const badge = document.createElement("span")
+    badge.className = "graph-badge lead"
+    badge.textContent = t("graphLeadBadge")
+    card.append(makeDot(leadStatus), text, badge, makeStatus(leadStatus))
+    card.ondblclick = (event) => {
+      event.preventDefault()
+      graphOpenSession(lead.sessionId)
+    }
+    tree.appendChild(card)
+    if (leadRows.length) {
+      const leadRowsEl = document.createElement("div")
+      leadRowsEl.className = "graph-children graph-lead-children"
+      renderSubRows(leadRowsEl, leadRows)
+      tree.appendChild(leadRowsEl)
+    }
+  }
+
+  if (groups.length) {
+    const stem = document.createElement("div")
+    stem.className = "graph-stem"
+    tree.appendChild(stem)
+    const groupsEl = document.createElement("div")
+    groupsEl.className = "graph-groups"
+    for (const group of groups) {
+      const worker = group.worker
+      const groupEl = document.createElement("div")
+      groupEl.className = "graph-group"
+      const head = document.createElement("div")
+      head.className = "graph-group-head" + (group.workerHistory ? " hist" : "")
+      head.title = [worker.project, worker.directory, worker.model, t("graphOpenHint")].filter(Boolean).join(" \u00b7 ")
+      const caret = document.createElement("span")
+      caret.className = "graph-caret"
+      caret.textContent = group.collapsed ? "\u25b8" : "\u25be"
+      const name = document.createElement("span")
+      name.className = "graph-group-name"
+      name.textContent = worker.title || worker.label || worker.sessionId
+      const badge = document.createElement("span")
+      badge.className = "graph-badge"
+      badge.textContent = t("graphOrchestrator")
+      head.append(caret, makeDot(group.workerStatus), name, badge, makeStatus(group.workerStatus))
+      let clickTimer = 0
+      head.onclick = () => {
+        clearTimeout(clickTimer)
+        clickTimer = setTimeout(() => {
+          if (S.graphClosed.has(worker.sessionId)) S.graphClosed.delete(worker.sessionId)
+          else S.graphClosed.add(worker.sessionId)
+          renderDetail()
+        }, 220)
+      }
+      head.ondblclick = (event) => {
+        clearTimeout(clickTimer)
+        event.preventDefault()
+        graphOpenSession(worker.sessionId)
+      }
+      groupEl.appendChild(head)
+      if (!group.collapsed && group.rows.length) {
+        const rowsEl = document.createElement("div")
+        rowsEl.className = "graph-children"
+        renderSubRows(rowsEl, group.rows)
+        groupEl.appendChild(rowsEl)
+      }
+      groupsEl.appendChild(groupEl)
+    }
+    tree.appendChild(groupsEl)
+  }
+  if (!groups.length && !leadRows.length) {
+    const empty = document.createElement("div")
+    empty.className = "graph-empty"
+    empty.textContent = t("graphEmpty")
+    tree.appendChild(empty)
+  }
+  wrap.appendChild(tree)
+  box.appendChild(wrap)
+}
+
 function renderDetail() {
   const box = el("detail")
   if (!box) return
@@ -1422,6 +1764,37 @@ function renderDetail() {
     head.appendChild(tag)
   }
   box.appendChild(head)
+
+  const detailTabs = document.createElement("div")
+  detailTabs.className = "detail-tabs"
+  const makeDetailTab = (id, label) => {
+    const tab = document.createElement("button")
+    tab.type = "button"
+    tab.className = "detail-tab" + (S.detailTab === id ? " active" : "")
+    tab.textContent = label
+    tab.onclick = () => {
+      if (S.detailTab === id) return
+      S.detailTab = id
+      if (id === "graph" && (S.graph.taskId !== task.id || !S.graph.data)) void loadTaskGraph(task)
+      renderDetail()
+    }
+    return tab
+  }
+  detailTabs.append(makeDetailTab("detail", t("tabDetail")), makeDetailTab("graph", t("tabGraph")))
+  box.appendChild(detailTabs)
+
+  if (S.detailTab === "graph") {
+    if (S.graph.taskId !== task.id) {
+      // 执行图 tab 下切任务：异步拉新任务的图（避免在本次 renderDetail 中同步重入）。
+      setTimeout(() => {
+        const cur = currentTask()
+        if (cur && cur.id === task.id && S.detailTab === "graph") void loadTaskGraph(cur)
+      }, 0)
+    }
+    renderTaskGraph(box, task)
+    box.scrollTop = scroll
+    return
+  }
 
   if (task.statusLine) {
     const line = document.createElement("div")
@@ -1564,8 +1937,15 @@ host.onReady((ctx) => {
   if (refreshEl) {
     refreshEl.onclick = () => {
       void loadBoard(true).then(() => {
+        const cur = currentTask()
+        if (S.detailTab === "graph" && cur) void loadTaskGraph(cur, true)
         setTimeout(() => {
-          void loadBoard(false).then(() => refreshHost())
+          void loadBoard(false)
+            .then(() => refreshHost())
+            .then(() => {
+              const now = currentTask()
+              if (S.detailTab === "graph" && now) void loadTaskGraph(now, true)
+            })
         }, 800)
       })
     }
@@ -1608,6 +1988,8 @@ host.onReady((ctx) => {
       void (async () => {
         await loadBoard(false)
         await refreshHost()
+        const cur = currentTask()
+        if (S.detailTab === "graph" && cur) await loadTaskGraph(cur, true)
       })()
     }, FALLBACK_MS)
   }
