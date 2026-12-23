@@ -29,8 +29,6 @@ const TASK_LINKS_BODY_MAX = 64 * 1024
 
 const LOG_DIR = join(homedir(), ".task-hub")
 const LOG_FILE = join(LOG_DIR, "service.log")
-// Phase 2：tasks.json 仅作只读 legacy 摘要；薄记录真源在 board/tasks。
-const TASKS_FILE = join(LOG_DIR, "tasks.json")
 const TASKS_ROOT = join(LOG_DIR, "tasks")
 const BOARD_TASKS_DIR = join(LOG_DIR, "board", "tasks")
 const BOARD_BACKUP_DIR = join(LOG_DIR, "board", "backup")
@@ -1051,11 +1049,11 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // Phase 1 只读数据出口：薄记录（board/tasks）+ 旧 tasks.json 摘要 + 现有 states 运行时；
-  // 每次请求实时拼装，不落任何派生文件（Phase 2 面板切换到 /board 后仍是唯一读源）。
+  // 只读数据出口：薄记录（board/tasks）+ 现有 states 运行时；
+  // 每次请求实时拼装，不落任何派生文件（旧 tasks.json/legacy 已删除，不再读取或返回 legacy 字段）。
   if (url.pathname === "/board" && req.method === "GET") {
     try {
-      const view = makeBoardView({ tasksDir: BOARD_TASKS_DIR, legacyPath: TASKS_FILE })
+      const view = makeBoardView({ tasksDir: BOARD_TASKS_DIR })
       const referenced = new Set()
       for (const record of view.records) {
         referenced.add(record.leadSessionId)
@@ -1114,7 +1112,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // 受控写入入口：面板「新会话」按钮（仅 leadSessionId 可写，校验 expectRev，不写旧名册/旧文档）。
+  // 受控写入入口：面板「新会话」按钮（负责人或看板管家可写，校验 expectRev，不写旧名册/旧文档）。
   if (url.pathname === "/task-worker") {
     if (req.method !== "POST") {
       sendError(res, 405, "method-not-allowed", "POST /task-worker required")
@@ -1129,7 +1127,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // 受控写入入口：面板「管理链接」（仅 leadSessionId 可写，校验 expectRev，不写旧名册/旧文档）。
+  // 受控写入入口：面板「管理链接」（负责人或看板管家可写，校验 expectRev，不写旧名册/旧文档）。
   if (url.pathname === "/task-links") {
     if (req.method !== "POST") {
       sendError(res, 405, "method-not-allowed", "POST /task-links required")

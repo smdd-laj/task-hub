@@ -12,15 +12,11 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
-import { overviewTask, checkTask } from "../scripts/board-gen.mjs"
 import {
   readRecord,
   listRecords,
   writeRecordAtomic,
   validateRecord,
-  migrateFromLegacy,
-  exportLegacy,
-  writeLegacyExport,
   RECORD_STATUSES,
   RECORD_ID_RE,
   SESSION_ID_RE,
@@ -32,7 +28,6 @@ import { OPERATORS_FILE, readOperators, isOperator, addOperator, removeOperator 
 
 const HOME = process.env.USERPROFILE || os.homedir()
 const TASKS_ROOT = path.join(HOME, ".task-hub", "tasks")
-const TASKS_FILE = path.join(HOME, ".task-hub", "tasks.json")
 const BOARD_TASKS_DIR = path.join(HOME, ".task-hub", "board", "tasks")
 const BOARD_BACKUP_DIR = path.join(HOME, ".task-hub", "board", "backup")
 const REPOS_FILE = path.join(HOME, ".task-hub", "repos.json")
@@ -144,18 +139,6 @@ function run(cmdPath, args, opts = {}) {
 
 function git(args, cwd, timeout = 120000) {
   return run("git", args, { cwd, timeout })
-}
-
-function loadTasks() {
-  const data = readJson(TASKS_FILE, null)
-  if (!data || !Array.isArray(data.tasks)) fail("tasks-unreadable", TASKS_FILE)
-  return data
-}
-
-function findTask(data, id) {
-  const task = data.tasks.find((t) => t.id === id)
-  if (!task) fail("task-not-found", id)
-  return task
 }
 
 function loadRepos() {
@@ -289,12 +272,8 @@ async function cmdTaskCreate() {
   }
 
   let id = ""
-  const legacyData = readJson(TASKS_FILE, null)
-  const legacyTasks = legacyData && Array.isArray(legacyData.tasks) ? legacyData.tasks : []
-  const legacyIds = new Set(legacyTasks.map((t) => t && t.id).filter(Boolean))
   for (let n = 0; n < 1000; n++) {
     const candidate = "task-" + (Date.now() + n).toString(36).slice(-6)
-    if (legacyIds.has(candidate)) continue
     if (fs.existsSync(path.join(BOARD_TASKS_DIR, candidate + ".json"))) continue
     if (fs.existsSync(path.join(TASKS_ROOT, candidate))) continue
     id = candidate
@@ -406,7 +385,7 @@ function cmdDeprecated() {
   fail(
     "deprecated",
     cmd +
-      " 已在 Phase 2 停用：不再写 tasks.json、不生成看板。任务元信息改走 taskhub record-set（负责人或看板管家写），迁移/回滚用 record-migrate / record-export-legacy。"
+      " 已在 Phase 2 停用：不再写 tasks.json、不生成看板。任务元信息改走 taskhub record-set（负责人或看板管家写）。"
   )
 }
 
@@ -582,67 +561,22 @@ async function cmdWorkerAdd() {
   })
 }
 
-function cmdTaskShow() {
-  const data = loadTasks()
-  const task = findTask(data, String(flags.task || "").trim())
-  ok({ task })
-}
-
-function cmdOverview() {
-  const taskId = String(flags.task || "").trim()
-  if (!taskId) fail("missing-fields", "overview 需要 --task <id>")
-  const data = loadTasks()
-  const task = findTask(data, taskId)
-  ok(overviewTask(task))
-}
-
-function legacyRosterSummary() {
-  const exists = fs.existsSync(TASKS_FILE)
-  if (!exists) return { path: TASKS_FILE, count: 0, tasks: [], error: "" }
-  const data = readJson(TASKS_FILE, null)
-  if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.tasks)) {
-    return { path: TASKS_FILE, count: 0, tasks: [], error: "legacy-unreadable" }
-  }
-  const tasks = data.tasks
-    .filter((t) => t && typeof t === "object" && typeof t.id === "string")
-    .map((t) => ({
-      id: t.id,
-      title: typeof t.title === "string" ? t.title : "",
-      status: typeof t.status === "string" ? t.status : "",
-      coordinator: typeof t.coordinator === "string" ? t.coordinator : ""
-    }))
-  return { path: TASKS_FILE, count: data.tasks.length, tasks, error: "" }
-}
-
 function cmdList() {
   const listed = listRecords(BOARD_TASKS_DIR)
   let records = listed.records
   if (flags.active) records = records.filter((r) => r.status === "active")
-  const legacy = legacyRosterSummary()
   ok({
     source: "board/tasks",
     activeOnly: Boolean(flags.active),
     count: records.length,
     records,
-    errors: listed.errors,
-    legacy: legacy.tasks,
-    legacyError: legacy.error
+    errors: listed.errors
   })
-}
-
-function cmdCheck() {
-  const taskId = String(flags.task || "").trim()
-  if (!taskId) fail("missing-fields", "check 需要 --task <id>")
-  const data = loadTasks()
-  const task = findTask(data, taskId)
-  ok(checkTask(task))
 }
 
 function cmdDoctor() {
   const listed = listRecords(BOARD_TASKS_DIR)
-  const legacy = legacyRosterSummary()
   const known = new Set(listed.records.map((r) => r.id))
-  for (const t of legacy.tasks) known.add(t.id)
   const orphanDirs = []
   try {
     for (const entry of fs.readdirSync(TASKS_ROOT, { withFileTypes: true })) {
@@ -658,29 +592,9 @@ function cmdDoctor() {
     records: listed.records.length,
     active: listed.records.filter((r) => r.status === "active").length,
     recordErrors: listed.errors,
-    legacy: { path: TASKS_FILE, count: legacy.count, error: legacy.error },
     orphanDirs,
-    ok: listed.errors.length === 0 && !legacy.error
+    ok: listed.errors.length === 0
   })
-}
-
-function readLegacyTasks() {
-  let raw = ""
-  try {
-    raw = fs.readFileSync(TASKS_FILE, "utf8")
-  } catch (e) {
-    fail("legacy-unreadable", TASKS_FILE + ": " + ((e && e.code) || (e && e.message) || e))
-  }
-  let data = null
-  try {
-    data = JSON.parse(raw.replace(/^\uFEFF/, ""))
-  } catch (e) {
-    fail("legacy-unreadable", "invalid JSON: " + String((e && e.message) || e).slice(0, 200))
-  }
-  if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.tasks)) {
-    fail("legacy-unreadable", "shape: expected { tasks: [] }")
-  }
-  return data
 }
 
 const BOARD_STORE_CODES = new Set([
@@ -692,11 +606,7 @@ const BOARD_STORE_CODES = new Set([
   "backup-failed",
   "write-failed",
   "verify-failed",
-  "too-large",
-  "legacy-unreadable",
-  "bad-records",
-  "bad-merged",
-  "refuse-shrink"
+  "too-large"
 ])
 
 function boardFail(prefix, error) {
@@ -719,22 +629,6 @@ function jsonArrayFlag(name) {
   }
   if (!Array.isArray(value)) fail("bad-json", "--" + name + " 必须是 JSON 数组")
   return value
-}
-
-function parseLeadMapFlag() {
-  const raw = flags["lead-map"]
-  const map = {}
-  if (raw === undefined) return map
-  if (raw === true) fail("missing-fields", "--lead-map 需要 task=ses 列表")
-  for (const part of String(raw).split(",").map((s) => s.trim()).filter(Boolean)) {
-    const at = part.indexOf("=")
-    if (at <= 0) fail("bad-lead-map", "格式 task-<id>=<ses_x>：" + part.slice(0, 120))
-    const id = part.slice(0, at).trim()
-    const ses = part.slice(at + 1).trim()
-    if (!RECORD_ID_RE.test(id) || !SESSION_ID_RE.test(ses)) fail("bad-lead-map", part.slice(0, 120))
-    map[id] = ses
-  }
-  return map
 }
 
 function cmdRecordList() {
@@ -898,91 +792,6 @@ function cmdRecordSet() {
   }
 }
 
-function cmdRecordMigrate() {
-  const taskId = String(flags.task || "").trim()
-  if (!taskId && !flags.all) fail("missing-fields", "record-migrate 需要 --task <id> 或 --all")
-  if (taskId && flags.all) fail("bad-arg", "--task 与 --all 只能给一个")
-  const legacy = readLegacyTasks()
-  if (taskId && !legacy.tasks.some((t) => t && t.id === taskId)) fail("legacy-task-not-found", taskId)
-  const leadMap = parseLeadMapFlag()
-  const dryRun = Boolean(flags["dry-run"])
-  let result
-  try {
-    result = migrateFromLegacy(legacy, {
-      includeDropped: Boolean(flags["include-dropped"]),
-      leadMap,
-      dryRun,
-      tasksDir: BOARD_TASKS_DIR,
-      backupDir: BOARD_BACKUP_DIR,
-      onlyTask: taskId
-    })
-  } catch (e) {
-    boardFail("migrate-failed", e)
-  }
-  ok({
-    dryRun: result.dryRun,
-    includeDropped: result.includeDropped,
-    tasksDir: BOARD_TASKS_DIR,
-    planned: result.planned,
-    written: result.written,
-    skipped: result.skipped,
-    warnings: result.warnings,
-    records: result.records
-  })
-}
-
-function cmdRecordExportLegacy() {
-  const taskId = String(flags.task || "").trim()
-  if (!taskId && !flags.all) fail("missing-fields", "record-export-legacy 需要 --task <id> 或 --all")
-  if (taskId && flags.all) fail("bad-arg", "--task 与 --all 只能给一个")
-  const write = Boolean(flags.write)
-  if (write && !flags.all) fail("write-requires-all", "--write 只允许配合 --all（以 tasks.json 为底按 id upsert，不删旧任务）")
-  const legacy = readLegacyTasks()
-  const listed = listRecords(BOARD_TASKS_DIR)
-  if (taskId && !listed.records.some((r) => r.id === taskId)) fail("record-not-found", taskId)
-  const selected = taskId ? listed.records.filter((r) => r.id === taskId) : listed.records
-  let result
-  try {
-    result = exportLegacy(legacy, selected)
-  } catch (e) {
-    boardFail("export-failed", e)
-  }
-
-  let outPath = ""
-  if (flags.out !== undefined) {
-    if (flags.out === true) fail("missing-fields", "--out 需要文件路径")
-    outPath = path.resolve(String(flags.out))
-    let tmp = ""
-    try {
-      fs.mkdirSync(path.dirname(outPath), { recursive: true })
-      tmp = outPath + ".tmp-" + process.pid
-      fs.writeFileSync(tmp, JSON.stringify(result.merged, null, 2) + "\n", "utf8")
-      fs.renameSync(tmp, outPath)
-    } catch (e) {
-      if (tmp) {
-        try {
-          fs.unlinkSync(tmp)
-        } catch {}
-      }
-      fail("write-failed", String((e && e.message) || e))
-    }
-  }
-
-  let writeResult = null
-  if (write) {
-    try {
-      writeResult = writeLegacyExport(TASKS_FILE, result.merged)
-    } catch (e) {
-      boardFail("write-failed", e)
-    }
-  }
-
-  const payload = { summary: result.summary, errors: listed.errors, out: outPath }
-  if (writeResult) payload.write = writeResult
-  if (!write && !outPath) payload.merged = result.merged
-  ok(payload)
-}
-
 function cmdOperatorList() {
   const res = readOperators()
   if (!res.ok) fail("operators-unreadable", res.error)
@@ -1025,11 +834,8 @@ function help() {
     "  taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]   # 只建 git worktree，不写名册/记录",
     "  taskhub worker-add --task <id> --session <ses_lead|ses_operator> --repo <alias|abs> --branch feature/<slug> [--base <branch>] [--title <t>] [--agent 分档开发主代理|信箱调度|值班调度] [--label <s>] [--project <s>] [--expect-rev N] [--dry-run]   # 一条龙：建 worktree + 建 worker 会话 + 追加薄记录 workers（负责人或看板管家；rev+1；不写 tasks.json/旧文档）",
     "  taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]",
-    "  taskhub task-show --task <id>   # 只读：旧 tasks.json 单条",
-    "  taskhub list [--active]   # 只读：薄记录 + 旧 tasks.json 摘要",
-    "  taskhub check --task <id>   # 只读：旧名册任务的 git 状态核对",
-    "  taskhub doctor   # 只读：薄记录/legacy/孤儿任务目录体检",
-    "  taskhub overview --task <id>   # 只读：旧名册任务按仓视图",
+    "  taskhub list [--active]   # 只读：列出 board/tasks 薄记录（孤儿任务目录见 doctor）",
+    "  taskhub doctor   # 只读：薄记录 + 孤儿任务目录体检",
     "  taskhub board-add | repo-record | member-add | coordinator | board-gen   # 已停用（Phase 2 deprecated，非 0 退出，不写 tasks.json/不生成看板）",
     "  taskhub record-list [--status active|blocked|done|dropped]   # 只读：列出 board/tasks 薄记录（坏文件只报错不删）",
     "  taskhub record-show --task <id>   # 只读：看单条薄记录",
@@ -1037,11 +843,9 @@ function help() {
     "  taskhub operator-list   # 只读：列出看板管家白名单（~/.task-hub/operators.json）",
     "  taskhub operator-add --session <ses> [--label <s>]   # 提权命令，仅用户手动执行；agent 不得自行登记",
     "  taskhub operator-remove --session <ses>   # 提权命令，仅用户手动执行；agent 不得自行登记",
-    "  taskhub record-migrate --task <id> | --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]   # 从旧 tasks.json 迁薄记录（默认只迁 active，幂等；不给 --dry-run 才真写）",
-    "  taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]   # 把薄记录投影回旧 tasks.json 候选；--write 仅 --all，写前备份",
     "",
     "worktree 落点：D:\\work\\<repo>--worktrees\\<名字>。",
-    "Phase 2：tasks.json 只读 legacy；真源为 ~/.task-hub/board/tasks/<id>.json（负责人或看板管家经 record-set 写）。",
+    "薄记录真源：~/.task-hub/board/tasks/<id>.json（负责人或看板管家经 record-set 写）；旧 tasks.json 与 legacy 任务目录已删除。",
     "提权命令（operator-add/remove）仅用户手动执行；agent 不得自行登记。看板管家白名单文件：" + OPERATORS_FILE,
     "长期 worktree（--long-lived）已取消（2026-12-16）：合 test/develop/release 请在仓库主检出临时 git switch --detach origin/<branch>，合完切回主分支。"
   ]
@@ -1058,17 +862,12 @@ const table = {
   "session-create": cmdSessionCreate,
   "member-add": cmdDeprecated,
   "coordinator": cmdDeprecated,
-  "task-show": cmdTaskShow,
   "list": cmdList,
-  "check": cmdCheck,
   "doctor": cmdDoctor,
-  "overview": cmdOverview,
   "board-gen": cmdDeprecated,
   "record-list": cmdRecordList,
   "record-show": cmdRecordShow,
   "record-set": cmdRecordSet,
-  "record-migrate": cmdRecordMigrate,
-  "record-export-legacy": cmdRecordExportLegacy,
   "operator-list": cmdOperatorList,
   "operator-add": cmdOperatorAdd,
   "operator-remove": cmdOperatorRemove,

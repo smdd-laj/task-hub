@@ -461,7 +461,7 @@ test("worktree-create creates a worktree but does not touch roster or records", 
   assert.equal(fs.existsSync(path.join(taskHub, "board")), false)
 })
 
-test("list/doctor read new records + legacy read-only and report orphans", (t) => {
+test("list/doctor read new records and report orphans (no legacy summary)", (t) => {
   const home = tmpDir(t)
   const taskHub = path.join(home, ".task-hub")
   const boardTasks = path.join(taskHub, "board", "tasks")
@@ -472,11 +472,6 @@ test("list/doctor read new records + legacy read-only and report orphans", (t) =
     JSON.stringify(recordFixture({ id: "task-p2b", status: "dropped", leadSessionId: "ses_leadB", workers: [] }), null, 2) + "\n"
   )
   fs.writeFileSync(path.join(boardTasks, "task-broken.json"), "{bad")
-  const legacy = legacyPayload([
-    { id: "task-old1", title: "旧一", status: "active", coordinator: "ses_old1", members: [] },
-    { id: "task-old2", title: "旧二", status: "dropped", coordinator: "ses_old2", members: [] }
-  ])
-  fs.writeFileSync(path.join(taskHub, "tasks.json"), legacy)
   fs.mkdirSync(path.join(taskHub, "tasks", "task-a1k8p8"), { recursive: true })
   const boardBefore = fs.readdirSync(boardTasks).sort()
 
@@ -485,8 +480,8 @@ test("list/doctor read new records + legacy read-only and report orphans", (t) =
   assert.equal(list.json.source, "board/tasks")
   assert.deepEqual(list.json.records.map((r) => r.id), ["task-p2a", "task-p2b"])
   assert.deepEqual(list.json.errors.map((e) => e.file), ["task-broken.json"])
-  assert.deepEqual(list.json.legacy.map((r) => r.id), ["task-old1", "task-old2"])
-  assert.equal(list.json.legacyError, "")
+  assert.equal("legacy" in list.json, false)
+  assert.equal("legacyError" in list.json, false)
 
   const active = runCli(home, ["list", "--active"])
   assert.equal(active.status, 0)
@@ -497,13 +492,25 @@ test("list/doctor read new records + legacy read-only and report orphans", (t) =
   assert.equal(doc.json.records, 2)
   assert.equal(doc.json.active, 1)
   assert.deepEqual(doc.json.orphanDirs, ["task-a1k8p8"])
-  assert.equal(doc.json.legacy.count, 2)
-  assert.equal(doc.json.legacy.error, "")
+  assert.equal("legacy" in doc.json, false)
   assert.equal(doc.json.ok, false)
   assert.deepEqual(doc.json.recordErrors.map((e) => e.file), ["task-broken.json"])
 
-  // 只读：不改任何文件、不删坏记录
-  assert.equal(fs.readFileSync(path.join(taskHub, "tasks.json"), "utf8"), legacy)
+  // 只读：不写 tasks.json、不改任何文件、不删坏记录
+  assert.equal(fs.existsSync(path.join(taskHub, "tasks.json")), false)
   assert.deepEqual(fs.readdirSync(boardTasks).sort(), boardBefore)
   assert.equal(fs.readFileSync(path.join(boardTasks, "task-broken.json"), "utf8"), "{bad")
+
+  // 已移除的 legacy 命令不再可用
+  for (const args of [
+    ["task-show", "--task", "task-p2a"],
+    ["overview", "--task", "task-p2a"],
+    ["check", "--task", "task-p2a"],
+    ["record-migrate", "--all"],
+    ["record-export-legacy", "--all"]
+  ]) {
+    const res = runCli(home, args)
+    assert.notEqual(res.status, 0, args.join(" "))
+    assert.equal(res.json && res.json.error, "unknown-command", args.join(" "))
+  }
 })

@@ -40,25 +40,11 @@ async function waitForHealth(port, token, child) {
   throw new Error("service did not become healthy")
 }
 
-test("service GET /board: auth, records+legacy+errors+runtime, no derived files", async (t) => {
+test("service GET /board: auth, records+errors+runtime, no derived files, no legacy field", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "taskhub-service-home-"))
   const taskHub = path.join(home, ".task-hub")
   const boardTasks = path.join(taskHub, "board", "tasks")
   fs.mkdirSync(boardTasks, { recursive: true })
-  fs.writeFileSync(
-    path.join(taskHub, "tasks.json"),
-    JSON.stringify(
-      {
-        version: 1,
-        tasks: [
-          { id: "task-old1", title: "旧任务", status: "dropped", goal: "旧目标", secret: "drop-me" },
-          { id: "task-old2", title: "旧活跃", status: "active", goal: "旧目标2" }
-        ]
-      },
-      null,
-      2
-    ) + "\n"
-  )
   const record = {
     version: 1,
     id: "task-svc1",
@@ -78,7 +64,6 @@ test("service GET /board: auth, records+legacy+errors+runtime, no derived files"
   fs.writeFileSync(path.join(boardTasks, "task-svc1.json"), JSON.stringify(record, null, 2) + "\n")
   fs.writeFileSync(path.join(boardTasks, "task-broken.json"), "{bad")
 
-  const legacyBefore = fs.readFileSync(path.join(taskHub, "tasks.json"), "utf8")
   const boardBefore = fs.readdirSync(boardTasks).sort()
 
   // 隔离宿主与 CLI：宿主端口用测试自起的假宿主（不连真实 57123），PATH 置空不 spawn 真 opencode
@@ -170,9 +155,7 @@ test("service GET /board: auth, records+legacy+errors+runtime, no derived files"
   assert.deepEqual(body.records.map((r) => r.id), ["task-svc1"])
   assert.equal(body.errors.length, 1)
   assert.equal(body.errors[0].file, "task-broken.json")
-  assert.equal(body.legacy.length, 2)
-  assert.deepEqual(Object.keys(body.legacy[0]).sort(), ["goal", "id", "status", "title"])
-  assert.equal(body.legacy.some((l) => "secret" in l), false)
+  assert.equal("legacy" in body, false)
   assert.equal(body.runtime && typeof body.runtime.at, "number")
   assert.equal(typeof body.runtime.stream, "boolean")
   assert.equal(typeof body.runtime.states, "object")
@@ -197,12 +180,12 @@ test("service GET /board: auth, records+legacy+errors+runtime, no derived files"
   assert.equal(body2.records[0].statusLine, "更新了")
   assert.equal(body2.records[0].rev, 2)
 
-  // /board 不写任何派生文件、不改旧 tasks.json、不删坏文件
-  assert.equal(fs.readFileSync(path.join(taskHub, "tasks.json"), "utf8"), legacyBefore)
+  // /board 不写任何派生文件、不删坏文件、不读/不建旧 tasks.json
   assert.deepEqual(fs.readdirSync(boardTasks).sort(), boardBefore)
   assert.equal(fs.readFileSync(path.join(boardTasks, "task-broken.json"), "utf8"), "{bad")
   const rootEntries = fs.readdirSync(taskHub).sort()
-  assert.deepEqual(rootEntries.filter((f) => !f.startsWith("board") && f !== "tasks.json"), ["service.log"])
+  assert.deepEqual(rootEntries.filter((f) => !f.startsWith("board")), ["service.log"])
+  assert.equal(fs.existsSync(path.join(taskHub, "tasks.json")), false)
   assert.equal(fs.existsSync(path.join(home, "public")), false)
 
   // ?refresh=1 语义：先返回当前 runtime，再异步 cliSeed 校准（不等待刷新完成）
@@ -214,17 +197,17 @@ test("service GET /board: auth, records+legacy+errors+runtime, no derived files"
   assert.equal(typeof refreshBody.runtime.at, "number")
   assert.deepEqual(refreshBody.records.map((r) => r.id), ["task-svc1"])
 
-  // 坏 tasks.json（falsy 合法 JSON null）仍 200：legacy 空、errors 有 shape
+  // 即使存在坏 tasks.json 也不影响 /board：不读、不返回 legacy 字段
   fs.writeFileSync(path.join(taskHub, "tasks.json"), "null")
   const nullRes = await fetch(`http://127.0.0.1:${port}/board`, {
     headers: { Authorization: `Bearer ${token}` }
   })
   assert.equal(nullRes.status, 200)
   const nullBody = await nullRes.json()
-  assert.deepEqual(nullBody.legacy, [])
-  assert.ok(nullBody.errors.some((e) => e.file === "tasks.json" && /shape/.test(e.error)))
+  assert.equal("legacy" in nullBody, false)
+  assert.deepEqual(nullBody.errors.map((e) => e.file), ["task-broken.json"])
 
-  // 缺 board/tasks 目录仍 200：records 空，legacy 错误保留
+  // 缺 board/tasks 目录仍 200：records 空
   fs.rmSync(boardTasks, { recursive: true, force: true })
   const noDirRes = await fetch(`http://127.0.0.1:${port}/board`, {
     headers: { Authorization: `Bearer ${token}` }
@@ -232,7 +215,8 @@ test("service GET /board: auth, records+legacy+errors+runtime, no derived files"
   assert.equal(noDirRes.status, 200)
   const noDirBody = await noDirRes.json()
   assert.deepEqual(noDirBody.records, [])
-  assert.ok(noDirBody.errors.some((e) => e.file === "tasks.json"))
+  assert.deepEqual(noDirBody.errors, [])
+  assert.equal("legacy" in noDirBody, false)
 })
 
 test("service deprecates write endpoints with 410 and writes nothing", async (t) => {
