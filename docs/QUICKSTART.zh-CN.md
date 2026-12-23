@@ -15,7 +15,7 @@ OpenChamber → **设置 → 扩展** → 粘贴本仓库地址（或本地文�
 2.0.0 清单只声明 `sessions` 能力与 service（只读接口 + 受控 `POST /task-worker`、`POST /task-links`），已删除 `filesystem`/`prompt`：
 
 - `sessions`：列项目和会话、打开聊天；宿主要求批准时批准这一项即可；
-- 服务保留只读 `GET /health`、`GET /states`、`GET /board`，外加两个受控写入：`POST /task-worker`（面板分组头「新会话」：校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与 `POST /task-links`（面板链接区「管理链接」：同校验，仅替换 `links`，经记录 schema 拒绝非法链接，body ≤64KB）；旧写端点返回 `410 deprecated`。
+- 服务保留只读 `GET /health`、`GET /states`、`GET /board`、`GET /task-graph`，外加两个受控写入：`POST /task-worker`（面板分组头「新会话」：校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与 `POST /task-links`（面板链接区「管理链接」：同校验，仅替换 `links`，经记录 schema 拒绝非法链接，body ≤64KB）；旧写端点返回 `410 deprecated`。
 
 从 1.x 升级：替换扩展后重载扩展并重启 service/OpenChamber；不再需要旧的 `~/.task-hub/**` 文件系统授权；只有宿主提示时才重新批准 `sessions`。
 
@@ -104,7 +104,9 @@ taskhub worker-add --task task-xxxxxx --session ses_xxx --repo cashier --branch 
 
 面板分组头的「+」与详情底部链接区的「管理链接」是面板仅有的两个受控写入入口：分组头「+」仅当当前会话等于该任务 `leadSessionId` 且该组能解析出绝对目录时可用；点击展开内联表单（标题、代理下拉、可选显示名；无角色、无初始消息），提交 `POST /task-worker`（带 `leadSessionId`+`expectRev` 校验）后刷新 `/board` 并跳到新会话。失败显示错误码；若会话已建但记录未写，会提示复制 sessionId 以便 `record-set` 补救。
 
-链接区「管理链接」仅负责人可见（负责人即使当前无链接也能添加；非负责人只读、无链接时不显示该块）：内联编辑逐条 label/href + 删除/添加，保存提交 `POST /task-links`（`{taskId, session, links, expectRev}`，label 1..80、href `http(s)://` 或单 `/` 且 ≤1000、最多 20 条；客户端先做基本校验，以服务端为准），成功刷新 `/board` 并关闭编辑，失败保留编辑内容并显示错误码/detail；全部删完可保存空数组。链接规范见 `rules/task-collab.md` 第十节「任务链接（links）规范」。
+链接区「管理链接」仅负责人可见（负责人即使当前无链接也能添加；非负责人只读、无链接时不显示该块）：内联编辑逐条 label/href + 删除/添加，保存提交 `POST /task-links`（`{taskId, session, links, expectRev}`，label 1..80、href `http(s)://` 或单 `/` 且 ≤1000、最多 20 条；客户端先做基本校验，以服务端为准），成功刷新 `/board` 并关闭编辑，失败保留编辑内容并显示错误码/detail；全部删完可保存空数组。链接规范见 `magpie-rules/opencode/task-collab.md` 第十节「任务链接（links）规范」。
+
+任务详情头部另有「详情 | 执行图」tab：执行图只读调用 `GET /task-graph?task=<id>`（薄记录 lead/workers 骨架 + 宿主会话按 `parentID` 找到的多级后代，跨目录不限，受宿主最近 500 条限制；宿主不可用时仍 200 + `degraded:true` 仅骨架），展示负责人卡、可折叠编排分组与子代理行，支持「仅执行中」「显示历史会话」（24h 规则），双击负责人/分组头/子行跳会话；不显示步数、不改记录。
 
 只读检查（不写文件、不 fetch、不切分支）：
 

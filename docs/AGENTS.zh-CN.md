@@ -81,7 +81,7 @@ flowchart LR
 |---|---|---|---|
 | `信箱调度` | `taskhub` 命令（本仓） | 必需 | `npm i -g .` 或 `node bin/taskhub.mjs` |
 | `信箱调度` | 薄记录目录 `~/.task-hub/board/tasks/<id>.json`、仓库清单 `repos.json` | 必需 | 薄记录由 `taskhub` 建任务/写入时创建；`repos.json` 按第 3 节自备；旧 `tasks.json` 只读 legacy |
-| `信箱调度` | 协作契约（薄记录、回投协议、回执四行、提问权、派生会话） | 可选 | `<config>/rules/task-collab.md`（自备） |
+| `信箱调度` | 协作契约（薄记录、回投协议、回执四行、提问权、派生会话） | 可选 | `<config>/magpie-rules/opencode/task-collab.md`（自备） |
 | `信箱调度` | 技能 `task-board` | 已退役（2026-12-22） | 仅保留停用说明，不再依赖 |
 | `分档开发主代理` | Agent Progress 工具 `agent_progress_report` | 可选 | 宿主插件；没有就跳过，不要手写进度库 |
 | `分档开发主代理` / 各审查员 | 全局 `AGENTS.md`（停点、分支、worktree、提交规范） | 可选 | `<config>/AGENTS.md`（自备） |

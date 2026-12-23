@@ -86,6 +86,7 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 - **任务链接（links）**：最多 20 条 `{label,href}`（label 1..80、href 1..1000 且 `http(s)://` 或单 `/` 站内路径）；只登记本任务直接相关外部入口（成员 MR/DMS、云效需求/任务、飞书话题/文档等，不含凭据/本地路径/纯聊天链接），label 约定 `<类型> <编号或识别>（<用途>·<状态>）`，状态随进展更新；仅负责人经 `record-set --links-json` 或面板管理链接维护，收口对账时核对过期/失效项。
 - **活跃与待回答**：面板「活跃」计入负责人与成员；负责人/成员有待回答的 `lead.digest` 问题卡或等待输入（waiting-question/waiting-permission）时显示「待回答」标签，问题标题来自 service 读取宿主 session metadata 的 `runtime.pending`：主路径是面板每次 `/board` 刷新时 service 按约 1.5s TTL 从宿主 `GET /api/session?limit=500` 拉取（失败静默保留旧值并退避约 6.5s），另有 30 秒兜底刷新（`loadBoard`+`refreshHost`）。
 - **点名字跳会话**：点负责人或成员打开对应聊天；「活跃」「待回答」快捷入口跳到相关会话。
+- **执行图 tab**：任务详情头部有「详情 | 执行图」两个 tab（详情保持原样）。执行图只读，走 `GET /task-graph?task=<id>`：service 把薄记录 lead/workers 骨架与宿主会话（按 `parentID` 递归找后代，多级、跨目录不限，受宿主最近 500 条限制）合并返回；宿主不可用时仍 200 + `degraded:true` 仅骨架。渲染负责人卡片、可折叠的编排会话分组与子代理行（执行中/等待回答/空闲/已完成/失败，24h 历史规则），勾选「仅执行中」「显示历史会话」，双击行/分组头/负责人卡跳会话；不显示步数，不写记录/文件。
 
 ## 文件
 
@@ -111,7 +112,7 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 
 2.0.0 清单只声明 `sessions` 能力与本地 service（只读接口 + 受控 `POST /task-worker`、`POST /task-links`），已删 `filesystem`/`prompt`。宿主若要求批准，只需批准 `sessions`；不再需要旧的 `~/.task-hub/**` 文件系统授权。从 1.x 升级后，重载扩展并重启 service/OpenChamber（代理和技能在会话启动时加载）；只有宿主提示时才重新批准 `sessions`。
 
-服务暴露只读 `GET /health`、`GET /states`、`GET /board`（含 SSE/CLI 状态校准）与两个受控写入：`POST /task-worker`（校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）和 `POST /task-links`（同校验，仅替换 `links`，经记录校验拒绝非法链接，body ≤64KB）。旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 均返回 `410 deprecated`。服务只调用一个外部命令 `opencode`，需要它在 `PATH` 里。
+服务暴露只读 `GET /health`、`GET /states`、`GET /board`、`GET /task-graph`（含 SSE/CLI 状态校准）与两个受控写入：`POST /task-worker`（校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）和 `POST /task-links`（同校验，仅替换 `links`，经记录校验拒绝非法链接，body ≤64KB）。旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 均返回 `410 deprecated`。服务只调用一个外部命令 `opencode`，需要它在 `PATH` 里。
 
 ## 明确不做
 

@@ -17,7 +17,7 @@ description: "[已退役 2026-12-22] 旧看板操作/上板流程（建任务、
 - 新任务：`taskhub task-create --title <t> --goal <g> --accept <a> [--constraints-json ...] [--lead-session <已有 ses>] [--dry-run]`（最小任务目录 + 首版薄记录；默认注册项目 + lead 会话（标题 `负责人 · <t>`），给 `--lead-session` 则复用已有编排会话当负责人、不建会话/不注册空项目，不可与 `--agent` 同给）。
 - 面板：活跃含负责人与成员；负责人/成员有未回答的 `lead.digest` 问题卡或等待输入时显示「待回答」标签（service `runtime.pending`：主路径 `/board` 刷新时按约 1.5s TTL 读宿主 session metadata，失败静默保旧值退避约 6.5s；另有 30 秒兜底刷新 `loadBoard`+`refreshHost`）。
 - 记录读写：`taskhub record-list [--status X]`、`taskhub record-show --task <id>`、`taskhub record-set --task <id> --session <ses_lead> ...`（仅负责人写）。
-- 看板：OpenChamber Task Hub 面板（`GET /board` + `onSessions` + `openSession`；受控写入口两个：分组头「+」→ `POST /task-worker`（仅负责人且校验 `leadSessionId`+`expectRev`，无 role/prompt/旧名册），链接区「管理链接」→ `POST /task-links`（仅负责人，同校验，仅替换 `links`，最多 20 条且 label/href 受 schema 校验））。
-- 详细口径见技能 `task-hub`、`rules/task-collab.md` 与 `{{TASK_HUB_HOME}}/tasks/AGENTS.md`。
+- 看板：OpenChamber Task Hub 面板（`GET /board` + `onSessions` + `openSession`；受控写入口两个：分组头「+」→ `POST /task-worker`（仅负责人且校验 `leadSessionId`+`expectRev`，无 role/prompt/旧名册），链接区「管理链接」→ `POST /task-links`（仅负责人，同校验，仅替换 `links`，最多 20 条且 label/href 受 schema 校验））；详情头部「详情 | 执行图」tab：执行图只读 `GET /task-graph?task=<id>`（薄记录骨架 + 宿主会话 parentID 后代，宿主失败降级 200 骨架，受宿主最近 500 条限制，不显示步数、双击跳会话、编排分组可折叠）。
+- 详细口径见技能 `task-hub`、`magpie-rules/opencode/task-collab.md` 与 `{{TASK_HUB_HOME}}/tasks/AGENTS.md`。
 
 如果你被派到旧流程任务：**不要执行旧命令**，如实回报 `deprecated：task-board 已退役，未执行；请改用 taskhub task-create / record-*`，把原派单需求交回负责人。

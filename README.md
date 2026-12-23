@@ -149,6 +149,16 @@ development pipeline agents.
   backoff on failure), plus a 30s fallback refresh (`loadBoard` + `refreshHost`).
 - **Jump to a session.** Click the lead or a worker to open that chat;
   "Active" and "Waiting" shortcuts jump to the relevant session.
+- **Exec graph tab.** The task detail header has `Details | Exec graph` tabs
+  (Details is unchanged). Exec graph is read-only via `GET /task-graph?task=<id>`:
+  the service merges the thin-record lead/workers skeleton with host sessions
+  (descendants found by `parentID`, multi-level, cross-directory; limited to
+  the host's latest 500 sessions) and returns 200 with `degraded:true` +
+  skeleton only when the host is unavailable. It renders a lead card,
+  collapsible orchestrator groups, and subagent rows with status
+  (running/waiting/idle/done/failed, 24h history rule), `Running only` /
+  `Show history sessions` toggles, and double-click to open a session. No step
+  counts, no record/file writes.
 
 ## Files
 
@@ -192,8 +202,8 @@ The 2.0.0 manifest declares the `sessions` capability and the local service
 from 1.x, reload the extension and restart the service/OpenChamber (agents and
 skills load at session start); re-approve `sessions` only if the host prompts.
 
-The service exposes read paths `GET /health`, `GET /states`, `GET /board`
-(plus SSE/CLI state calibration), and two controlled write endpoints:
+The service exposes read paths `GET /health`, `GET /states`, `GET /board`,
+`GET /task-graph?task=<id>` (plus SSE/CLI state calibration), and two controlled write endpoints:
 `POST /task-worker` (leadSessionId + expectRev checked; creates a session and
 appends a worker without role/prompt/legacy roster) and `POST /task-links`
 (same checks; body `{taskId, session, links, expectRev?}`, replaces only
