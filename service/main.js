@@ -17,6 +17,7 @@ import { execFile } from "node:child_process"
 import { makeBoardView, readRecord, writeRecordAtomic, validateRecord, RECORD_ID_RE, SESSION_ID_RE } from "../scripts/board-store.mjs"
 import { AGENTS, createSession } from "../scripts/create-session.mjs"
 import { pendingWorkerCandidate, appendWorkerCandidate, isDuplicateWorker } from "../scripts/worker-append.mjs"
+import { readOperators, isOperator } from "../scripts/operators.mjs"
 
 const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT || 0)
 const TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN || ""
@@ -245,7 +246,7 @@ function serviceRunCli(cmdPath, args, opts = {}) {
   })
 }
 
-/* ---------------- task-worker (lead-only new session) ---------------- */
+/* ---------------- task-worker (lead/operator new session) ---------------- */
 
 function sendJson(res, status, payload) {
   res.writeHead(status, { "content-type": "application/json" })
@@ -373,8 +374,8 @@ async function handleTaskWorker(req, res) {
     sendError(res, 400, "bad-session", session.slice(0, 80))
     return
   }
-  if (session !== existing.leadSessionId) {
-    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}`)
+  if (session !== existing.leadSessionId && !isOperator(session)) {
+    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}（也不是看板管家）`)
     return
   }
 
@@ -503,7 +504,7 @@ async function handleTaskWorker(req, res) {
     return
   }
 
-  log(`task-worker ok task=${taskId} session=${sid} rev=${written.record.rev}`)
+  log(`task-worker ok task=${taskId} session=${sid} rev=${written.record.rev} by=${session === existing.leadSessionId ? "lead" : "operator"}`)
   sendJson(res, 201, {
     ok: true,
     sessionId: sid,
@@ -512,7 +513,7 @@ async function handleTaskWorker(req, res) {
   })
 }
 
-/* ---------------- task-links (lead-only link management) ---------------- */
+/* ---------------- task-links (lead/operator link management) ---------------- */
 
 const TASK_LINKS_FIELDS = new Set(["taskId", "session", "links", "expectRev"])
 
@@ -571,8 +572,8 @@ async function handleTaskLinks(req, res) {
     sendError(res, 400, "bad-session", session.slice(0, 80))
     return
   }
-  if (session !== existing.leadSessionId) {
-    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}`)
+  if (session !== existing.leadSessionId && !isOperator(session)) {
+    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}（也不是看板管家）`)
     return
   }
 
@@ -609,7 +610,7 @@ async function handleTaskLinks(req, res) {
     return
   }
 
-  log(`task-links ok task=${taskId} rev=${written.record.rev}`)
+  log(`task-links ok task=${taskId} rev=${written.record.rev} by=${session === existing.leadSessionId ? "lead" : "operator"}`)
   sendJson(res, 200, {
     ok: true,
     links: written.record.links,
@@ -1087,6 +1088,13 @@ const server = http.createServer(async (req, res) => {
         }
       }
       runtime.pending = runtimePending
+      // 看板管家白名单（只读，供面板判断写权限）；文件缺失/损坏当 []，不影响 /board 200。
+      let runtimeOperators = []
+      try {
+        const opRes = readOperators()
+        if (opRes && opRes.ok) runtimeOperators = opRes.operators.map((item) => item.sessionId)
+      } catch {}
+      runtime.operators = runtimeOperators
       // ?refresh=1 语义同 /states?force=1：先返回当前 runtime，再异步触发 cliSeed 校准，不等待刷新完成。
       res.writeHead(200, { "content-type": "application/json" })
       res.end(JSON.stringify({ ...view, runtime }))
