@@ -1,10 +1,10 @@
 # 快速开始（5 分钟）
 
-> 目标：装好面板、只读服务、命令行和代理，建出第一件带薄记录的任务。全程不需要改业务仓库。
+> 目标：装好面板、本地状态服务、命令行和代理，建出第一件带薄记录的任务。全程不需要改业务仓库。
 
 ## 0. 前置
 
-- OpenChamber **≥ 1.24**（Task Hub 是一个扩展，面板与只读服务由它提供）。
+- OpenChamber **≥ 1.24**（Task Hub 是一个扩展，面板与本地状态服务由它提供）。
 - Node.js **≥ 20**，`opencode` 命令在 `PATH` 里（服务的状态校准只调用它）。
 - Windows 上 PowerShell 若禁止运行脚本，npm 用 `npm.cmd`。
 
@@ -12,10 +12,10 @@
 
 OpenChamber → **设置 → 扩展** → 粘贴本仓库地址（或本地文件夹、ZIP）→ 添加。
 
-2.0.0 清单只声明 `sessions` 能力与只读 service，已删除 `filesystem`/`prompt`：
+2.0.0 清单只声明 `sessions` 能力与 service（只读接口 + 受控新会话 `POST /task-worker`），已删除 `filesystem`/`prompt`：
 
 - `sessions`：列项目和会话、打开聊天；宿主要求批准时批准这一项即可；
-- 服务只保留只读 `GET /health`、`GET /states`、`GET /board`（旧写端点返回 `410 deprecated`）。
+- 服务保留只读 `GET /health`、`GET /states`、`GET /board`，外加受控写入 `POST /task-worker`（面板分组头「新会话」：校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）；旧写端点返回 `410 deprecated`。
 
 从 1.x 升级：替换扩展后重载扩展并重启 service/OpenChamber；不再需要旧的 `~/.task-hub/**` 文件系统授权；只有宿主提示时才重新批准 `sessions`。
 
@@ -93,6 +93,8 @@ taskhub worker-add --task task-xxxxxx --session ses_xxx --repo cashier --branch 
 ```
 
 它会校验 `--session == leadSessionId`（否则 `lead-mismatch`）、按 `worktree-create` 同款规则建 git worktree、在 worktree 目录建 worker 会话（默认代理 `分档开发主代理`，标题默认 `<taskId> · <label || branch>`）、把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers`（`rev+1` + 备份；不写旧 `role`）；不写 `tasks.json`/旧文档。也可分步：`worktree-create`（只建 git worktree）+ `session-create` + `record-set --workers-json`。
+
+面板分组头的「+」是面板唯一的受控写入入口：仅当当前会话等于该任务 `leadSessionId` 且该组能解析出绝对目录时可用；点击展开内联表单（标题、代理下拉、可选显示名；无角色、无初始消息），提交 `POST /task-worker`（带 `leadSessionId`+`expectRev` 校验）后刷新 `/board` 并跳到新会话。失败显示错误码；若会话已建但记录未写，会提示复制 sessionId 以便 `record-set` 补救。
 
 只读检查（不写文件、不 fetch、不切分支）：
 

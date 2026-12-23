@@ -8,9 +8,12 @@ Task Hub is an OpenChamber panel, a small local status service, and the
 `taskhub` CLI for work that more than one session has to move forward. Each
 task has one small JSON record under `~/.task-hub/board/tasks/<id>.json`. The
 task lead (the session named by `leadSessionId`) is the only writer and updates
-the record through `taskhub record-set`. The panel is read-only: it loads the
-board from the extension service (`GET /board`) and receives live session state
-through `host.onSessions`.
+the record through `taskhub record-set`. The panel is read-only except one
+controlled write: the lead session can add a new session from a group's `+`
+button (`POST /task-worker`, which validates `leadSessionId` and `expectRev`,
+creates the session, and appends a worker without role/prompt/legacy roster).
+The panel loads the board from the extension service (`GET /board`) and
+receives live session state through `host.onSessions`.
 
 Task Hub 2.0 does not generate a web dashboard or any HTML pages, and there is
 no shared progress folder. The old `tasks.json` roster and the old per-task
@@ -118,9 +121,11 @@ development pipeline agents.
 - **Live status.** The service watches the OpenChamber event stream and falls
   back to the `opencode` CLI after 30 seconds of silence. The panel receives
   session snapshots through `host.onSessions` and reconciles every 30 seconds.
-- **Read-only panel.** The panel never writes task files. Data comes from
-  `host.serviceRequest` → `GET /board`; the service rejects all legacy write
-  endpoints with HTTP 410.
+- **Read-only panel + lead-only new session.** The panel reads data via
+  `host.serviceRequest` → `GET /board`; the only write is the group `+`
+  new-session action (`POST /task-worker`, leadSessionId + expectRev checked),
+  which creates a session and appends a worker without role/prompt/legacy
+  roster. All legacy write endpoints still return HTTP 410.
 - **Jump to a session.** Click the lead or a worker to open that chat;
   "Active" and "Waiting" shortcuts jump to the relevant session.
 
@@ -159,16 +164,18 @@ files (11239 site, `/board/`, `board-data.js`, `status.js`, `panel-data.js`).
 
 Settings → Extensions → paste the folder, ZIP or git URL → Add.
 
-The 2.0.0 manifest declares the `sessions` capability and the read-only
-service. It no longer declares `filesystem` or `prompt`. Approve `sessions` if
-OpenChamber asks; the old `~/.task-hub/**` filesystem approval is no longer
-required. After upgrading from 1.x, reload the extension and restart the
-service/OpenChamber (agents and skills load at session start); re-approve
-`sessions` only if the host prompts.
+The 2.0.0 manifest declares the `sessions` capability and the local service
+(read projections + controlled `POST /task-worker`). It no longer declares
+`filesystem` or `prompt`. Approve `sessions` if OpenChamber asks; the old
+`~/.task-hub/**` filesystem approval is no longer required. After upgrading
+from 1.x, reload the extension and restart the service/OpenChamber (agents and
+skills load at session start); re-approve `sessions` only if the host prompts.
 
-The service keeps only read paths: `GET /health`, `GET /states`, `GET /board`
-(plus SSE/CLI state calibration). Legacy write endpoints `/tasks/save`,
-`/schedules`, `/createSession`, `/sendFile`, `/archiveTask`, and
+The service exposes read paths `GET /health`, `GET /states`, `GET /board`
+(plus SSE/CLI state calibration), and the controlled write endpoint
+`POST /task-worker` (leadSessionId + expectRev checked; creates a session and
+appends a worker without role/prompt/legacy roster). Legacy write endpoints
+`/tasks/save`, `/schedules`, `/createSession`, `/sendFile`, `/archiveTask`, and
 `/registerProject` return `410 deprecated`. The service needs the `opencode`
 CLI on `PATH`; that is the only external command it runs.
 
@@ -180,7 +187,7 @@ CLI on `PATH`; that is the only external command it runs.
   the old 11239 site is frozen read-only — not maintained or verified.
 - No background patrol, four-bucket patrol files, or legacy document
   generation. The lead closes rounds on demand with `record-set`.
-- No persistence for manual drag ordering in the read-only panel.
+- No persistence for manual drag ordering in the panel.
 - No automatic session discovery; sessions come from the thin record.
 
 ## Development

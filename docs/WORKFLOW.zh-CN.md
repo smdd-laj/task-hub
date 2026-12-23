@@ -5,7 +5,7 @@
 ## 一、任务定位与数据流
 
 - **唯一真源**：薄记录 `~/.task-hub/board/tasks/<id>.json`（字段 `version/id/title/goal/acceptance/constraints/status/statusLine/leadSessionId/workers/links/createdAt/updatedAt/rev`）。只有任务负责人（`leadSessionId`）用 `taskhub record-set --task <id> --session <ses_lead> ...` 写；`record-list` / `record-show` 只读。
-- **看板**：只有 OpenChamber 的 Task Hub 面板，只读 `GET /board` + `host.onSessions` 推送；按「任务 → 负责人（lead）→ workers」定位。没有 Web 站点/11239 页面，不生成 HTML。
+- **看板**：只有 OpenChamber 的 Task Hub 面板，读 `GET /board` + `host.onSessions` 推送展示，按「任务 → 负责人（lead）→ workers」定位；唯一受控写入是分组头「+」→ `POST /task-worker`（仅负责人会话且能解析绝对目录时可用，校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）。没有 Web 站点/11239 页面，不生成 HTML。
 - **旧三级目录（仓库 → 主检出/执行 → 会话，`board.repos`）随 v1 退役**。`repos.json` 只用于 `taskhub repo-list` 与 `worktree-create`/`worker-add` 选仓库；成员目录写在薄记录 `workers[].directory`（绝对路径）。
 - **工作区约定**：worktree 落在 `D:\work\<repo>--worktrees\<名字>`；一个工作区钉一条分支。主检出平时只读（仅 `fetch`/`log`/`show`/`diff`）；合并 `test`/`develop`/`release` 时在仓库主检出临时 `git switch --detach origin/<branch>`，合完切回 `master|main`。`taskhub worktree-create` 只建 git worktree，不写名册/不写记录；**新增 worker 优先用一条龙 `taskhub worker-add --task <id> --session <ses_lead> --repo <alias|abs> --branch feature/<slug> [--project <s>] [--label <s>] [--expect-rev N] [--dry-run]`**：校验 `--session == leadSessionId`，建 worktree + 在该目录建 worker 会话，再把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers[]`（`rev+1`；不写旧 `role`；不写 `tasks.json`/旧文档）。
 - **只读检查**：`taskhub record-list [--status active|blocked|done|dropped]`、`taskhub record-show --task <id>`、`taskhub list [--active]`、`taskhub doctor`（薄记录 + legacy 摘要 + 孤儿任务目录）。旧任务可用 `task-show`/`overview`/`check` 只读旧 `tasks.json`。
@@ -32,7 +32,7 @@
 
 | 位置 | 谁写 | 说明 |
 |---|---|---|
-| `~/.task-hub/board/tasks/<id>.json` | **仅负责人**（`record-set`） | 唯一真源；原子写、`rev+1`、写前备份、`--expect-rev` 防覆盖；未知字段拒绝 |
+| `~/.task-hub/board/tasks/<id>.json` | **仅负责人**（`record-set` / 面板新会话 `POST /task-worker` / `worker-add`） | 唯一真源；原子写、`rev+1`、写前备份、`--expect-rev` 防覆盖；未知字段拒绝；`/task-worker` 校验 leadSessionId+expectRev，建会话后只追加 `{sessionId,label,project?,directory}`（不写 role/prompt/旧名册） |
 | `~/.task-hub/tasks/<id>/deliverables/` | 各会话按需 | 方案、提测、工单等成品；可选，不强制 |
 | 自己的可选工作底稿（如 `progress/progress-<id后6位>.md`） | 本人 | 可选，不作验收/看板依据；不强制、无预算门禁 |
 | `HEAD.md` / `SUMMARY.md` / `RUNBOOK.md` / `DECISIONS.md` / `progress/` 旧文件 / `buckets.json` / `patrol.json` / `state/dispatch` | — | **不再要求、不再生成**；旧任务里已有文件原地冻结只读不删 |

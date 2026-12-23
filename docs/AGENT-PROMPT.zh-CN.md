@@ -4,7 +4,7 @@
 
 ---
 
-你要帮我安装并使用 Task Hub 2.0（一个 OpenChamber 只读面板 + 本地状态服务 + 一组受控命令 + 代理）。
+你要帮我安装并使用 Task Hub 2.0（一个 OpenChamber 面板 + 本地状态服务 + 一组受控命令 + 代理）。
 
 仓库：`<把仓库地址贴在这里>`
 
@@ -13,7 +13,7 @@
 1. `README.zh-CN.md`
 2. `docs/QUICKSTART.zh-CN.md`（安装步骤以它为准）
 3. `docs/WORKFLOW.zh-CN.md`（薄记录、角色、写域与停点）
-4. `DESIGN.md`（薄记录契约、只读服务与面板）
+4. `DESIGN.md`（薄记录契约、服务与面板）
 
 执行约束：
 
@@ -25,7 +25,7 @@
 - 装代理时用我的主代理名替换示例里的 `build`：
   `node scripts/install-integrations.mjs --main-agent "<我的主代理名>"`（需要开发流水线时加 `--preset full`）。
 - 装完提醒我**重启 OpenChamber**，并说明为什么（代理和技能在会话启动时加载，旧会话不会中途长出来）。
-- 扩展 2.0.0 只声明 `sessions` 能力 + 只读 service，已无 `filesystem`/`prompt`；旧的 `~/.task-hub/**` 文件授权不再需要，宿主提示时只需批准 `sessions`。
+- 扩展 2.0.0 只声明 `sessions` 能力 + 本地 service（只读接口 + 受控 `POST /task-worker`），已无 `filesystem`/`prompt`；旧的 `~/.task-hub/**` 文件授权不再需要，宿主提示时只需批准 `sessions`。
 - 最后给我一份清单：改了哪些文件、新增了哪些、哪些被跳过（已存在）、下一步做什么。
 
 验收（做完逐条给我看）：
@@ -45,4 +45,4 @@
 
 ## 短版（只问装法时用）
 
-> 这是 Task Hub 仓库：`<URL>`。请按 `docs/QUICKSTART.zh-CN.md` 帮我装好扩展（2.0.0，只批准 `sessions`）、只读服务、`taskhub` 命令，以及 `信箱调度` / `worktree-builder` 代理（`看板操作` 与 `task-board` 已退役，仅保留停用说明）。写入前先 dry-run，装完告诉我改了哪些文件、要重启什么。
+> 这是 Task Hub 仓库：`<URL>`。请按 `docs/QUICKSTART.zh-CN.md` 帮我装好扩展（2.0.0，只批准 `sessions`）、本地状态服务（只读接口 + 受控 `POST /task-worker`）、`taskhub` 命令，以及 `信箱调度` / `worktree-builder` 代理（`看板操作` 与 `task-board` 已退役，仅保留停用说明）。写入前先 dry-run，装完告诉我改了哪些文件、要重启什么。

@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "private": true,
   "license": "MIT",
-  "description": "Task Hub 2.0: thin per-task JSON records under ~/.task-hub/board/tasks plus a read-only OpenChamber panel backed by the service's GET /board.",
+  "description": "Task Hub 2.0: thin per-task JSON records under ~/.task-hub/board/tasks plus an OpenChamber panel backed by GET /board (read-only) and lead-only POST /task-worker for new sessions.",
   "bin": {
     "taskhub": "bin/taskhub.mjs"
   },

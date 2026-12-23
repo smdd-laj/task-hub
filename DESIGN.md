@@ -1,11 +1,11 @@
-# Task Hub 设计（v2.0：薄记录 + 只读面板）
+# Task Hub 设计（v2.0：薄记录 + 只读面板 + 受控新会话）
 
 > 当前口径以本文件为准。v1 的「共享进度目录 + `tasks.json` 名册 + `board-gen` Web 看板」设计已退役，历史摘要见文末附录。
 
 ## 1. 目标与边界
 
 - 一件任务有一个**负责人会话**（`leadSessionId`）和若干**成员会话**（`workers[]`）。
-- 唯一真源是薄记录 `~/.task-hub/board/tasks/<id>.json`；面板只读展示，不写文件。
+- 唯一真源是薄记录 `~/.task-hub/board/tasks/<id>.json`；面板只读展示，唯一受控写入是分组头「+」新会话（`POST /task-worker`，校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker；不写 prompt/旧名册/旧文档）。
 - 看板只保留 OpenChamber 的 Task Hub 面板（旧 UI 交互：页签、搜索、排序、活跃会话、待回答、详情、跳转）。
 - 不跨会话发信，不做 Web 站点/HTML（除非用户主动要求），旧看板站点冻结只读。
 
@@ -50,12 +50,12 @@
 - **新任务**：`taskhub task-create --title ... --goal ... --accept ... [--constraints-json ...] [--dry-run]` 建最小任务目录（仅目录，必要时加可选 `deliverables/`）、注册 OpenChamber 项目、建负责人会话（`信箱调度`）、写首版记录（`status=active`、`statusLine=待负责人补写`、`workers=[]`）。不生成任何旧文档。
 - **工作树/会话**：`worktree-create` 只建 git worktree，不写名册或记录；`session-create` 只建会话；成员由负责人用 `record-set --workers-json` 写进薄记录。
 
-## 4. 只读服务与面板
+## 4. 服务与面板（只读 + 受控新会话）
 
-- **service** 保留三个只读端点：`GET /health`、`GET /states`、`GET /board`（另有 SSE/CLI 状态校准）。`GET /board` 实时拼装 records + legacy 摘要 + errors + runtime，不落任何派生文件。
+- **service** 保留三个只读端点：`GET /health`、`GET /states`、`GET /board`（另有 SSE/CLI 状态校准），以及一个受控写端点 `POST /task-worker`：请求体 JSON 白名单 `{taskId, session, title, directory?, agent?, label?, project?, expectRev?}`（未知字段 400、body ≤16KB）；校验 record 可读、`session == leadSessionId`（403 `lead-mismatch`）、`expectRev`（409 `rev-conflict`）、title/label/project/agent/directory（400，目录缺省为任务目录且须存在为目录）、占位记录校验；建会话走共享模块（`opencode` CLI → 宿主 HTTP `POST /api/session` 回退，带宿主 token 头），成功后追加 worker（不写 role）并 `writeRecordAtomic`（`expectRev` 原 rev、rev+1、备份）；失败响应保留旧记录并在 detail/字段里带已建 `sessionId` 与 `directory`。`GET /board` 实时拼装 records + legacy 摘要 + errors + runtime，不落任何派生文件。
 - **旧写端点停用**：`/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 一律返回 `410 deprecated`，不落盘。
 - **状态来源**：订阅 OpenChamber 事件流；静默超过 30 秒回退 `opencode` CLI 校准（`STREAM_STALE_MS=30000`，CLI 轮询 4 秒），每个请求需 Bearer service token，只监听 `127.0.0.1`。
-- **面板**：`host.serviceRequest GET /board` 取数；`host.onSessions` 接收会话实时快照（约 100ms 防抖），另有 30 秒 `listSessions` 全量校准兜底。点负责人/成员调 `host.openSession` 跳转。
+- **面板**：`host.serviceRequest GET /board` 取数；`host.onSessions` 接收会话实时快照（约 100ms 防抖），另有 30 秒 `listSessions` 全量校准兜底。点负责人/成员调 `host.openSession` 跳转。分组头「+」仅当当前会话是任务 `leadSessionId` 且组内能解析出唯一绝对目录时可用，展开内联表单（标题/代理下拉/可选显示名；无角色、无初始消息），提交 `POST /task-worker`，成功后刷新 `/board` 并跳新会话；失败展示错误码/补救 sessionId。
 - **清单能力**：`package.json` 版本 `2.0.0`，`capabilities: ["sessions"]` + `service`；已删除 `filesystem` 与 `prompt`，面板不再读任务文件。
 
 ## 5. 事件与跨回合回投协议（2026-12-22 实测 P1–P8）
@@ -78,10 +78,12 @@
 ```
 task-hub/
 ├── package.json            # openchamber 清单（version 2.0.0，capabilities sessions + service）
-├── bin/taskhub.mjs         # taskhub CLI（record-* / task-create / worktree-create / legacy 只读 / deprecated guard）
+├── bin/taskhub.mjs         # taskhub CLI（record-* / task-create / worker-add / worktree-create / legacy 只读 / deprecated guard）
 ├── scripts/board-store.mjs # 薄记录数据层（校验 / 原子写 / 迁移 / 导出）
-├── service/main.js         # 本地状态服务（/health /states /board 只读；旧写端点 410）
-├── panel/                  # 只读面板（index.html / src.js / main.js）
+├── scripts/create-session.mjs # 共享建会话（CLI + service；opencode CLI → 宿主 HTTP 回退）
+├── scripts/worker-append.mjs  # 共享追加 worker 校验（CLI worker-add + service /task-worker）
+├── service/main.js         # 本地状态服务（GET /health /states /board + 受控 POST /task-worker；旧写端点 410）
+├── panel/                  # 面板（只读 GET /board + 分组头受控「新会话」）
 ├── integrations/opencode/  # 代理与技能模板（core / full）
 ├── docs/                   # QUICKSTART / WORKFLOW / AGENT-PROMPT / AGENTS 等
 ├── test/                   # node --test 测试
@@ -92,7 +94,7 @@ task-hub/
 
 ## 8. 已知限制
 
-- 只读面板里手动拖拽排序不持久化。
+- 面板里手动拖拽排序不持久化。
 - 无 Web 看板/HTML 生成；旧站点冻结只读。
 - 面板与服务不跨会话发信。
 - 旧 `tasks.json` 不再写；需回滚时显式用 `record-export-legacy --all --write`（先备份）。

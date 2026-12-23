@@ -4,7 +4,7 @@
 
 一件任务，多个协作会话，一条薄记录。
 
-Task Hub 是给「需要多个会话一起推进」的活准备的 OpenChamber 面板 + 小型本地状态服务 + `taskhub` 命令。每件任务在 `~/.task-hub/board/tasks/<id>.json` 有一条很薄的 JSON 记录；**只有任务负责人（`leadSessionId` 指向的会话）**能通过 `taskhub record-set` 写它。面板只读：数据经扩展服务 `GET /board` 读取，会话实时状态由 `host.onSessions` 推送。
+Task Hub 是给「需要多个会话一起推进」的活准备的 OpenChamber 面板 + 小型本地状态服务 + `taskhub` 命令。每件任务在 `~/.task-hub/board/tasks/<id>.json` 有一条很薄的 JSON 记录；**只有任务负责人（`leadSessionId` 指向的会话）**能通过 `taskhub record-set` 写它。面板只读展示并保留唯一受控写入——分组头的「新会话」按钮（`POST /task-worker`，校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）；数据经 `GET /board` 读取，会话实时状态由 `host.onSessions` 推送。
 
 2.0 不再生成 Web 看板或任何 HTML 页面，也没有共享进度目录。旧 `tasks.json` 名册和任务目录里的旧文档（`HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch`）都是 legacy/冻结只读。
 
@@ -82,7 +82,7 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 - **一件任务多个会话**：任务记录里有负责人 `leadSessionId` 与成员 `workers[]`。面板保留旧有交互：页签、搜索、排序、活跃会话、待回答、详情、点名字跳转。
 - **每件任务一条薄记录**：记录含标题、目标、验收、约束、状态、一句话现状、负责人/成员指针、链接、时间与修订号；没有强制进度文档集。
 - **实时状态**：服务订阅 OpenChamber 事件流，静默超过 30 秒回退 `opencode` CLI 校准；面板通过 `host.onSessions` 收快照，并每 30 秒全量兜底一次。
-- **只读面板**：面板不写任何任务文件。数据来自 `host.serviceRequest` → `GET /board`；服务对旧写端点一律返回 410。
+- **只读面板 + 受控「新会话」**：面板经 `host.serviceRequest` → `GET /board` 取数；唯一写入是分组头「+」→ `POST /task-worker`（校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册/旧文档）；旧写端点仍返回 410。
 - **点名字跳会话**：点负责人或成员打开对应聊天；「活跃」「待回答」快捷入口跳到相关会话。
 
 ## 文件
@@ -107,16 +107,16 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 
 设置 → 扩展 → 粘贴文件夹、ZIP 或 Git 地址 → 添加。
 
-2.0.0 清单只声明 `sessions` 能力与只读 service，已删 `filesystem`/`prompt`。宿主若要求批准，只需批准 `sessions`；不再需要旧的 `~/.task-hub/**` 文件系统授权。从 1.x 升级后，重载扩展并重启 service/OpenChamber（代理和技能在会话启动时加载）；只有宿主提示时才重新批准 `sessions`。
+2.0.0 清单只声明 `sessions` 能力与本地 service（只读接口 + 受控 `POST /task-worker`），已删 `filesystem`/`prompt`。宿主若要求批准，只需批准 `sessions`；不再需要旧的 `~/.task-hub/**` 文件系统授权。从 1.x 升级后，重载扩展并重启 service/OpenChamber（代理和技能在会话启动时加载）；只有宿主提示时才重新批准 `sessions`。
 
-服务只保留读路径：`GET /health`、`GET /states`、`GET /board`（含 SSE/CLI 状态校准）。旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 均返回 `410 deprecated`。服务只调用一个外部命令 `opencode`，需要它在 `PATH` 里。
+服务暴露只读 `GET /health`、`GET /states`、`GET /board`（含 SSE/CLI 状态校准）与受控写入 `POST /task-worker`（校验 `leadSessionId`+`expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）。旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 均返回 `410 deprecated`。服务只调用一个外部命令 `opencode`，需要它在 `PATH` 里。
 
 ## 明确不做
 
 - 面板和服务不跨会话发信；发信仍是会话里明确的一次动作。
 - 不再有 Web 看板或 HTML 页面（除非用户主动要求）；旧 11239 站点冻结只读，不维护、不验收。
 - 不再跑后台巡检/四桶/`patrol.json`，不再生成旧文档；由负责人按用户触发用 `record-set` 收口。
-- 只读面板里手动拖拽排序不持久化。
+- 面板里手动拖拽排序不持久化。
 - 不自动发现新会话；成员来自薄记录。
 
 ## 开发
