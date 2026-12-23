@@ -261,6 +261,7 @@
   .graph-dot[data-state="wait"] { background: #d97706; animation: statusPulse 1s ease-in-out infinite; }
   .graph-dot[data-state="done"] { background: var(--success-text, #1a7f37); }
   .graph-dot[data-state="failed"] { background: var(--error-text, #c0392b); }
+  .graph-dot[data-state="unknown"] { background: var(--hint); opacity: .7; }
   .graph-badge {
     flex: 0 0 auto; font-size: 10px; padding: 1px 5px; border-radius: 999px;
     background: var(--soft); color: var(--hint); border: 1px solid var(--line); white-space: nowrap;
@@ -271,6 +272,7 @@
   .graph-status[data-state="wait"] { color: var(--warning-text, #b26a00); }
   .graph-status[data-state="failed"] { color: var(--error-text, #c0392b); }
   .graph-status[data-state="done"] { color: var(--success-text, #1a7f37); }
+  .graph-status[data-state="unknown"] { color: var(--hint); }
   .graph-stem { width: 1px; height: 10px; margin-inline-start: 20px; background: var(--line); }
   .graph-groups { display: flex; flex-direction: column; gap: 6px; margin-inline-start: 20px; padding-inline-start: 10px; border-left: 1px solid var(--line); min-width: 0; }
   .graph-group { position: relative; min-width: 0; }
@@ -282,6 +284,8 @@
   }
   .graph-group-head:hover { border-color: var(--accent); }
   .graph-group-head.hist { border-style: dashed; opacity: .72; }
+  .graph-group-active { flex: 0 0 auto; font-size: 10px; color: var(--accent); white-space: nowrap; }
+  .graph-group-active.wait { color: var(--warning-text, #b26a00); }
   .graph-caret { flex: 0 0 auto; width: 10px; color: var(--hint); font-size: 11px; }
   .graph-group-name { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .graph-children { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 0 4px; min-width: 0; }

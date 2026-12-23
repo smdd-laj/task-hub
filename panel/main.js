@@ -1852,6 +1852,23 @@ ${GUEST_UI_LOOK_CSS}`;
     if (outcomeStatus) return outcomeStatus;
     return "idle";
   }
+  function graphStatusFromState(node, state, role) {
+    const outcome = String(node && node.outcome || "").trim().toLowerCase();
+    const outcomeFailed = Boolean(outcome) && !/^(succeeded|success|completed|complete|done|ok)$/.test(outcome);
+    const outcomeDone = Boolean(outcome) && !outcomeFailed;
+    if (state === "waiting") return "wait";
+    if (state === "running" || state === "running-child") return "run";
+    if (role === "subagent") {
+      if (state === "done") return outcomeFailed ? "failed" : "done";
+      if (state === "idle") return outcomeFailed ? "failed" : outcomeDone ? "done" : "idle";
+      if (state === "unknown") return outcomeFailed ? "failed" : outcomeDone ? "done" : "unknown";
+      return "idle";
+    }
+    if (state === "done") return outcomeFailed ? "failed" : "done";
+    if (state === "idle") return "idle";
+    if (state === "unknown") return "unknown";
+    return "idle";
+  }
   function isGraphHistory(node, status, now = Date.now(), historyMs = GRAPH_HISTORY_MS) {
     if (status === "run" || status === "wait") return false;
     if (!node || !node.outcome) return false;
@@ -2006,6 +2023,7 @@ ${GUEST_UI_LOOK_CSS}`;
       graphIdle: "Idle",
       graphDone: "Done",
       graphFailed: "Failed",
+      graphUnknown: "Unknown",
       graphEmpty: "No assigned sessions/subagents",
       graphLoading: "Loading",
       graphLoadFailed: "Failed to load graph",
@@ -2100,6 +2118,7 @@ ${GUEST_UI_LOOK_CSS}`;
       graphIdle: "\u7A7A\u95F2",
       graphDone: "\u5DF2\u5B8C\u6210",
       graphFailed: "\u5931\u8D25",
+      graphUnknown: "\u672A\u77E5",
       graphEmpty: "\u6682\u65E0\u5F52\u5C5E\u4F1A\u8BDD/\u5B50\u4EE3\u7406",
       graphLoading: "\u52A0\u8F7D\u4E2D",
       graphLoadFailed: "\u52A0\u8F7D\u5931\u8D25",
@@ -3311,14 +3330,16 @@ ${GUEST_UI_LOOK_CSS}`;
     );
   }
   function graphNodeStatus(node) {
-    if (!node) return "idle";
-    return graphStatus(node, liveOf({ sessionId: node.sessionId }), Boolean(pendingOf({ sessionId: node.sessionId })));
+    if (!node) return "unknown";
+    const state = stateOf({ sessionId: node.sessionId });
+    return graphStatusFromState(node, state, node.role);
   }
   function graphStatusKey(status) {
     if (status === "run") return "graphRunning";
     if (status === "wait") return "graphWaiting";
     if (status === "done") return "graphDone";
     if (status === "failed") return "graphFailed";
+    if (status === "unknown") return "graphUnknown";
     return "graphIdle";
   }
   async function loadTaskGraph(task, force = false) {
@@ -3412,26 +3433,27 @@ ${GUEST_UI_LOOK_CSS}`;
     let groups = [];
     let leadVisible = false;
     let leadRows = [];
-    const subRowsAll = [];
+    const visibleRows = [];
     if (data && data.lead) {
       dataReady = true;
       const lead = data.lead;
       const leadStatus = statusOf(lead);
-      leadVisible = !S.graphOnlyRunning || leadStatus === "run" || leadStatus === "wait";
       leadRows = flattenGraphTree(filterGraphTree(lead.children || [], treeOpts));
+      leadVisible = !S.graphOnlyRunning || leadStatus === "run" || leadStatus === "wait" || leadRows.length > 0;
       const workersData = Array.isArray(data.workers) ? data.workers : [];
       for (const worker of workersData) {
         const workerStatus = statusOf(worker);
         const rows = flattenGraphTree(filterGraphTree(worker.children || [], treeOpts));
-        const workerHistory = isGraphHistory(worker, workerStatus, now);
-        const visible = S.graphOnlyRunning ? (workerStatus === "run" || workerStatus === "wait") && rows.length > 0 : S.graphShowHistory || !workerHistory || rows.length > 0;
+        const visible = S.graphOnlyRunning ? workerStatus === "run" || workerStatus === "wait" || rows.length > 0 : true;
         if (!visible) continue;
-        groups.push({ worker, workerStatus, workerHistory, rows, collapsed: S.graphClosed.has(worker.sessionId) });
-        for (const row of rows) subRowsAll.push(row);
+        const collapsed = S.graphClosed.has(worker.sessionId);
+        const hiddenCounts = collapsed ? graphStatusCounts(rows) : { running: 0, waiting: 0 };
+        groups.push({ worker, workerStatus, rows, collapsed, hiddenCounts });
+        if (!collapsed) for (const row of rows) visibleRows.push(row);
       }
-      for (const row of leadRows) subRowsAll.push(row);
+      for (const row of leadRows) visibleRows.push(row);
     }
-    const counts = graphStatusCounts(subRowsAll);
+    const counts = graphStatusCounts(visibleRows);
     countEl.textContent = t("graphCount")(counts.running, counts.waiting);
     if (!g) {
       const loading = document.createElement("div");
@@ -3550,7 +3572,7 @@ ${GUEST_UI_LOOK_CSS}`;
         const groupEl = document.createElement("div");
         groupEl.className = "graph-group";
         const head = document.createElement("div");
-        head.className = "graph-group-head" + (group.workerHistory ? " hist" : "");
+        head.className = "graph-group-head";
         head.title = [worker.project, worker.directory, worker.model, t("graphOpenHint")].filter(Boolean).join(" \xB7 ");
         const caret = document.createElement("span");
         caret.className = "graph-caret";
@@ -3561,7 +3583,17 @@ ${GUEST_UI_LOOK_CSS}`;
         const badge = document.createElement("span");
         badge.className = "graph-badge";
         badge.textContent = t("graphOrchestrator");
-        head.append(caret, makeDot(group.workerStatus), name, badge, makeStatus(group.workerStatus));
+        head.append(caret, makeDot(group.workerStatus), name, badge);
+        if (group.collapsed && (group.hiddenCounts.running > 0 || group.hiddenCounts.waiting > 0)) {
+          const parts = [];
+          if (group.hiddenCounts.running > 0) parts.push(t("graphRunning") + " " + group.hiddenCounts.running);
+          if (group.hiddenCounts.waiting > 0) parts.push(t("graphWaiting") + " " + group.hiddenCounts.waiting);
+          const hint = document.createElement("span");
+          hint.className = "graph-group-active" + (group.hiddenCounts.running === 0 ? " wait" : "");
+          hint.textContent = parts.join(" \xB7 ");
+          head.appendChild(hint);
+        }
+        head.appendChild(makeStatus(group.workerStatus));
         let clickTimer = 0;
         head.onclick = () => {
           clearTimeout(clickTimer);

@@ -7,8 +7,7 @@ import {
   mergeSessionSnapshots,
   buildLiveMap,
   filterLegacy,
-  graphStatus,
-  isGraphHistory,
+  graphStatusFromState,
   filterGraphTree,
   flattenGraphTree,
   graphStatusCounts,
@@ -62,7 +61,7 @@ const DICT = {
     graphOnlyRunning: "Running only", graphShowHistory: "Show history sessions",
     graphCount: (running, waiting) => `${running} running \u00b7 ${waiting} waiting`,
     graphLeadSession: "Lead session", graphLeadBadge: "Lead", graphOrchestrator: "orchestrator",
-    graphRunning: "Running", graphWaiting: "Waiting", graphIdle: "Idle", graphDone: "Done", graphFailed: "Failed",
+    graphRunning: "Running", graphWaiting: "Waiting", graphIdle: "Idle", graphDone: "Done", graphFailed: "Failed", graphUnknown: "Unknown",
     graphEmpty: "No assigned sessions/subagents",
     graphLoading: "Loading", graphLoadFailed: "Failed to load graph", graphRetry: "Retry",
     graphOpenHint: "double-click to open session",
@@ -108,7 +107,7 @@ const DICT = {
     graphOnlyRunning: "仅执行中", graphShowHistory: "显示历史会话",
     graphCount: (running, waiting) => `${running} 执行中 \u00b7 ${waiting} 等待`,
     graphLeadSession: "负责人会话", graphLeadBadge: "负责人", graphOrchestrator: "编排",
-    graphRunning: "执行中", graphWaiting: "等待回答", graphIdle: "空闲", graphDone: "已完成", graphFailed: "失败",
+    graphRunning: "执行中", graphWaiting: "等待回答", graphIdle: "空闲", graphDone: "已完成", graphFailed: "失败", graphUnknown: "未知",
     graphEmpty: "暂无归属会话/子代理",
     graphLoading: "加载中", graphLoadFailed: "加载失败", graphRetry: "重试",
     graphOpenHint: "双击打开会话",
@@ -1394,8 +1393,10 @@ function graphOpenSession(sessionId) {
 }
 
 function graphNodeStatus(node) {
-  if (!node) return "idle"
-  return graphStatus(node, liveOf({ sessionId: node.sessionId }), Boolean(pendingOf({ sessionId: node.sessionId })))
+  if (!node) return "unknown"
+  // 修复(2026-12-23)：执行图状态与详情同源（stateOf：pending/live/service/busy），再按节点角色决定是否用 outcome 回退。
+  const state = stateOf({ sessionId: node.sessionId })
+  return graphStatusFromState(node, state, node.role)
 }
 
 function graphStatusKey(status) {
@@ -1403,6 +1404,7 @@ function graphStatusKey(status) {
   if (status === "wait") return "graphWaiting"
   if (status === "done") return "graphDone"
   if (status === "failed") return "graphFailed"
+  if (status === "unknown") return "graphUnknown"
   return "graphIdle"
 }
 
@@ -1501,30 +1503,33 @@ function renderTaskGraph(box, task) {
   let groups = []
   let leadVisible = false
   let leadRows = []
-  const subRowsAll = []
+  const visibleRows = []
   if (data && data.lead) {
     dataReady = true
     const lead = data.lead
     const leadStatus = statusOf(lead)
-    leadVisible = !S.graphOnlyRunning || leadStatus === "run" || leadStatus === "wait"
     leadRows = flattenGraphTree(filterGraphTree(lead.children || [], treeOpts))
+    // 仅执行中：只要 lead 自身或其后代有 run/wait 就保留祖先链，不能把运行中节点藏掉。
+    leadVisible = !S.graphOnlyRunning || leadStatus === "run" || leadStatus === "wait" || leadRows.length > 0
     const workersData = Array.isArray(data.workers) ? data.workers : []
     for (const worker of workersData) {
       const workerStatus = statusOf(worker)
       const rows = flattenGraphTree(filterGraphTree(worker.children || [], treeOpts))
-      const workerHistory = isGraphHistory(worker, workerStatus, now)
-      // 仅执行中：负责人/分组头/行都按状态保留；分组头没有可见行时整组隐藏。
-      // 历史：默认隐藏 24h 前完成的节点；有可见子行时保留祖先分组，勾选「显示历史会话」全部显示。
+      // 修复(2026-12-23)：薄记录 workers[] 默认永远显示（历史 24h 规则只作用于子代理行，不再整组隐藏/加 .hist）。
+      // 仅执行中：分组头自身 run/wait 或存在可见子行（祖先链）就保留。
       const visible = S.graphOnlyRunning
-        ? (workerStatus === "run" || workerStatus === "wait") && rows.length > 0
-        : S.graphShowHistory || !workerHistory || rows.length > 0
+        ? workerStatus === "run" || workerStatus === "wait" || rows.length > 0
+        : true
       if (!visible) continue
-      groups.push({ worker, workerStatus, workerHistory, rows, collapsed: S.graphClosed.has(worker.sessionId) })
-      for (const row of rows) subRowsAll.push(row)
+      const collapsed = S.graphClosed.has(worker.sessionId)
+      const hiddenCounts = collapsed ? graphStatusCounts(rows) : { running: 0, waiting: 0 }
+      groups.push({ worker, workerStatus, rows, collapsed, hiddenCounts })
+      if (!collapsed) for (const row of rows) visibleRows.push(row)
     }
-    for (const row of leadRows) subRowsAll.push(row)
+    for (const row of leadRows) visibleRows.push(row)
   }
-  const counts = graphStatusCounts(subRowsAll)
+  // 顶部计数只统计实际可见（未折叠）的行；折叠组内的 run/wait 由分组头小徽标提示。
+  const counts = graphStatusCounts(visibleRows)
   countEl.textContent = t("graphCount")(counts.running, counts.waiting)
 
   if (!g) {
@@ -1653,7 +1658,7 @@ function renderTaskGraph(box, task) {
       const groupEl = document.createElement("div")
       groupEl.className = "graph-group"
       const head = document.createElement("div")
-      head.className = "graph-group-head" + (group.workerHistory ? " hist" : "")
+      head.className = "graph-group-head"
       head.title = [worker.project, worker.directory, worker.model, t("graphOpenHint")].filter(Boolean).join(" \u00b7 ")
       const caret = document.createElement("span")
       caret.className = "graph-caret"
@@ -1664,7 +1669,18 @@ function renderTaskGraph(box, task) {
       const badge = document.createElement("span")
       badge.className = "graph-badge"
       badge.textContent = t("graphOrchestrator")
-      head.append(caret, makeDot(group.workerStatus), name, badge, makeStatus(group.workerStatus))
+      head.append(caret, makeDot(group.workerStatus), name, badge)
+      // 折叠组内有 run/wait 子行时在分组头给活跃提示，保证运行中/等待不会因折叠被藏起来。
+      if (group.collapsed && (group.hiddenCounts.running > 0 || group.hiddenCounts.waiting > 0)) {
+        const parts = []
+        if (group.hiddenCounts.running > 0) parts.push(t("graphRunning") + " " + group.hiddenCounts.running)
+        if (group.hiddenCounts.waiting > 0) parts.push(t("graphWaiting") + " " + group.hiddenCounts.waiting)
+        const hint = document.createElement("span")
+        hint.className = "graph-group-active" + (group.hiddenCounts.running === 0 ? " wait" : "")
+        hint.textContent = parts.join(" \u00b7 ")
+        head.appendChild(hint)
+      }
+      head.appendChild(makeStatus(group.workerStatus))
       let clickTimer = 0
       head.onclick = () => {
         clearTimeout(clickTimer)

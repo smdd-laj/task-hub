@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import {
   GRAPH_HISTORY_MS,
   graphStatus,
+  graphStatusFromState,
   isGraphHistory,
   filterGraphTree,
   flattenGraphTree,
@@ -33,6 +34,27 @@ test("graphStatus: live activity first, pending wait, outcome fallback", () => {
   assert.equal(graphStatus(node("a", { outcome: "failed" }), null), "failed")
   assert.equal(graphStatus(node("a", { outcome: "cancelled" }), null), "failed")
   assert.equal(graphStatus(node("a"), null), "idle")
+})
+
+test("graphStatusFromState: lead/worker follow stateOf; subagents fall back to outcome", () => {
+  // worker：stateOf 为准，不被 outcome 覆盖（与详情一致）
+  assert.equal(graphStatusFromState(node("w", { outcome: "succeeded" }), "running", "worker"), "run")
+  assert.equal(graphStatusFromState(node("w", { outcome: "succeeded" }), "idle", "worker"), "idle")
+  assert.equal(graphStatusFromState(node("w", { outcome: "succeeded" }), "waiting", "worker"), "wait")
+  assert.equal(graphStatusFromState(node("w", { outcome: "succeeded" }), "done", "worker"), "done")
+  assert.equal(graphStatusFromState(node("w", { outcome: "failed" }), "done", "worker"), "failed")
+  assert.equal(graphStatusFromState(node("l", { outcome: "succeeded" }), "running-child", "lead"), "run")
+  assert.equal(graphStatusFromState(node("l"), "unknown", "lead"), "unknown")
+
+  // subagent：stateOf 给 wait/run 时用 wait/run；idle/unknown 再按 outcome 回退
+  assert.equal(graphStatusFromState(node("s", { outcome: "succeeded" }), "idle", "subagent"), "done")
+  assert.equal(graphStatusFromState(node("s", { outcome: "failed" }), "idle", "subagent"), "failed")
+  assert.equal(graphStatusFromState(node("s"), "idle", "subagent"), "idle")
+  assert.equal(graphStatusFromState(node("s", { outcome: "succeeded" }), "unknown", "subagent"), "done")
+  assert.equal(graphStatusFromState(node("s"), "unknown", "subagent"), "unknown")
+  assert.equal(graphStatusFromState(node("s", { outcome: "succeeded" }), "waiting", "subagent"), "wait")
+  assert.equal(graphStatusFromState(node("s", { outcome: "failed" }), "running", "subagent"), "run")
+  assert.equal(graphStatusFromState(node("s", { outcome: "failed" }), "done", "subagent"), "failed")
 })
 
 test("isGraphHistory: 24h rule with missing time treated as visible", () => {

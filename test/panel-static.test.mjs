@@ -273,7 +273,12 @@ test("panel renders task graph tab with read-only /task-graph data and prototype
     "graphShowHistory",
     "graphClosed",
     "graphNodeStatus",
+    "graphStatusFromState",
+    "graphUnknown",
     "graphOpenSession",
+    "graph-group-active",
+    "hiddenCounts",
+    "visibleRows",
     "filterGraphTree",
     "flattenGraphTree",
     "graphStatusCounts",
@@ -310,6 +315,8 @@ test("panel renders task graph tab with read-only /task-graph data and prototype
     ".graph-row.hist",
     ".graph-badge",
     ".graph-status",
+    ".graph-status[data-state=\"unknown\"]",
+    ".graph-group-active",
     ".graph-empty",
     ".graph-error",
     ".graph-degraded"
@@ -328,6 +335,10 @@ test("panel renders task graph tab with read-only /task-graph data and prototype
   assert.equal(src.includes("loadTaskGraph(cur, false)"), false)
   assert.equal(src.includes("loadTaskGraph(now, false)"), false)
   assert.ok(src.includes("S.graphSeq"), "concurrent graph loads must be guarded by sequence")
+  // 执行图状态以 stateOf 为主；worker 分组默认全显示（历史规则只作用子代理行）；计数只算可见未折叠行
+  assert.ok(src.includes("stateOf({ sessionId: node.sessionId })"), "graph status must reuse stateOf")
+  assert.equal(src.includes("workerHistory"), false, "worker groups must not be hidden by 24h history rule")
+  assert.ok(src.includes("hiddenCounts"), "collapsed groups must surface hidden active counts")
 })
 
 test("panel renders task links as standalone rows with task-link classes", () => {

@@ -125,6 +125,32 @@ export function graphStatus(node, live, pending = false) {
 }
 
 /**
+ * 执行图节点状态（以 stateOf 结果为主，与详情同源）：run|wait|idle|done|failed|unknown。
+ * - waiting→wait；running/running-child→run；done→done（outcome 明确失败可 failed）；
+ * - lead/worker（薄记录成员）以 stateOf 为准，不被 outcome 覆盖（idle→idle，unknown→unknown）；
+ * - subagent：stateOf 给 wait/run 时用 wait/run；否则（idle/unknown/done）按 outcome 回退
+ *   succeeded→done、其它非空终止态→failed，无 outcome 时 idle/unknown。
+ */
+export function graphStatusFromState(node, state, role) {
+  const outcome = String((node && node.outcome) || "").trim().toLowerCase()
+  const outcomeFailed = Boolean(outcome) && !/^(succeeded|success|completed|complete|done|ok)$/.test(outcome)
+  const outcomeDone = Boolean(outcome) && !outcomeFailed
+  if (state === "waiting") return "wait"
+  if (state === "running" || state === "running-child") return "run"
+  if (role === "subagent") {
+    if (state === "done") return outcomeFailed ? "failed" : "done"
+    if (state === "idle") return outcomeFailed ? "failed" : outcomeDone ? "done" : "idle"
+    if (state === "unknown") return outcomeFailed ? "failed" : outcomeDone ? "done" : "unknown"
+    return "idle"
+  }
+  // lead / worker：与详情 stateOf 保持一致
+  if (state === "done") return outcomeFailed ? "failed" : "done"
+  if (state === "idle") return "idle"
+  if (state === "unknown") return "unknown"
+  return "idle"
+}
+
+/**
  * 历史判定（24h）：运行中/等待中永不算历史；outcome 为空（未完成）显示；
  * 已终止（outcome 非空）且 time.updated 超过 24h 算历史；无时间信息按可见处理。
  */
