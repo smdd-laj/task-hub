@@ -236,7 +236,10 @@ test("panel adds lead-only link management via POST /task-links", () => {
     "linkInvalid",
     "linksSaved",
     "expectRev: task.rev",
-    "task-links-editor"
+    "task-links-editor",
+    "manage.disabled = !lead",
+    "manage.title = t(\"leadOnlyLinks\")",
+    "S.linksEditFor !== task.id"
   ]) {
     assert.ok(src.includes(marker), "src.js should contain link management marker " + marker)
   }
@@ -245,7 +248,7 @@ test("panel adds lead-only link management via POST /task-links", () => {
   }
   assert.ok(main.includes("/task-links"), "main.js should call /task-links")
   assert.ok(main.includes("linksEditor") && main.includes("submitLinks"), "main.js should include link editor helpers")
-  for (const marker of [".task-links-head", ".task-links-editor", ".task-link-row", ".task-links-actions", ".task-links-empty"]) {
+  for (const marker of [".task-links-head", ".task-links-editor", ".task-link-row", ".task-links-actions", ".task-links-empty", ".btn:disabled"]) {
     assert.ok(html.includes(marker), "index.html should contain link editor style " + marker)
   }
   assert.equal(ROLE_UI_RE.test(src), false)

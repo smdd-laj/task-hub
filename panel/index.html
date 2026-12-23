@@ -175,6 +175,8 @@
   .handle:active { cursor: grabbing; }
   .btn { font: inherit; font-size: 12px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; white-space: nowrap; }
   .btn:hover { background: var(--soft); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn:disabled:hover { background: transparent; }
   .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
   .btn.danger { color: var(--error-text, #c0392b); border-color: var(--error-text, #c0392b); }
   .btn.accent { color: var(--accent); border-color: var(--accent); }

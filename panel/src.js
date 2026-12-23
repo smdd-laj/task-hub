@@ -1473,8 +1473,15 @@ function renderDetail() {
     heading.className = "task-links-title"
     heading.textContent = t("links")
     head.appendChild(heading)
-    if (lead && S.linksEditFor !== task.id) {
-      head.appendChild(button(t("manageLinks"), "accent", () => startLinksEdit(task)))
+    if (S.linksEditFor !== task.id) {
+      // 修复(2026-12-23)：非负责人也显示「管理链接」占位按钮（禁用 + 提示仅负责人可管理），不再完全隐藏。
+      const manage = button(t("manageLinks"), "accent", () => startLinksEdit(task))
+      manage.disabled = !lead
+      if (!lead) {
+        manage.title = t("leadOnlyLinks")
+        manage.setAttribute("aria-disabled", "true")
+      }
+      head.appendChild(manage)
     }
     section.appendChild(head)
     if (S.linksEditFor === task.id) {

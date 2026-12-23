@@ -3295,8 +3295,14 @@ ${GUEST_UI_LOOK_CSS}`;
       heading.className = "task-links-title";
       heading.textContent = t("links");
       head2.appendChild(heading);
-      if (lead && S.linksEditFor !== task.id) {
-        head2.appendChild(button2(t("manageLinks"), "accent", () => startLinksEdit(task)));
+      if (S.linksEditFor !== task.id) {
+        const manage = button2(t("manageLinks"), "accent", () => startLinksEdit(task));
+        manage.disabled = !lead;
+        if (!lead) {
+          manage.title = t("leadOnlyLinks");
+          manage.setAttribute("aria-disabled", "true");
+        }
+        head2.appendChild(manage);
       }
       section.appendChild(head2);
       if (S.linksEditFor === task.id) {
