@@ -19,13 +19,13 @@
 
 - **不要改任何业务仓库**。这个任务只动 OpenChamber 配置目录和 `~/.task-hub/`。
 - **每一步先给命令、预期输出和失败时怎么办**，我确认后再执行写入。
-- 会写文件的命令先加 `--dry-run`（`taskhub task-create`、`taskhub record-set`、`taskhub record-migrate`、`install-integrations.mjs` 都支持）。`board-add`/`repo-record`/`member-add`/`coordinator`/`board-gen` 已停用，不要调用。
+- 会写文件的命令先加 `--dry-run`（`taskhub task-create`、`taskhub record-set`、`install-integrations.mjs` 都支持）。`board-add`/`repo-record`/`member-add`/`coordinator`/`board-gen` 已停用，不要调用；`task-show`/`overview`/`check`/`record-migrate`/`record-export-legacy` 已随旧 `tasks.json` 删除一起移除。
 - 不要猜仓库别名、路径或分支名；缺信息就问我。
 - 分支基线只写**该仓主分支**。`develop`、`dev`、`test`、`release` 都是合并目标，不是基线；禁止从 `test` 起分支。
 - 装代理时用我的主代理名替换示例里的 `build`：
   `node scripts/install-integrations.mjs --main-agent "<我的主代理名>"`（需要开发流水线时加 `--preset full`）。
 - 装完提醒我**重启 OpenChamber**，并说明为什么（代理和技能在会话启动时加载，旧会话不会中途长出来）。
-- 扩展 2.0.0 只声明 `sessions` 能力 + 本地 service（只读接口含 `GET /task-graph` 与 `runtime.operators` + 受控 `POST /task-worker`、`POST /task-links`），已无 `filesystem`/`prompt`；旧的 `~/.task-hub/**` 文件授权不再需要，宿主提示时只需批准 `sessions`。看板管家白名单 `~/.task-hub/operators.json` 由用户手动用 `taskhub operator-add/remove` 维护（agent 不得自行登记），`/board` 的 `runtime.operators` 供面板判断写按钮可用。
+- 扩展 2.0.0 只声明 `sessions` 能力 + 本地 service（只读接口含 `GET /task-graph` 与 `runtime.operators` + 受控 `POST /task-worker`、`POST /task-links`；`/board` 不再返回 `legacy` 字段），已无 `filesystem`/`prompt`；旧的 `~/.task-hub/**` 文件授权不再需要，宿主提示时只需批准 `sessions`。看板管家白名单 `~/.task-hub/operators.json` 由用户手动用 `taskhub operator-add/remove` 维护（agent 不得自行登记），`/board` 的 `runtime.operators` 供面板判断写按钮可用。
 - 最后给我一份清单：改了哪些文件、新增了哪些、哪些被跳过（已存在）、下一步做什么。
 
 验收（做完逐条给我看）：

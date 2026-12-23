@@ -6,7 +6,7 @@
 
 Task Hub 是给「需要多个会话一起推进」的活准备的 OpenChamber 面板 + 小型本地状态服务 + `taskhub` 命令。每件任务在 `~/.task-hub/board/tasks/<id>.json` 有一条很薄的 JSON 记录；**任务负责人（`leadSessionId` 指向的会话）或看板管家（`~/.task-hub/operators.json` 白名单里的 operator 会话）**能通过 `taskhub record-set` / 面板受控入口写它。面板只读展示并保留两个受控写入——分组头的「新会话」按钮（`POST /task-worker`，校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与详情底部链接区的「管理链接」（`POST /task-links`，同校验，仅替换 `links`，校验失败不改记录）；数据经 `GET /board` 读取（`runtime.operators` 给出看板管家列表），会话实时状态由 `host.onSessions` 推送。
 
-2.0 不再生成 Web 看板或任何 HTML 页面，也没有共享进度目录。旧 `tasks.json` 名册和任务目录里的旧文档（`HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch`）都是 legacy/冻结只读。
+2.0 不再生成 Web 看板或任何 HTML 页面，也没有共享进度目录。旧 `tasks.json` 与 legacy 任务目录已删除，代码不再有 legacy 读取/迁移/导出，`/board` 也不再返回 `legacy` 字段。任务目录里若仍有旧文档（`HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch`），原地冻结只读。
 
 ## 快速开始
 
@@ -20,7 +20,7 @@ taskhub task-create --title "..." --goal "..." --accept "..."
 
 重启 OpenChamber，打开 Task Hub 面板，应看到该任务、它的负责人会话以及 `workers[]` 里的成员。完整步骤见：
 
-- [docs/QUICKSTART.zh-CN.md](docs/QUICKSTART.zh-CN.md)：扩展授权、`repos.json`、装代理、建第一个任务、迁移旧数据。
+- [docs/QUICKSTART.zh-CN.md](docs/QUICKSTART.zh-CN.md)：扩展授权、`repos.json`、装代理、建第一个任务。
 - [docs/WORKFLOW.zh-CN.md](docs/WORKFLOW.zh-CN.md)：薄记录、角色、写域、一轮收口与回投协议。
 - [docs/AGENT-PROMPT.zh-CN.md](docs/AGENT-PROMPT.zh-CN.md)：可直接粘贴给 AI 的启动约束。
 
@@ -52,20 +52,16 @@ taskhub worker-add --task <id> --session <ses_lead|ses_operator> --repo <alias|a
 taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]
 taskhub repo-list
 
-# 只读检查（薄记录 + legacy 摘要 + 孤儿任务目录）
+# 只读检查（list 列薄记录；doctor 另含孤儿任务目录）
 taskhub list [--active]
 taskhub doctor
-
-# 迁移 / 回滚（按需，见下）
-taskhub record-migrate --task <id> | --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]
-taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 ```
 
 - `record-set` 写权限：`--session` 必须等于该任务的 `leadSessionId`，或命中看板管家白名单（`~/.task-hub/operators.json`）；写入用 tmp+rename 原子落盘，自动 `rev+1`，写前把上一版备份到 `~/.task-hub/board/backup/<id>.bak`；支持 `--expect-rev` 防覆盖；未知字段拒绝；`leadSessionId` 不可改（operator 也不能用 `--create` 改 lead）。成功输出含 `by: lead|operator`。
 - `record-list` / `record-show` 只读；遇到坏记录文件只报错、不删除。
 - `worktree-create` 只建 git worktree，不写名册、不写薄记录；`session-create` 负责建会话。
 - `worker-add` 是「新增 worktree + worker」的一条龙：复用 worktree-create 的校验与建树逻辑，在 worktree 目录建 worker 会话（默认代理 `分档开发主代理`，标题默认 `<taskId> · <label || branch>`），并把 `{ sessionId, label, project?, directory }` 追加进薄记录 `workers[]`（`rev+1`、写前备份、原子写；不写旧 `role`）。`--session` 必须是 `leadSessionId` 或看板管家（否则 `lead-mismatch`），`--expect-rev` 防覆盖，`--dry-run` 只输出计划、不建目录/worktree/会话、不写记录；成功输出含 `by: lead|operator`。
-- `task-show` / `overview` / `check` 只读旧 `tasks.json`。
+- **已移除**：`task-show`、`overview`、`check`、`record-migrate`、`record-export-legacy`（旧 `tasks.json` 已删除，代码不再读取/迁移/导出）。
 - **已停用（`deprecated` 非 0，不要调用）**：`board-add`、`repo-record`、`member-add`、`coordinator`、旧 `task-create --repos` 写法、`board-gen`。
 
 ## 代理与技能
@@ -103,15 +99,11 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 - `board/backup/<id>.bak`：每次更新前的上一版备份。
 - `tasks/<id>/`：任务目录；新任务只有最小目录（可加 `deliverables/`），旧文档原地冻结只读。
 - `repos.json`：仓库别名、路径、主分支、显示名，供 `taskhub repo-list` 与 `worktree-create` 用。
-- `tasks.json`：旧名册 legacy，只读；已迁移 3 件 active 任务，其余为历史 `dropped`。
 - `service.log`：服务诊断日志。
 
-### 旧介质、迁移与回滚
+### 旧介质
 
-以下不再要求、不再生成；已有文件原地冻结只读、不删除：`HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch/`，以及旧 Web 看板产物（11239 站点、`/board/`、`board-data.js`、`status.js`、`panel-data.js`）。
-
-- `taskhub record-migrate --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]`：把旧 `tasks.json` 迁成薄记录；默认只迁 active，幂等；不给 `--dry-run` 才真写。
-- `taskhub record-export-legacy --all --write`：把薄记录投影回旧 `tasks.json` 候选，用于回滚；`--write` 仅允许配合 `--all`，写前备份原文件。
+旧 `tasks.json` 与 legacy 任务目录已删除；代码不再有 legacy 读取/迁移/导出，`/board` 不再返回 `legacy` 字段。以下不再要求、不再生成；任务目录里若仍有残留则原地冻结只读：`HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch/`，以及旧 Web 看板产物（11239 站点、`/board/`、`board-data.js`、`status.js`、`panel-data.js`）。
 
 ## 安装与授权
 
@@ -119,7 +111,7 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 
 2.0.0 清单只声明 `sessions` 能力与本地 service（只读接口 + 受控 `POST /task-worker`、`POST /task-links`），已删 `filesystem`/`prompt`。宿主若要求批准，只需批准 `sessions`；不再需要旧的 `~/.task-hub/**` 文件系统授权。从 1.x 升级后，重载扩展并重启 service/OpenChamber（代理和技能在会话启动时加载）；只有宿主提示时才重新批准 `sessions`。
 
-服务暴露只读 `GET /health`、`GET /states`、`GET /board`（`runtime.operators` 列出看板管家白名单）、`GET /task-graph`（含 SSE/CLI 状态校准）与两个受控写入：`POST /task-worker`（校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）和 `POST /task-links`（同校验，仅替换 `links`，经记录校验拒绝非法链接，body ≤64KB）。旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 均返回 `410 deprecated`。服务只调用一个外部命令 `opencode`，需要它在 `PATH` 里。
+服务暴露只读 `GET /health`、`GET /states`、`GET /board`（records + errors + runtime；`runtime.operators` 列出看板管家白名单，不再返回 `legacy` 字段）、`GET /task-graph`（含 SSE/CLI 状态校准）与两个受控写入：`POST /task-worker`（校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）和 `POST /task-links`（同校验，仅替换 `links`，经记录校验拒绝非法链接，body ≤64KB）。旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 均返回 `410 deprecated`。服务只调用一个外部命令 `opencode`，需要它在 `PATH` 里。
 
 ## 明确不做
 

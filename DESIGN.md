@@ -46,7 +46,7 @@
 
 - **写权限**：任务负责人（`leadSessionId`）或看板管家（`~/.task-hub/operators.json` 白名单，见「看板管家」）能写；`taskhub record-set --task <id> --session <ses_lead|ses_operator>` 更新路径校验 `--session == leadSessionId || isOperator(session)`，`--session` 缺失/不匹配拒绝（`not-lead`，detail 说明也不是看板管家）。创建需 `--create` 且必须带 `--session`（创建时 `--session` 即 `leadSessionId`，operator 不能借 `--create` 改 lead）。`--json` 不得改 `id`/`leadSessionId`/`rev`/`createdAt`/`updatedAt`，未知字段拒绝；成功输出含 `by: lead|operator`。看板管家白名单文件损坏/错形状时 `isOperator` 为 false（不放行）。
 - **无锁**：不做文件锁；依靠负责人/看板管家写者纪律 + `rev` + 原子替换。先备份上一版到 `~/.task-hub/board/backup/<id>.bak`，写临时文件后 rename 原子替换，回读校验；`rev` 自增、`updatedAt` 更新。`--expect-rev N` 不匹配即拒绝，防覆盖更新。
-- **读**：`record-list [--status ...]`、`record-show --task <id>` 只读；坏记录/坏文件名只报告错误，不删除、不改写。`list` / `doctor` 只读汇总薄记录 + legacy 摘要 + 孤儿任务目录。
+- **读**：`record-list [--status ...]`、`record-show --task <id>` 只读；坏记录/坏文件名只报告错误，不删除、不改写。`list` 只读列薄记录；`doctor` 读薄记录 + 孤儿任务目录。
 - **新任务**：`taskhub task-create --title ... --goal ... --accept ... [--constraints-json ...] [--dir ...] [--lead-session <已有 ses>] [--dry-run]` 建最小任务目录（仅目录，必要时加可选 `deliverables/`）、写首版记录（`status=active`、`statusLine=待负责人补写`、`workers=[]`）；默认注册 OpenChamber 项目并建负责人会话（`负责人 · <title>`，默认代理 `信箱调度`）。给 `--lead-session` 时复用已有编排会话当负责人：不建会话、不注册空任务项目，只校验 ses 格式（不探测存在性），不可与 `--agent` 同给；`leadSessionId` 事后不可改。不生成任何旧文档。
 - **工作树/会话**：`worktree-create` 只建 git worktree，不写名册或记录；`session-create` 只建会话；成员由负责人或看板管家用 `record-set --workers-json` / `worker-add` 写进薄记录。
 
@@ -55,7 +55,7 @@
 - **service** 保留只读端点：`GET /health`、`GET /states`、`GET /board`、`GET /task-graph`（另有 SSE/CLI 状态校准），以及两个受控写端点：
   - `POST /task-worker`：请求体 JSON 白名单 `{taskId, session, title, directory?, agent?, label?, project?, expectRev?}`（未知字段 400、body ≤16KB）；校验 record 可读、`session == leadSessionId` 或命中看板管家白名单（403 `lead-mismatch`，detail 说明也不是看板管家）、`expectRev`（409 `rev-conflict`）、title/label/project/agent/directory（400，目录缺省为任务目录且须存在为目录）、占位记录校验；建会话走共享模块（`opencode` CLI → 宿主 HTTP `POST /api/session` 回退，带宿主 token 头），成功后追加 worker（不写 role）并 `writeRecordAtomic`（`expectRev` 原 rev、rev+1、备份）；失败响应保留旧记录并在 detail/字段里带已建 `sessionId` 与 `directory`；日志记 `by=lead|operator`。
   - `POST /task-links`：只接受 POST（否则 405 `method-not-allowed`）；请求体 JSON 白名单 `{taskId, session, links, expectRev?}`，body ≤64KB（超 413 `body-too-large`），坏 JSON/非对象/未知字段 400；校验顺序同 `/task-worker`（`bad-task` 400 / `record-not-found` 404 / `record-unreadable` 500 / `bad-session` 400 / `lead-mismatch` 403 / `bad-arg` 400 / `rev-conflict` 409）；`links` 必须为数组，候选记录 `{...existing, links}` 经 `validateRecord`（≤20 条、仅 `{label,href}`、label 1..80、href 1..1000 且 `http(s)://` 或单 `/`）失败 400 `invalid-links`（detail 带字段路径+原因）；仅替换 `links`，不改其它字段；`writeRecordAtomic`（`expectRev` 原 rev、rev+1/备份/回读）失败按 store 错误码（`rev-conflict` 409、其余 500）且旧记录不变；成功 200 `{ok:true, links, record:{rev, updatedAt}}`；日志只记 `task=… rev=… by=…`，不打印 token/链接正文。
-  - `GET /board` 实时拼装 records + legacy 摘要 + errors + runtime（`runtime.operators` 为看板管家白名单 sessionId 列表；读失败/坏文件当 `[]` 且不影响 200），不落任何派生文件。
+  - `GET /board` 实时拼装 records + errors + runtime（`runtime.operators` 为看板管家白名单 sessionId 列表；读失败/坏文件当 `[]` 且不影响 200；不再返回 `legacy` 字段），不落任何派生文件。
   - `GET /task-graph?task=<id>`（只读）：沿用全局 Bearer + 127.0.0.1；非 GET 405 `method-not-allowed`；`bad-task` 400 / `record-not-found` 404 / `record-unreadable` 500。骨架来自薄记录（`leadSessionId` + `workers[]` 顺序/label/project/directory 保留），宿主会话列表复用与 `/board` pending 共用的缓存（TTL 1500ms、in-flight 去重、2s 超时、失败退避 6500ms），按 `parentID` 递归挂出全部后代（多级、跨目录，孤儿忽略、同 session 不出两次）；节点字段 `sessionId/title/agent/model/outcome/time{created,updated}(ms)/directory/role(lead|worker|subagent)`（worker 另带 `label/project`）；标题 worker 用 label 优先，其余宿主 title 或回退 agent/短 id。返回 `{ok:true, taskId, generatedAt, degraded:false, lead:{...,children}, workers:[{...,children}]}`（递归 `children`）；宿主失败/超时仍 200，`degraded:true` + 简短 `hostError`，children 为空，不 500。不写记录/不改 `/board` `/task-worker` `/task-links`/旧端点。宿主会话列表上限 500 条，历史会话受此限制；不显示步数。
 - **旧写端点停用**：`/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 一律返回 `410 deprecated`，不落盘。
 - **状态来源**：订阅 OpenChamber 事件流；静默超过 30 秒回退 `opencode` CLI 校准（`STREAM_STALE_MS=30000`，CLI 轮询 4 秒），每个请求需 Bearer service token，只监听 `127.0.0.1`。
@@ -71,20 +71,19 @@
 - 子代理只回报父会话，禁止直发协调；给子代理的指令写明「只回报父会话，不要跨会话发消息」。
 - 协调接收侧：收 `[INTERIM]` 按在跑记录、不结案；超时无 `[FINAL]` 用 `session.status` + `session.messages` 查实际结果；收 `[FINAL]` 核验证据后才 `taskhub record-set` 更新并收口；`NO_CROSS_SESSION_TOOL` 走查 `session.messages` 取回。
 
-## 6. 旧介质、迁移与冻结
+## 6. 旧介质清理与冻结
 
-- 旧账本 `~/.task-hub/tasks.json` 只读 legacy（3 件 active 已迁薄记录；其余为历史 `dropped`）。旧写命令 `board-add`/`repo-record`/`member-add`/`coordinator`/旧 `task-create` 路径/`board-gen` 均返回 `deprecated` 非 0；`worktree-create` 已改为纯 git。
-- 旧七件套/巡检文件 `HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch` 不再要求、不再生成；旧任务目录内已有文件冻结只读不删。
+- 旧 `~/.task-hub/tasks.json` 与 legacy 任务目录已删除；代码不再有 legacy 读取/迁移/导出，`/board` 不再返回 `legacy` 字段；`task-show`/`overview`/`check`/`record-migrate`/`record-export-legacy` 命令已移除（`unknown-command`）。旧写命令 `board-add`/`repo-record`/`member-add`/`coordinator`/旧 `task-create` 路径/`board-gen` 仍返回 `deprecated` 非 0；`worktree-create` 为纯 git。
+- 旧七件套/巡检文件 `HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch` 不再要求、不再生成；任务目录里若仍有残留则冻结只读不删。
 - 旧 Web 看板（11239 站点、`/board/`、`board-data.js`、`status.js`、`panel-data.js`）冻结只读，不维护、不验收；不再生成任何 HTML。
-- 迁移工具：`record-migrate`（默认只迁 active，幂等，支持 `--include-dropped`/`--lead-map`/`--dry-run`）；回滚工具：`record-export-legacy`（`--write` 仅配合 `--all`，写前备份）。
 
 ## 7. 文件结构
 
 ```
 task-hub/
 ├── package.json            # openchamber 清单（version 2.0.0，capabilities sessions + service）
-├── bin/taskhub.mjs         # taskhub CLI（record-* / task-create / worker-add / worktree-create / operator-* / legacy 只读 / deprecated guard）
-├── scripts/board-store.mjs # 薄记录数据层（校验 / 原子写 / 迁移 / 导出）
+├── bin/taskhub.mjs         # taskhub CLI（record-* / task-create / worker-add / worktree-create / operator-* / list / doctor / deprecated guard）
+├── scripts/board-store.mjs # 薄记录数据层（校验 / 原子写）
 ├── scripts/operators.mjs   # 看板管家白名单（~/.task-hub/operators.json 读写 / isOperator）
 ├── scripts/create-session.mjs # 共享建会话（CLI + service；opencode CLI → 宿主 HTTP 回退）
 ├── scripts/worker-append.mjs  # 共享追加 worker 校验（CLI worker-add + service /task-worker）
@@ -103,8 +102,8 @@ task-hub/
 - 面板里手动拖拽排序不持久化。
 - 无 Web 看板/HTML 生成；旧站点冻结只读。
 - 面板与服务不跨会话发信。
-- 旧 `tasks.json` 不再写；需回滚时显式用 `record-export-legacy --all --write`（先备份）。
+- 旧 `tasks.json` 与 legacy 任务目录已删除，无 legacy 读取/迁移/导出或回滚工具。
 
 ## 附录：v1 设计（已退役，仅历史参考）
 
-v1 曾采用「共享进度目录（`HEAD.md`/`SUMMARY.md`/`progress/`/`DECISIONS.md`/`RUNBOOK.md`）+ `tasks.json` 名册 + `board.repos` 三级树 + `buckets.json`/`patrol.json` 巡检 + `board-gen` 生成的 Web 看板与 `status.js`/`panel-data.js`」方案，并依赖扩展的 `filesystem` 能力读任务文件。该方案及其命令/站点在 2.0.0 全部退役，仅保留旧文件只读与迁移/回滚工具。
+v1 曾采用「共享进度目录（`HEAD.md`/`SUMMARY.md`/`progress/`/`DECISIONS.md`/`RUNBOOK.md`）+ `tasks.json` 名册 + `board.repos` 三级树 + `buckets.json`/`patrol.json` 巡检 + `board-gen` 生成的 Web 看板与 `status.js`/`panel-data.js`」方案，并依赖扩展的 `filesystem` 能力读任务文件。该方案及其命令/站点在 2.0.0 全部退役，旧文件只读；旧 `tasks.json` 与 legacy 任务目录已删除，代码不再有 legacy 读取/迁移/导出。

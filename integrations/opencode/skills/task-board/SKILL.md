@@ -8,7 +8,7 @@ description: "[已退役 2026-12-22] 旧看板操作/上板流程（建任务、
 本技能对应的旧流程已停用：
 
 - 不再通过 `看板操作` 建任务/加项目/开会话/上板；
-- 不再写 `tasks.json` 的 `members` / `board`，不编辑 `buckets.json`/`HEAD.md`/`SUMMARY.md`/`patrol.json`；
+- 不再写 `tasks.json` 的 `members` / `board`（旧 `tasks.json` 与 legacy 任务目录已删除，代码不再有 legacy 读取/迁移/导出，`/board` 不再返回 `legacy` 字段），不编辑 `buckets.json`/`HEAD.md`/`SUMMARY.md`/`patrol.json`；
 - 不再跑 `taskhub board-add`、`repo-record`、`member-add`、`coordinator`、`board-gen`（均返回 `deprecated` 非 0）或旧 `task-create --repos`；
 - 不再生成/维护 `board-data.js`、`<task-id>/status.js`、`panel-data.js` tasks 行或任何看板 HTML；旧 11239 站点冻结只读。
 

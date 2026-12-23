@@ -7,8 +7,8 @@
 - **唯一真源**：薄记录 `~/.task-hub/board/tasks/<id>.json`（字段 `version/id/title/goal/acceptance/constraints/status/statusLine/leadSessionId/workers/links/createdAt/updatedAt/rev`）。只有任务负责人（`leadSessionId`）或看板管家（`~/.task-hub/operators.json` 白名单，见 `magpie-rules/opencode/task-collab.md`「看板管家（operator）」节）用 `taskhub record-set --task <id> --session <ses_lead|ses_operator> ...` 写；`record-list` / `record-show` 只读。
 - **看板**：只有 OpenChamber 的 Task Hub 面板，读 `GET /board` + `host.onSessions` 推送展示，按「任务 → 负责人（lead）→ workers」定位；受控写入两个入口：分组头「+」→ `POST /task-worker`（负责人或看板管家会话且能解析绝对目录时可用，校验负责人/operator + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与链接区「管理链接」→ `POST /task-links`（负责人或看板管家会话，同校验，仅替换 `links`，body ≤64KB，非法链接 400 `invalid-links`）。面板「活跃」含负责人与成员；负责人/成员有未回答的 `lead.digest` 问题卡或等待输入时显示「待回答」标签（来自 service 读取宿主 session metadata 的 `runtime.pending`：主路径是面板每次 `/board` 刷新时 service 按约 1.5s TTL 拉取宿主会话列表，失败静默保旧值并退避约 6.5s；另有 30 秒兜底刷新 `loadBoard`+`refreshHost`）。详情头部「详情 | 执行图」tab：执行图只读 `GET /task-graph?task=<id>`（薄记录骨架 + 宿主会话 parentID 后代，宿主失败降级 200 骨架，受宿主最近 500 条限制），负责人卡/可折叠编排分组/子代理行，双击跳会话，不显示步数、不改记录。没有 Web 站点/11239 页面，不生成 HTML。
 - **旧三级目录（仓库 → 主检出/执行 → 会话，`board.repos`）随 v1 退役**。`repos.json` 只用于 `taskhub repo-list` 与 `worktree-create`/`worker-add` 选仓库；成员目录写在薄记录 `workers[].directory`（绝对路径）。
-- **工作区约定**：worktree 落在 `D:\work\<repo>--worktrees\<名字>`；一个工作区钉一条分支。主检出平时只读（仅 `fetch`/`log`/`show`/`diff`）；合并 `test`/`develop`/`release` 时在仓库主检出临时 `git switch --detach origin/<branch>`，合完切回 `master|main`。`taskhub worktree-create` 只建 git worktree，不写名册/不写记录；**新增 worker 优先用一条龙 `taskhub worker-add --task <id> --session <ses_lead|ses_operator> --repo <alias|abs> --branch feature/<slug> [--project <s>] [--label <s>] [--expect-rev N] [--dry-run]`**：校验 `--session == leadSessionId` 或看板管家（否则 `lead-mismatch`），建 worktree + 在该目录建 worker 会话，再把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers[]`（`rev+1`；不写旧 `role`；不写 `tasks.json`/旧文档）。
-- **只读检查**：`taskhub record-list [--status active|blocked|done|dropped]`、`taskhub record-show --task <id>`、`taskhub list [--active]`、`taskhub doctor`（薄记录 + legacy 摘要 + 孤儿任务目录）。旧任务可用 `task-show`/`overview`/`check` 只读旧 `tasks.json`。
+- **工作区约定**：worktree 落在 `D:\work\<repo>--worktrees\<名字>`；一个工作区钉一条分支。主检出平时只读（仅 `fetch`/`log`/`show`/`diff`）；合并 `test`/`develop`/`release` 时在仓库主检出临时 `git switch --detach origin/<branch>`，合完切回 `master|main`。`taskhub worktree-create` 只建 git worktree，不写名册/不写记录；**新增 worker 优先用一条龙 `taskhub worker-add --task <id> --session <ses_lead|ses_operator> --repo <alias|abs> --branch feature/<slug> [--project <s>] [--label <s>] [--expect-rev N] [--dry-run]`**：校验 `--session == leadSessionId` 或看板管家（否则 `lead-mismatch`），建 worktree + 在该目录建 worker 会话，再把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers[]`（`rev+1`；不写旧 `role`；不写旧文档）。
+- **只读检查**：`taskhub record-list [--status active|blocked|done|dropped]`、`taskhub record-show --task <id>`、`taskhub list [--active]`（薄记录）、`taskhub doctor`（薄记录 + 孤儿任务目录体检）。旧 `tasks.json` 与 legacy 任务目录已删除，不再有 legacy 读取/迁移/导出命令。
 
 ## 二、角色
 
@@ -38,14 +38,14 @@
 | 自己的可选工作底稿（如 `progress/progress-<id后6位>.md`） | 本人 | 可选，不作验收/看板依据；不强制、无预算门禁 |
 | `HEAD.md` / `SUMMARY.md` / `RUNBOOK.md` / `DECISIONS.md` / `progress/` 旧文件 / `buckets.json` / `patrol.json` / `state/dispatch` | — | **不再要求、不再生成**；旧任务里已有文件原地冻结只读不删 |
 
-- 不手改 `tasks.json` 或薄记录 JSON；不代改别人的底稿/成品。
-- 旧 `~/.task-hub/tasks.json` 只读 legacy；旧命令 `board-add`/`repo-record`/`member-add`/`coordinator`/旧 `task-create --repos`/`board-gen` 均 `deprecated` 非 0。
+- 不手改薄记录 JSON；不代改别人的底稿/成品。
+- 旧 `~/.task-hub/tasks.json` 与 legacy 任务目录已删除（代码不再读取/迁移/导出，`/board` 不再返回 `legacy` 字段）；旧命令 `board-add`/`repo-record`/`member-add`/`coordinator`/旧 `task-create --repos`/`board-gen` 仍 `deprecated` 非 0。
 - 旧 Web 看板（11239 站点、`/board/`、`board-data.js`、`status.js`、`panel-data.js`）冻结只读；**除非用户主动要求不写 HTML**。
 
 ## 四、一轮收口（负责人会话）
 
 1. **定范围**：点名就只做那件；说「全部」就做 `taskhub record-list` 列出的任务。
-2. **取事实**：`taskhub record-list` / `taskhub record-show --task <id>`；旧任务才读 `list`/`task-show`/`doctor`（不改 `tasks.json`）。成员状态用 `session.status`，最后一条用 `session.messages`；查不到标「会话不存在」。
+2. **取事实**：`taskhub record-list` / `taskhub record-show --task <id>`；需要汇总用 `list`（薄记录），需要体检用 `doctor`（薄记录 + 孤儿任务目录）。成员状态用 `session.status`，最后一条用 `session.messages`；查不到标「会话不存在」。
 3. **读变化**：先看薄记录 `statusLine`/`status`/`workers`/`links`，再看可选 `deliverables/` 与本轮回执（简报头字段 `状态=INTERIM|FINAL`、`结论码`、`料齐度`、`下一跳`）；不读旧 `HEAD.md`/`SUMMARY.md`。
 4. **按需归类**（只在盘面/回执里写，不落四桶文件）：在跑（会话 busy 或 `[INTERIM]`）/ 等你定（`FINAL + NEEDS_INPUT` 或阻塞）/ 可推进（`FINAL` 下一跳可执行）/ 已完成（`FINAL + DONE/PASS + READY + owner=none` 且结论已落薄记录/成品）/ 未开工。
 5. **派单与回投**：
@@ -70,7 +70,7 @@
 ## 六、不做什么
 
 - 面板与服务不跨会话发信；发信永远是会话里明确的一次动作。
-- 不手改 `~/.task-hub/tasks.json` 或薄记录 JSON；不执行已停用的 `board-add`/`repo-record`/`member-add`/`coordinator`/`board-gen`/旧 `task-create --repos`。
+- 不手改薄记录 JSON（旧 `tasks.json` 已删除）；不执行已停用的 `board-add`/`repo-record`/`member-add`/`coordinator`/`board-gen`/旧 `task-create --repos`。
 - 不再生成旧七件套、不再写 `buckets.json`/`patrol.json`/`state/dispatch`，不生成 Web 看板/HTML（除非用户主动要求）。
 - 不在讨论没选中时派会话或改文件。
 - 不从 `test` / `develop` / `dev` / `release` 起分支。

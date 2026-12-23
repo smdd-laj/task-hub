@@ -19,10 +19,11 @@ extension service (`GET /board`, whose `runtime.operators` lists operator
 sessions) and receives live session state through `host.onSessions`.
 
 Task Hub 2.0 does not generate a web dashboard or any HTML pages, and there is
-no shared progress folder. The old `tasks.json` roster and the old per-task
-files (`HEAD.md`, `SUMMARY.md`, `RUNBOOK.md`, `DECISIONS.md`, `progress/`,
-`buckets.json`, `patrol.json`, `state/dispatch`) are legacy/frozen and
-read-only.
+no shared progress folder. The old `tasks.json` and legacy task folders have
+been deleted; the code no longer reads, migrates, or exports legacy data, and
+`/board` no longer returns a `legacy` field. Any old per-task files still
+present (`HEAD.md`, `SUMMARY.md`, `RUNBOOK.md`, `DECISIONS.md`, `progress/`,
+`buckets.json`, `patrol.json`, `state/dispatch`) are frozen read-only.
 
 ## Quick start
 
@@ -76,13 +77,9 @@ taskhub worker-add --task <id> --session <ses_lead|ses_operator> --repo <alias|a
 taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]
 taskhub repo-list
 
-# Read-only checks (records + legacy summary + orphan task folders)
+# Read-only checks (list reads records; doctor also reports orphan task folders)
 taskhub list [--active]
 taskhub doctor
-
-# Legacy migration / rollback (optional; see below)
-taskhub record-migrate --task <id> | --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]
-taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
 ```
 
 - `record-set` write permission: `--session` must be the task's lead session or
@@ -105,7 +102,9 @@ taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]
   `--expect-rev` guards concurrent updates, and `--dry-run` prints the plan with
   no worktree/session/record side effects; successful output includes
   `by: lead|operator`.
-- `task-show` / `overview` / `check` read the legacy `tasks.json` only.
+- **Removed:** `task-show`, `overview`, `check`, `record-migrate`, and
+  `record-export-legacy` (the old `tasks.json` is gone; no legacy
+  read/migration/export code remains).
 - **Deprecated (non-zero exit, do not use):** `board-add`, `repo-record`,
   `member-add`, `coordinator`, the old `task-create --repos` form, and
   `board-gen`.
@@ -195,23 +194,17 @@ Everything lives under `~/.task-hub/`:
   `deliverables/`); any legacy documents already there are frozen read-only.
 - `repos.json` — repository aliases, paths, base branches, and display labels
   used by `taskhub repo-list` and `worktree-create`.
-- `tasks.json` — legacy roster, read-only. The three migrated active tasks
-  live in `board/tasks/`; remaining entries are historical `dropped` records.
 - `service.log` — service diagnostics.
 
-### Legacy data and migration
+### Legacy data
 
-These are no longer required or generated; existing copies are frozen and not
-deleted: `HEAD.md`, `SUMMARY.md`, `RUNBOOK.md`, `DECISIONS.md`, `progress/`,
-`buckets.json`, `patrol.json`, `state/dispatch/`, and the old Web dashboard
-files (11239 site, `/board/`, `board-data.js`, `status.js`, `panel-data.js`).
-
-- `taskhub record-migrate --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]`
-  migrates legacy `tasks.json` entries to thin records. It migrates `active`
-  tasks by default and is idempotent.
-- `taskhub record-export-legacy --all --write` projects thin records back to a
-  candidate legacy roster for rollback; `--write` requires `--all` and backs up
-  the old file first.
+The old `tasks.json` and legacy task folders have been deleted; the code no
+longer reads, migrates, or exports legacy data, and `/board` no longer returns
+a `legacy` field. These are no longer required or generated; any copies still
+present are frozen and not deleted: `HEAD.md`, `SUMMARY.md`, `RUNBOOK.md`,
+`DECISIONS.md`, `progress/`, `buckets.json`, `patrol.json`,
+`state/dispatch/`, and the old Web dashboard files (11239 site, `/board/`,
+`board-data.js`, `status.js`, `panel-data.js`).
 
 ## Install and permissions
 
@@ -225,7 +218,8 @@ from 1.x, reload the extension and restart the service/OpenChamber (agents and
 skills load at session start); re-approve `sessions` only if the host prompts.
 
 The service exposes read paths `GET /health`, `GET /states`, `GET /board`
-(`runtime.operators` lists operator sessions), `GET /task-graph?task=<id>` (plus SSE/CLI state calibration), and two controlled write endpoints:
+(records + errors + runtime; `runtime.operators` lists operator sessions and
+no `legacy` field is returned), `GET /task-graph?task=<id>` (plus SSE/CLI state calibration), and two controlled write endpoints:
 `POST /task-worker` (lead-or-operator + expectRev checked; creates a session and
 appends a worker without role/prompt/legacy roster) and `POST /task-links`
 (same checks; body `{taskId, session, links, expectRev?}`, replaces only

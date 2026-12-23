@@ -30,7 +30,7 @@ taskhub help
 
 `taskhub` 是给负责人/看板管家会话用的受控命令：`task-create`、`record-*`、`worker-add`（一条龙：建 worktree + 建 worker 会话 + 追加薄记录 `workers`）、`worktree-create`（只建 git worktree，不记账）、`session-create`、`repo-list`、`operator-list`/`operator-add`/`operator-remove`（看板管家白名单，提权命令仅用户手动执行），以及只读的 `record-list`/`record-show`/`list`/`doctor`。它只写 `~/.task-hub/`，不碰业务仓库。
 
-旧写命令已停用（`deprecated` 非 0，不要调用）：`board-add`、`repo-record`、`member-add`、`coordinator`、旧 `task-create --repos` 写法、`board-gen`。
+旧写命令已停用（`deprecated` 非 0，不要调用）：`board-add`、`repo-record`、`member-add`、`coordinator`、旧 `task-create --repos` 写法、`board-gen`。已移除：`task-show`、`overview`、`check`、`record-migrate`、`record-export-legacy`（旧 `tasks.json` 与 legacy 任务目录已删除，代码不再有 legacy 读取/迁移/导出）。
 
 ## 3. 登记仓库
 
@@ -101,7 +101,7 @@ taskhub worker-add --task task-xxxxxx --session ses_xxx --repo cashier --branch 
 taskhub worker-add --task task-xxxxxx --session ses_xxx --repo cashier --branch feature/xxx --project cashier --expect-rev 1
 ```
 
-它会校验 `--session == leadSessionId` 或看板管家（否则 `lead-mismatch`）、按 `worktree-create` 同款规则建 git worktree、在 worktree 目录建 worker 会话（默认代理 `分档开发主代理`，标题默认 `<taskId> · <label || branch>`）、把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers`（`rev+1` + 备份；不写旧 `role`）；不写 `tasks.json`/旧文档。也可分步：`worktree-create`（只建 git worktree）+ `session-create` + `record-set --workers-json`。
+它会校验 `--session == leadSessionId` 或看板管家（否则 `lead-mismatch`）、按 `worktree-create` 同款规则建 git worktree、在 worktree 目录建 worker 会话（默认代理 `分档开发主代理`，标题默认 `<taskId> · <label || branch>`）、把 `{sessionId,label,project?,directory}` 追加进薄记录 `workers`（`rev+1` + 备份；不写旧 `role`）；不写旧文档。也可分步：`worktree-create`（只建 git worktree）+ `session-create` + `record-set --workers-json`。
 
 面板分组头的「+」与详情底部链接区的「管理链接」是面板仅有的两个受控写入入口：分组头「+」仅当当前会话是任务负责人或看板管家（`runtime.operators` 白名单）且该组能解析出绝对目录时可用；点击展开内联表单（标题、代理下拉、可选显示名；无角色、无初始消息），提交 `POST /task-worker`（带负责人/operator + `expectRev` 校验）后刷新 `/board` 并跳到新会话。失败显示错误码；若会话已建但记录未写，会提示复制 sessionId 以便 `record-set` 补救。
 
@@ -120,7 +120,7 @@ taskhub list --active
 taskhub doctor
 ```
 
-`record-list`/`record-show` 读薄记录；`list`/`doctor` 读薄记录 + legacy 摘要 + 孤儿任务目录；`task-show`/`overview`/`check` 只读旧 `tasks.json`。
+`record-list`/`record-show` 读薄记录；`list` 列薄记录，`doctor` 另含孤儿任务目录（`/board` 也不再返回 legacy 字段）。
 
 ## 6. 跑一轮收口
 
@@ -134,11 +134,10 @@ taskhub doctor
 
 派单与回投（2026-12-22 协议）：派单写 `【回话】coordinator=<ses>` 与补发句；`returnResult` 只覆盖首回合；worker 首回合先回 `[INTERIM]`，子代理返回后必须用跨会话工具 `session.send` 补发一次 `[FINAL]` 回协调；子代理只回报父会话。协调收 `[FINAL]` 核验证据后再 `record-set` 收口。
 
-## 7. 旧数据迁移 / 回滚
+## 7. 旧数据清理
 
-- 迁移：`taskhub record-migrate --task <id> | --all [--include-dropped] [--lead-map task=ses,...] [--dry-run]`（默认只迁 active、幂等；不给 `--dry-run` 才写）。本机 3 件 active 已迁移。
-- 回滚：`taskhub record-export-legacy --task <id> | --all [--out <file>] [--write]`（`--write` 仅配合 `--all`，写前备份旧 `tasks.json`）。
-- 旧介质：`~/.task-hub/tasks.json` 只读 legacy；`HEAD.md`/`SUMMARY.md`/`RUNBOOK.md`/`DECISIONS.md`/`progress/`/`buckets.json`/`patrol.json`/`state/dispatch` 不再要求/不再生成，旧任务内文件原地冻结只读不删；旧 11239 Web 站点与 `board-data.js`/`status.js`/`panel-data.js` 冻结只读；不再写 HTML 看板。
+- 旧 `~/.task-hub/tasks.json` 与 legacy 任务目录已删除；代码不再有 legacy 读取/迁移/导出，`/board` 不再返回 `legacy` 字段；`task-show`/`overview`/`check`/`record-migrate`/`record-export-legacy` 命令已移除。
+- 旧介质：`HEAD.md`/`SUMMARY.md`/`RUNBOOK.md`/`DECISIONS.md`/`progress/`/`buckets.json`/`patrol.json`/`state/dispatch` 不再要求/不再生成，任务目录里若仍有残留则原地冻结只读不删；旧 11239 Web 站点与 `board-data.js`/`status.js`/`panel-data.js` 冻结只读；不再写 HTML 看板。
 
 ## 8. 把仓库地址丢给 AI
 
