@@ -4,7 +4,7 @@
 
 一件任务，多个协作会话，一条薄记录。
 
-Task Hub 是给「需要多个会话一起推进」的活准备的 OpenChamber 面板 + 小型本地状态服务 + `taskhub` 命令。每件任务在 `~/.task-hub/board/tasks/<id>.json` 有一条很薄的 JSON 记录；**任务负责人（`leadSessionId` 指向的会话）或看板管家（`~/.task-hub/operators.json` 白名单里的 operator 会话）**能通过 `taskhub record-set` / 面板受控入口写它。面板只读展示并保留两个受控写入——分组头的「新会话」按钮（`POST /task-worker`，校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）与详情底部链接区的「管理链接」（`POST /task-links`，同校验，仅替换 `links`，校验失败不改记录）；数据经 `GET /board` 读取（`runtime.operators` 给出看板管家列表），会话实时状态由 `host.onSessions` 推送。
+Task Hub 是给「需要多个会话一起推进」的活准备的 OpenChamber 面板 + 小型本地状态服务 + `taskhub` 命令。每件任务在 `~/.task-hub/board/tasks/<id>.json` 有一条很薄的 JSON 记录；**任务负责人（`leadSessionId` 指向的会话）或看板管家（`~/.task-hub/operators.json` 白名单里的 operator 会话）**能通过 `taskhub record-set` / 面板受控入口写它。面板只读展示并保留三个受控写入——分组头的「新会话」按钮（`POST /task-worker`，校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）、详情底部链接区的「管理链接」（`POST /task-links`，同校验，仅替换 `links`，校验失败不改记录）与详情头部的四态状态按钮（`POST /task-status`，同校验，仅改 `status`：进行中/阻塞/已完成/已废弃）；面板头部有看板管家固定入口（取 `runtime.operators` 首个会话，点击跳转，无 operator 时隐藏）；数据经 `GET /board` 读取（`runtime.operators` 给出看板管家列表），会话实时状态由 `host.onSessions` 推送。
 
 2.0 不再生成 Web 看板或任何 HTML 页面，也没有共享进度目录。旧 `tasks.json` 与 legacy 任务目录已删除，代码不再有 legacy 读取/迁移/导出，`/board` 也不再返回 `legacy` 字段。任务目录里若仍有旧文档（`HEAD.md`、`SUMMARY.md`、`RUNBOOK.md`、`DECISIONS.md`、`progress/`、`buckets.json`、`patrol.json`、`state/dispatch`），原地冻结只读。
 
@@ -84,8 +84,8 @@ taskhub doctor
 - **一件任务多个会话**：任务记录里有负责人 `leadSessionId` 与成员 `workers[]`。面板保留旧有交互：页签、搜索、排序、活跃会话、待回答、详情、点名字跳转。
 - **每件任务一条薄记录**：记录含标题、目标、验收、约束、状态、一句话现状、负责人/成员指针、链接、时间与修订号；没有强制进度文档集。
 - **实时状态**：服务订阅 OpenChamber 事件流，静默超过 30 秒回退 `opencode` CLI 校准；面板通过 `host.onSessions` 收快照，并每 30 秒全量兜底一次。
-- **只读面板 + 两个受控写入口**：面板经 `host.serviceRequest` → `GET /board` 取数；写入只有分组头「+」→ `POST /task-worker`（校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册/旧文档）与详情底部链接区「管理链接」（负责人或看板管家可见/可用）→ `POST /task-links`（同校验，仅替换 `links`；JSON 白名单 `{taskId,session,links,expectRev?}`，body ≤64KB）；旧写端点仍返回 410。
-- **看板管家（operator）**：白名单 `~/.task-hub/operators.json`（`{version:1, operators:[{sessionId,label,addedAt}]}`，上限 20，坏文件不放行）；`taskhub operator-list/operator-add/operator-remove` 为提权命令，**仅用户手动执行，agent 不得自行登记**。白名单会话可对任意任务做负责人级看板写入（`record-set`/`worker-add`/面板 `/task-worker`/`/task-links`，仍带 `expectRev`/原子写/备份，`leadSessionId` 不可改）；`/board` 的 `runtime.operators` 供面板判断按钮可用。看板管家不读不改业务代码、不设计方案/评审、不代替负责人报进展。
+- **只读面板 + 三个受控写入口**：面板经 `host.serviceRequest` → `GET /board` 取数；写入只有分组头「+」→ `POST /task-worker`（校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册/旧文档）、详情底部链接区「管理链接」（负责人或看板管家可见/可用）→ `POST /task-links`（同校验，仅替换 `links`；JSON 白名单 `{taskId,session,links,expectRev?}`，body ≤64KB）与详情头部四态状态按钮（进行中/阻塞/已完成/已废弃）→ `POST /task-status`（同校验，仅改 `status`；body `{taskId,session,expectRev,status}`）；旧写端点仍返回 410。
+- **看板管家（operator）**：白名单 `~/.task-hub/operators.json`（`{version:1, operators:[{sessionId,label,addedAt}]}`，上限 20，坏文件不放行）；`taskhub operator-list/operator-add/operator-remove` 为提权命令，**仅用户手动执行，agent 不得自行登记**。白名单会话可对任意任务做负责人级看板写入（`record-set`/`worker-add`/面板 `/task-worker`/`/task-links`，仍带 `expectRev`/原子写/备份，`leadSessionId` 不可改）；`/board` 的 `runtime.operators` 供面板判断按钮可用，面板头部也有看板管家固定入口（取 `runtime.operators` 首个会话，点击跳转；无 operator 时隐藏）。看板管家不读不改业务代码、不设计方案/评审、不代替负责人报进展。
 - **任务链接（links）**：最多 20 条 `{label,href}`（label 1..80、href 1..1000 且 `http(s)://` 或单 `/` 站内路径）；只登记本任务直接相关外部入口（成员 MR/DMS、云效需求/任务、飞书话题/文档等，不含凭据/本地路径/纯聊天链接），label 约定 `<类型> <编号或识别>（<用途>·<状态>）`，状态随进展更新；负责人或看板管家经 `record-set --links-json` 或面板管理链接维护，收口对账时核对过期/失效项。
 - **活跃与待回答**：面板「活跃」计入负责人与成员；负责人/成员有待回答的 `lead.digest` 问题卡或等待输入（waiting-question/waiting-permission）时显示「待回答」标签，问题标题来自 service 读取宿主 session metadata 的 `runtime.pending`：主路径是面板每次 `/board` 刷新时 service 按约 1.5s TTL 从宿主 `GET /api/session?limit=500` 拉取（失败静默保留旧值并退避约 6.5s），另有 30 秒兜底刷新（`loadBoard`+`refreshHost`）。
 - **点名字跳会话**：点负责人或成员打开对应聊天；「活跃」「待回答」快捷入口跳到相关会话。
@@ -109,9 +109,9 @@ taskhub doctor
 
 设置 → 扩展 → 粘贴文件夹、ZIP 或 Git 地址 → 添加。
 
-2.0.0 清单只声明 `sessions` 能力与本地 service（只读接口 + 受控 `POST /task-worker`、`POST /task-links`），已删 `filesystem`/`prompt`。宿主若要求批准，只需批准 `sessions`；不再需要旧的 `~/.task-hub/**` 文件系统授权。从 1.x 升级后，重载扩展并重启 service/OpenChamber（代理和技能在会话启动时加载）；只有宿主提示时才重新批准 `sessions`。
+2.0.0 清单只声明 `sessions` 能力与本地 service（只读接口 + 受控 `POST /task-worker`、`POST /task-links`、`POST /task-status`），已删 `filesystem`/`prompt`。宿主若要求批准，只需批准 `sessions`；不再需要旧的 `~/.task-hub/**` 文件系统授权。从 1.x 升级后，重载扩展并重启 service/OpenChamber（代理和技能在会话启动时加载）；只有宿主提示时才重新批准 `sessions`。
 
-服务暴露只读 `GET /health`、`GET /states`、`GET /board`（records + errors + runtime；`runtime.operators` 列出看板管家白名单，不再返回 `legacy` 字段）、`GET /task-graph`（含 SSE/CLI 状态校准）与两个受控写入：`POST /task-worker`（校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）和 `POST /task-links`（同校验，仅替换 `links`，经记录校验拒绝非法链接，body ≤64KB）。旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 均返回 `410 deprecated`。服务只调用一个外部命令 `opencode`，需要它在 `PATH` 里。
+服务暴露只读 `GET /health`、`GET /states`、`GET /board`（records + errors + runtime；`runtime.operators` 列出看板管家白名单，不再返回 `legacy` 字段）、`GET /task-graph`（含 SSE/CLI 状态校准）与三个受控写入：`POST /task-worker`（校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册）、`POST /task-links`（同校验，仅替换 `links`，经记录校验拒绝非法链接，body ≤64KB）和 `POST /task-status`（同校验，仅改 `status` 四态，body `{taskId,session,expectRev,status}`）。旧写端点 `/tasks/save`、`/schedules`、`/createSession`、`/sendFile`、`/archiveTask`、`/registerProject` 均返回 `410 deprecated`。服务只调用一个外部命令 `opencode`，需要它在 `PATH` 里。
 
 ## 明确不做
 

@@ -9,12 +9,16 @@ Task Hub is an OpenChamber panel, a small local status service, and the
 task has one small JSON record under `~/.task-hub/board/tasks/<id>.json`. The
 task lead (the session named by `leadSessionId`) or a board operator (a
 session in `~/.task-hub/operators.json`) is allowed to write it through
-`taskhub record-set`. The panel is read-only except two controlled writes:
+`taskhub record-set`. The panel is read-only except three controlled writes:
 the lead/operator can add a new session from a group's `+` button
 (`POST /task-worker`, which validates lead-or-operator and `expectRev`,
 creates the session, and appends a worker without role/prompt/legacy roster),
-and edit the task's `links` from the detail links section (`POST /task-links`,
-same checks, only replaces `links`). The panel loads the board from the
+edit the task's `links` from the detail links section (`POST /task-links`,
+same checks, only replaces `links`), and switch the task's four-state status
+from the detail header buttons (`POST /task-status`, same checks, only
+replaces `status`: active/blocked/done/dropped). The panel header also has a
+fixed board-operator entry (first session in `runtime.operators`, click to
+jump; hidden when no operator is configured). The panel loads the board from the
 extension service (`GET /board`, whose `runtime.operators` lists operator
 sessions) and receives live session state through `host.onSessions`.
 
@@ -144,12 +148,15 @@ development pipeline agents.
 - **Live status.** The service watches the OpenChamber event stream and falls
   back to the `opencode` CLI after 30 seconds of silence. The panel receives
   session snapshots through `host.onSessions` and reconciles every 30 seconds.
-- **Read-only panel + two controlled writes.** The panel reads data via
+- **Read-only panel + three controlled writes.** The panel reads data via
   `host.serviceRequest` → `GET /board`; the only writes are the group `+`
   new-session action (`POST /task-worker`, lead-or-operator + expectRev
   checked), which creates a session and appends a worker without
-  role/prompt/legacy roster, and the lead/operator links editor
-  (`POST /task-links`, same checks, replaces only `links`). All legacy write
+  role/prompt/legacy roster, the lead/operator links editor
+  (`POST /task-links`, same checks, replaces only `links`), and the detail
+  header four-state status buttons (`POST /task-status`, same checks, replaces
+  only `status`: active/blocked/done/dropped; body
+  `{taskId, session, expectRev, status}`). All legacy write
   endpoints still return HTTP 410.
 - **Board operator.** Whitelist `~/.task-hub/operators.json` (`{version:1,
   operators:[{sessionId,label,addedAt}]}`, max 20; corrupt files never
@@ -158,7 +165,9 @@ development pipeline agents.
   self-register**. Whitelisted sessions can do lead-level board writes on any
   task (`record-set` / `worker-add` / panel `/task-worker` / `/task-links`,
   still with `expectRev`/atomic write/backup, `leadSessionId` immutable);
-  `/board` exposes `runtime.operators` so the panel enables the buttons. The
+  `/board` exposes `runtime.operators` so the panel enables the buttons, and the
+  panel header has a fixed board-operator entry (first session in
+  `runtime.operators`, click to jump; hidden when no operator is configured). The
   operator does not read/modify business code, design/review, or report
   progress for leads.
 - **Active and waiting.** "Active" includes the lead as well as workers; a
@@ -211,7 +220,7 @@ present are frozen and not deleted: `HEAD.md`, `SUMMARY.md`, `RUNBOOK.md`,
 Settings → Extensions → paste the folder, ZIP or git URL → Add.
 
 The 2.0.0 manifest declares the `sessions` capability and the local service
-(read projections + controlled `POST /task-worker` and `POST /task-links`). It no longer declares
+(read projections + controlled `POST /task-worker`, `POST /task-links`, and `POST /task-status`). It no longer declares
 `filesystem` or `prompt`. Approve `sessions` if OpenChamber asks; the old
 `~/.task-hub/**` filesystem approval is no longer required. After upgrading
 from 1.x, reload the extension and restart the service/OpenChamber (agents and
@@ -219,11 +228,13 @@ skills load at session start); re-approve `sessions` only if the host prompts.
 
 The service exposes read paths `GET /health`, `GET /states`, `GET /board`
 (records + errors + runtime; `runtime.operators` lists operator sessions and
-no `legacy` field is returned), `GET /task-graph?task=<id>` (plus SSE/CLI state calibration), and two controlled write endpoints:
+no `legacy` field is returned), `GET /task-graph?task=<id>` (plus SSE/CLI state calibration), and three controlled write endpoints:
 `POST /task-worker` (lead-or-operator + expectRev checked; creates a session and
-appends a worker without role/prompt/legacy roster) and `POST /task-links`
+appends a worker without role/prompt/legacy roster), `POST /task-links`
 (same checks; body `{taskId, session, links, expectRev?}`, replaces only
-`links`, validated by the record schema). Legacy write endpoints
+`links`, validated by the record schema), and `POST /task-status`
+(same checks; body `{taskId, session, expectRev, status}`, replaces only
+`status` among active/blocked/done/dropped). Legacy write endpoints
 `/tasks/save`, `/schedules`, `/createSession`, `/sendFile`, `/archiveTask`, and
 `/registerProject` return `410 deprecated`. The service needs the `opencode`
 CLI on `PATH`; that is the only external command it runs.
