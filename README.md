@@ -9,14 +9,18 @@ Task Hub is an OpenChamber panel, a small local status service, and the
 task has one small JSON record under `~/.task-hub/board/tasks/<id>.json`. The
 task lead (the session named by `leadSessionId`) or a board operator (a
 session in `~/.task-hub/operators.json`) is allowed to write it through
-`taskhub record-set`. The panel is read-only except three controlled writes:
+`taskhub record-set`. The panel is read-only except five controlled writes:
 the lead/operator can add a new session from a group's `+` button
 (`POST /task-worker`, which validates lead-or-operator and `expectRev`,
 creates the session, and appends a worker without role/prompt/legacy roster),
 edit the task's `links` from the detail links section (`POST /task-links`,
-same checks, only replaces `links`), and switch the task's four-state status
+same checks, only replaces `links`), switch the task's four-state status
 from the detail header buttons (`POST /task-status`, same checks, only
-replaces `status`: active/blocked/done/dropped). The panel header also has a
+replaces `status`: active/blocked/done/dropped), reorder the task list by
+dragging whole items (`POST /task-order`, lead-or-operator, persists
+`board/order.json`), and reorder workers by dragging a row's `⋮⋮` handle
+(`POST /task-workers-order`, same checks + `expectRev`, only reorders
+`workers[]`, within the same group). The panel header also has a
 fixed board-operator entry (first session in `runtime.operators`, click to
 jump; hidden when no operator is configured). The panel loads the board from the
 extension service (`GET /board`, whose `runtime.operators` lists operator
@@ -148,15 +152,19 @@ development pipeline agents.
 - **Live status.** The service watches the OpenChamber event stream and falls
   back to the `opencode` CLI after 30 seconds of silence. The panel receives
   session snapshots through `host.onSessions` and reconciles every 30 seconds.
-- **Read-only panel + three controlled writes.** The panel reads data via
+- **Read-only panel + five controlled writes.** The panel reads data via
   `host.serviceRequest` → `GET /board`; the only writes are the group `+`
   new-session action (`POST /task-worker`, lead-or-operator + expectRev
   checked), which creates a session and appends a worker without
   role/prompt/legacy roster, the lead/operator links editor
-  (`POST /task-links`, same checks, replaces only `links`), and the detail
+  (`POST /task-links`, same checks, replaces only `links`), the detail
   header four-state status buttons (`POST /task-status`, same checks, replaces
   only `status`: active/blocked/done/dropped; body
-  `{taskId, session, expectRev, status}`). All legacy write
+  `{taskId, session, expectRev, status}`), dragging whole task items
+  (`POST /task-order`, `{session, ids}`, lead-or-operator, persists
+  `board/order.json`), and dragging a worker row's `⋮⋮` handle
+  (`POST /task-workers-order`, `{taskId, session, expectRev, workerIds}`,
+  same checks, reorders only `workers[]`, same-group only). All legacy write
   endpoints still return HTTP 410.
 - **Board operator.** Whitelist `~/.task-hub/operators.json` (`{version:1,
   operators:[{sessionId,label,addedAt}]}`, max 20; corrupt files never
@@ -199,6 +207,9 @@ Everything lives under `~/.task-hub/`:
   `status`, `statusLine`, `leadSessionId`, `workers`, `links`, `createdAt`,
   `updatedAt`, `rev`). Records are limited to 16 KB.
 - `board/backup/<id>.bak` — previous record version kept before an update.
+- `board/order.json` — manual drag order for the task list (`{version:1,
+  ids:[...]}`, max 500); `/board` sorts by it and appends unlisted records by
+  id ascending; missing/corrupt files are ignored.
 - `tasks/<id>/` — task folder. New tasks get a minimal folder (plus optional
   `deliverables/`); any legacy documents already there are frozen read-only.
 - `repos.json` — repository aliases, paths, base branches, and display labels
@@ -220,7 +231,7 @@ present are frozen and not deleted: `HEAD.md`, `SUMMARY.md`, `RUNBOOK.md`,
 Settings → Extensions → paste the folder, ZIP or git URL → Add.
 
 The 2.0.0 manifest declares the `sessions` capability and the local service
-(read projections + controlled `POST /task-worker`, `POST /task-links`, and `POST /task-status`). It no longer declares
+(read projections + controlled `POST /task-worker`, `POST /task-links`, `POST /task-status`, `POST /task-order`, and `POST /task-workers-order`). It no longer declares
 `filesystem` or `prompt`. Approve `sessions` if OpenChamber asks; the old
 `~/.task-hub/**` filesystem approval is no longer required. After upgrading
 from 1.x, reload the extension and restart the service/OpenChamber (agents and
@@ -228,13 +239,18 @@ skills load at session start); re-approve `sessions` only if the host prompts.
 
 The service exposes read paths `GET /health`, `GET /states`, `GET /board`
 (records + errors + runtime; `runtime.operators` lists operator sessions and
-no `legacy` field is returned), `GET /task-graph?task=<id>` (plus SSE/CLI state calibration), and three controlled write endpoints:
+no `legacy` field is returned), `GET /task-graph?task=<id>` (plus SSE/CLI state calibration), and five controlled write endpoints:
 `POST /task-worker` (lead-or-operator + expectRev checked; creates a session and
 appends a worker without role/prompt/legacy roster), `POST /task-links`
 (same checks; body `{taskId, session, links, expectRev?}`, replaces only
-`links`, validated by the record schema), and `POST /task-status`
+`links`, validated by the record schema), `POST /task-status`
 (same checks; body `{taskId, session, expectRev, status}`, replaces only
-`status` among active/blocked/done/dropped). Legacy write endpoints
+`status` among active/blocked/done/dropped), `POST /task-order`
+(`{session, ids}`, lead-or-operator, normalized into `board/order.json`;
+`/board` sorts by order and appends unlisted records by id ascending), and
+`POST /task-workers-order` (`{taskId, session, expectRev, workerIds}`, same
+checks; `workerIds` must be a permutation of current `workers`, reorders
+only). Legacy write endpoints
 `/tasks/save`, `/schedules`, `/createSession`, `/sendFile`, `/archiveTask`, and
 `/registerProject` return `410 deprecated`. The service needs the `opencode`
 CLI on `PATH`; that is the only external command it runs.
