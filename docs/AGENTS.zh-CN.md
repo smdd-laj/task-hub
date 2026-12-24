@@ -28,7 +28,7 @@
 | `design-reviewer` | subagent | 方案需要独立审查时（仅 L 档、有架构权衡时） | 通过 / 有条件通过 / 驳回 + 问题清单 + 审查交代 | 主代理 → 用户 | 无（只审不改） |
 | `implementer` | subagent | 方案或改前表已确认，动手落码时 | 逐文件改动说明、方案符合度核对表、自查结果 | 主代理；代码交 `code-reviewer` | 无（不 commit、不 push） |
 | `code-reviewer` | subagent | 改完、提交前 | 通过 / 问题清单（`file:line`）+ 方案要点核对表 | 主代理 | 无（只读） |
-| `commit-reviewer` | subagent | L 档提交前最后一道闸 | 可提交 / 阻断 + 建议 message + 台账提醒 | 主代理 → 用户确认 | 无（不 stage、不 commit） |
+| `commit-reviewer` | subagent | 用户点名时单独派的提交闸（默认并入 `code-reviewer` 一次给出的两份结论之一） | 可提交 / 阻断 + 建议 message + 台账提醒 | 主代理 → 用户确认 | 无（不 stage、不 commit） |
 | `explore` | subagent | 轻量只读勘察，不需要完整的勘察报告结构 | 结论 + `file:line` | 主代理 | 无 |
 | `general` | subagent | 派单没写 `agent` 名时落到这里；通用执行 | 派单要求的产出，范围外记「额外发现」 | 主代理 | 无 |
 
@@ -44,7 +44,7 @@
  ├──M─── implementer 出改前表 → [停点1] → implementer 实施 → code-reviewer 审 → [停点2：确认提交] → commit/push
  │
  └──L─── code-scout 勘察 → 方案(改前表) → design-reviewer 审 → [停点1：冻结改前表]
-          → implementer 实施 → code-reviewer 审 → commit-reviewer 闸 → [停点2：确认提交] → commit/push（merge 另算）
+          → implementer 实施 → code-reviewer 审 → code-reviewer 兼提交闸 → [停点2：确认提交] → commit/push（merge 另算）
 ```
 
 mermaid 版：
@@ -54,7 +54,7 @@ flowchart LR
   A[判档 R/S/M/L] -->|R| R1[只读结论]
   A -->|S| S1[自己改 + 自查] --> S2([停点1]) --> G[commit / push]
   A -->|M| M1[implementer 改前表] --> M2([停点1]) --> M3[implementer 实施] --> M4[code-reviewer] --> M5([停点2]) --> G
-  A -->|L| L1[code-scout 勘察] --> L2[方案 = 改前表] --> L3[design-reviewer] --> L4([停点1 冻结]) --> L5[implementer 实施] --> L6[code-reviewer] --> L7[commit-reviewer] --> L8([停点2]) --> G
+  A -->|L| L1[code-scout 勘察] --> L2[方案 = 改前表] --> L3[design-reviewer] --> L4([停点1 冻结]) --> L5[implementer 实施] --> L6[code-reviewer] --> L7[code-reviewer 提交闸] --> L8([停点2]) --> G
 ```
 
 可视化版（历史文件，v1 口径，只读不改）：[dev-workflow.html](dev-workflow.html)（单文件，浏览器直接打开，离线可用；四色区分主会话 / 子代理 / 停点 / 提交）。
@@ -68,7 +68,7 @@ flowchart LR
 **不可跳过**：
 
 - **M / L 档改完必须有独立代码审查**（`code-reviewer`），且审查者不能是改这批代码的那个人。
-- **L 档提交前必须有提交审查**（`commit-reviewer`）。
+- **L 档提交前必须有提交闸结论**：由 `code-reviewer` 同一次给出「代码审查 + 提交闸」两份结论；`commit-reviewer` 仅在用户点名时单独派。
 - **停点**：S 档 1 个、M/L 档 2 个，落在「提交前」，L 档另有「方案冻结」。
 - 没做独立审查的结论，只能写「自查」，不得写成「已审查」。
 
