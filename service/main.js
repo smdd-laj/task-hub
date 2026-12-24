@@ -14,7 +14,7 @@ import { readFileSync, appendFileSync, mkdirSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, isAbsolute, resolve } from "node:path"
 import { execFile } from "node:child_process"
-import { makeBoardView, readRecord, writeRecordAtomic, validateRecord, RECORD_ID_RE, SESSION_ID_RE, RECORD_STATUSES } from "../scripts/board-store.mjs"
+import { makeBoardView, listRecords, readRecord, writeRecordAtomic, validateRecord, readBoardOrder, writeBoardOrder, RECORD_ID_RE, SESSION_ID_RE, RECORD_STATUSES, BOARD_ORDER_MAX } from "../scripts/board-store.mjs"
 import { AGENTS, createSession } from "../scripts/create-session.mjs"
 import { pendingWorkerCandidate, appendWorkerCandidate, isDuplicateWorker } from "../scripts/worker-append.mjs"
 import { readOperators, isOperator } from "../scripts/operators.mjs"
@@ -30,8 +30,10 @@ const TASK_LINKS_BODY_MAX = 64 * 1024
 const LOG_DIR = join(homedir(), ".task-hub")
 const LOG_FILE = join(LOG_DIR, "service.log")
 const TASKS_ROOT = join(LOG_DIR, "tasks")
-const BOARD_TASKS_DIR = join(LOG_DIR, "board", "tasks")
-const BOARD_BACKUP_DIR = join(LOG_DIR, "board", "backup")
+const BOARD_DIR = join(LOG_DIR, "board")
+const BOARD_TASKS_DIR = join(BOARD_DIR, "tasks")
+const BOARD_BACKUP_DIR = join(BOARD_DIR, "backup")
+const BOARD_ORDER_FILE = join(BOARD_DIR, "order.json")
 
 function log(line) {
   try {
@@ -725,9 +727,213 @@ async function handleTaskStatus(req, res) {
   })
 }
 
+/* ---------------- task-order (lead/operator board order) ---------------- */
+
+const TASK_ORDER_FIELDS = new Set(["session", "ids"])
+
+async function handleTaskOrder(req, res) {
+  let raw = ""
+  try {
+    raw = await readJsonBody(req, TASK_WORKER_BODY_MAX)
+  } catch (error) {
+    if (error && error.code === "body-too-large") {
+      sendError(res, 413, "body-too-large", `body exceeds ${TASK_WORKER_BODY_MAX} bytes`)
+      return
+    }
+    sendError(res, 400, "bad-body", String((error && error.message) || error))
+    return
+  }
+  let body = null
+  try {
+    body = raw ? JSON.parse(raw) : null
+  } catch {
+    sendError(res, 400, "bad-json", "request body must be valid JSON")
+    return
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    sendError(res, 400, "bad-body", "request body must be a JSON object")
+    return
+  }
+  for (const key of Object.keys(body)) {
+    if (!TASK_ORDER_FIELDS.has(key)) {
+      sendError(res, 400, "unknown-field", key)
+      return
+    }
+  }
+
+  const session = typeof body.session === "string" ? body.session.trim() : ""
+  if (!session || !SESSION_ID_RE.test(session)) {
+    sendError(res, 400, "bad-session", session.slice(0, 80))
+    return
+  }
+  const records = listRecords(BOARD_TASKS_DIR).records
+  const isLead = records.some((r) => r.leadSessionId === session)
+  if (!isLead && !isOperator(session)) {
+    sendError(res, 403, "lead-mismatch", `session ${session} 不是任何任务的负责人，也不是看板管家（负责人或看板管家才可排序）`)
+    return
+  }
+
+  const ids = body.ids
+  if (!Array.isArray(ids) || ids.length > BOARD_ORDER_MAX) {
+    sendError(res, 400, "invalid-order", `ids must be an array of at most ${BOARD_ORDER_MAX} task ids`)
+    return
+  }
+  const seen = new Set()
+  for (const id of ids) {
+    if (typeof id !== "string" || !RECORD_ID_RE.test(id) || seen.has(id)) {
+      sendError(res, 400, "invalid-order", "ids must be unique task-<id> strings")
+      return
+    }
+    seen.add(id)
+  }
+
+  // 规范化：不存在的 id 忽略；现有 records 中未列出的按 id 升序追加到末尾。
+  const existingIds = new Set(records.map((r) => r.id))
+  const order = []
+  for (const id of ids) {
+    if (existingIds.has(id)) order.push(id)
+  }
+  const listed = new Set(order)
+  const rest = records
+    .map((r) => r.id)
+    .filter((id) => !listed.has(id))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const finalOrder = order.concat(rest)
+
+  try {
+    writeBoardOrder(BOARD_ORDER_FILE, finalOrder)
+  } catch (error) {
+    const code = error && error.code ? String(error.code) : "write-failed"
+    const detail = (error && (error.detail || error.message)) || String(error)
+    sendError(res, 500, code, detail)
+    return
+  }
+  log(`task-order ok by=${isLead ? "lead" : "operator"} count=${finalOrder.length}`)
+  sendJson(res, 200, { ok: true, order: finalOrder })
+}
+
+/* ---------------- task-workers-order (lead/operator worker reorder) ---------------- */
+
+const TASK_WORKERS_ORDER_FIELDS = new Set(["taskId", "session", "expectRev", "workerIds"])
+
+async function handleTaskWorkersOrder(req, res) {
+  let raw = ""
+  try {
+    raw = await readJsonBody(req, TASK_WORKER_BODY_MAX)
+  } catch (error) {
+    if (error && error.code === "body-too-large") {
+      sendError(res, 413, "body-too-large", `body exceeds ${TASK_WORKER_BODY_MAX} bytes`)
+      return
+    }
+    sendError(res, 400, "bad-body", String((error && error.message) || error))
+    return
+  }
+  let body = null
+  try {
+    body = raw ? JSON.parse(raw) : null
+  } catch {
+    sendError(res, 400, "bad-json", "request body must be valid JSON")
+    return
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    sendError(res, 400, "bad-body", "request body must be a JSON object")
+    return
+  }
+  for (const key of Object.keys(body)) {
+    if (!TASK_WORKERS_ORDER_FIELDS.has(key)) {
+      sendError(res, 400, "unknown-field", key)
+      return
+    }
+  }
+
+  const taskId = typeof body.taskId === "string" ? body.taskId.trim() : ""
+  if (!taskId || !RECORD_ID_RE.test(taskId)) {
+    sendError(res, 400, "bad-task", String(body.taskId === undefined ? "" : body.taskId).slice(0, 120))
+    return
+  }
+  const recordRes = readRecord(BOARD_TASKS_DIR, taskId)
+  if (recordRes.error === "not-found") {
+    sendError(res, 404, "record-not-found", taskId)
+    return
+  }
+  if (recordRes.error === "bad-id") {
+    sendError(res, 400, "bad-task", taskId)
+    return
+  }
+  if (recordRes.error) {
+    sendError(res, 500, "record-unreadable", recordRes.error)
+    return
+  }
+  const existing = recordRes.record
+
+  const session = typeof body.session === "string" ? body.session.trim() : ""
+  if (!session || !SESSION_ID_RE.test(session)) {
+    sendError(res, 400, "bad-session", session.slice(0, 80))
+    return
+  }
+  if (session !== existing.leadSessionId && !isOperator(session)) {
+    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}（也不是看板管家）`)
+    return
+  }
+
+  const workers = Array.isArray(existing.workers) ? existing.workers : []
+  const workerIds = body.workerIds
+  if (!Array.isArray(workerIds) || workerIds.length !== workers.length) {
+    sendError(res, 400, "invalid-workers", "workerIds must list every current worker exactly once")
+    return
+  }
+  const byId = new Map(workers.map((w) => [w.sessionId, w]))
+  const seen = new Set()
+  for (const id of workerIds) {
+    if (typeof id !== "string" || !byId.has(id) || seen.has(id)) {
+      sendError(res, 400, "invalid-workers", "workerIds must be a permutation of current worker sessionIds")
+      return
+    }
+    seen.add(id)
+  }
+
+  if (body.expectRev === undefined || body.expectRev === null) {
+    sendError(res, 400, "missing-fields", "expectRev is required")
+    return
+  }
+  if (!Number.isInteger(body.expectRev)) {
+    sendError(res, 400, "bad-arg", "expectRev must be an integer")
+    return
+  }
+  if (body.expectRev !== existing.rev) {
+    sendError(res, 409, "rev-conflict", `expected ${body.expectRev}, found ${existing.rev}`)
+    return
+  }
+
+  // 只重排 workers 顺序：保留 worker 对象其它字段，不增删。
+  const candidate = { ...existing, workers: workerIds.map((id) => byId.get(id)) }
+  const errors = validateRecord(candidate)
+  if (errors.length) {
+    sendError(res, 400, "invalid-record", errors.map((e) => `${e.field}: ${e.message}`).join("; "))
+    return
+  }
+
+  let written = null
+  try {
+    written = writeRecordAtomic(BOARD_TASKS_DIR, BOARD_BACKUP_DIR, candidate, { expectRev: existing.rev })
+  } catch (error) {
+    const code = error && error.code ? String(error.code) : "write-failed"
+    const detail = (error && (error.detail || error.message)) || String(error)
+    sendError(res, code === "rev-conflict" ? 409 : 500, code, detail)
+    return
+  }
+
+  log(`task-workers-order ok task=${taskId} rev=${written.record.rev} by=${session === existing.leadSessionId ? "lead" : "operator"}`)
+  sendJson(res, 200, {
+    ok: true,
+    record: { rev: written.record.rev, updatedAt: written.record.updatedAt }
+  })
+}
+
 /* ---------------- deprecated write endpoints ---------------- */
 // Phase 2：旧写入口（名册保存、巡检日程、建会话、发文件、归档任务、注册项目）全部停用。
-// 现役受控写入口：POST /task-worker（面板新会话）、POST /task-links（面板链接管理）、POST /task-status（面板状态切换），均校验 leadSessionId 或看板管家 + expectRev 并写薄记录；
+// 现役受控写入口：POST /task-worker（面板新会话）、POST /task-links（面板链接管理）、POST /task-status（面板状态切换）、
+// POST /task-order（任务列表拖动排序）、POST /task-workers-order（成员拖动排序），均校验负责人或看板管家并写薄记录；
 // 其余读路径 /board、/states、/health；以下旧路径即使收到写请求也返回 410，不落盘。
 const DEPRECATED_ENDPOINTS = {
   "/tasks/save": "taskhub record-set（负责人经薄记录写入）",
@@ -1163,6 +1369,19 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/board" && req.method === "GET") {
     try {
       const view = makeBoardView({ tasksDir: BOARD_TASKS_DIR })
+      // 按 board/order.json 排序：order 里存在的 id 按 order 顺序在前，其余按 id 升序追加；坏/缺文件忽略。
+      try {
+        const orderRes = readBoardOrder(BOARD_ORDER_FILE)
+        if (orderRes && orderRes.ok && orderRes.ids.length) {
+          const rank = new Map(orderRes.ids.map((id, index) => [id, index]))
+          view.records.sort((a, b) => {
+            const ra = rank.has(a.id) ? rank.get(a.id) : Number.MAX_SAFE_INTEGER
+            const rb = rank.has(b.id) ? rank.get(b.id) : Number.MAX_SAFE_INTEGER
+            if (ra !== rb) return ra - rb
+            return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+          })
+        }
+      } catch {}
       const referenced = new Set()
       for (const record of view.records) {
         referenced.add(record.leadSessionId)
@@ -1266,6 +1485,36 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
+  // 受控写入入口：任务列表拖动排序（负责人或看板管家可写，写 board/order.json）。
+  if (url.pathname === "/task-order") {
+    if (req.method !== "POST") {
+      sendError(res, 405, "method-not-allowed", "POST /task-order required")
+      return
+    }
+    try {
+      await handleTaskOrder(req, res)
+    } catch (error) {
+      log(`task-order failed ${String((error && error.stack) || error).slice(0, 800)}`)
+      if (!res.headersSent) sendError(res, 500, "task-order-failed", String((error && error.message) || error))
+    }
+    return
+  }
+
+  // 受控写入入口：成员行拖动排序（负责人或看板管家可写，只重排 workers[] 顺序，校验 expectRev）。
+  if (url.pathname === "/task-workers-order") {
+    if (req.method !== "POST") {
+      sendError(res, 405, "method-not-allowed", "POST /task-workers-order required")
+      return
+    }
+    try {
+      await handleTaskWorkersOrder(req, res)
+    } catch (error) {
+      log(`task-workers-order failed ${String((error && error.stack) || error).slice(0, 800)}`)
+      if (!res.headersSent) sendError(res, 500, "task-workers-order-failed", String((error && error.message) || error))
+    }
+    return
+  }
+
   // 只读：任务执行图（薄记录骨架 + 宿主会话 parentID 后代；不改记录/不写文件/宿主失败降级 200）。
   if (url.pathname === "/task-graph") {
     try {
@@ -1277,7 +1526,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // Phase 2：以下旧写入口全部停用（返回 410，不落盘）；现役读投影为 /board、/states、/health、/task-graph，写仅受控 POST /task-worker、POST /task-links、POST /task-status。
+  // Phase 2：以下旧写入口全部停用（返回 410，不落盘）；现役读投影为 /board、/states、/health、/task-graph，写仅受控 POST /task-worker、POST /task-links、POST /task-status、POST /task-order、POST /task-workers-order。
   if (Object.prototype.hasOwnProperty.call(DEPRECATED_ENDPOINTS, url.pathname)) {
     deprecatedResponse(res, url.pathname)
     return

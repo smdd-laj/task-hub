@@ -17,6 +17,8 @@ export const RECORD_STATUSES = ["active", "blocked", "done", "dropped"]
 export const RECORD_ID_RE = /^task-[a-z0-9-]+$/
 export const SESSION_ID_RE = /^ses_[A-Za-z0-9]+$/
 export const DEFAULT_STATUS_LINE = "待负责人补写"
+export const BOARD_ORDER_VERSION = 1
+export const BOARD_ORDER_MAX = 500
 
 const ALLOWED_RECORD_KEYS = new Set([
   "version",
@@ -358,6 +360,81 @@ export function writeRecordAtomic(tasksDir, backupDir, record, opts = {}) {
     throw new BoardStoreError("verify-failed", "read-back content mismatch")
   }
   return { record: back, backup: existing ? backupFile : null, created: !existing }
+}
+
+/* ---------------- board order（任务列表手动顺序，board/order.json） ---------------- */
+
+/**
+ * 只读任务顺序：形状 { version: 1, ids: string[] }。
+ * 文件缺失视为空；坏 JSON/错形状返回 { ok:false, error, ids:[] }，不抛错；合法则过滤非字符串并去重。
+ */
+export function readBoardOrder(orderFile) {
+  let raw = ""
+  try {
+    raw = fs.readFileSync(orderFile, "utf8")
+  } catch (e) {
+    if (e && e.code === "ENOENT") return { ok: true, ids: [] }
+    return { ok: false, error: "read-failed: " + String((e && e.message) || e).slice(0, 160), ids: [] }
+  }
+  let data = null
+  try {
+    data = JSON.parse(String(raw).replace(/^\uFEFF/, ""))
+  } catch (e) {
+    return { ok: false, error: "bad-json: " + String((e && e.message) || e).slice(0, 160), ids: [] }
+  }
+  if (!isPlainObject(data) || data.version !== BOARD_ORDER_VERSION || !Array.isArray(data.ids)) {
+    return { ok: false, error: "bad-shape: expected { version: 1, ids: string[] }", ids: [] }
+  }
+  const seen = new Set()
+  const ids = []
+  for (const id of data.ids) {
+    if (typeof id !== "string" || !id || seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+    if (ids.length >= BOARD_ORDER_MAX) break
+  }
+  return { ok: true, ids }
+}
+
+/**
+ * 原子写任务顺序：规范化（仅字符串、去重、上限 500）→ tmp+rename → 回读校验。
+ * 返回最终落盘的 ids；失败抛 BoardStoreError。
+ */
+export function writeBoardOrder(orderFile, ids) {
+  const seen = new Set()
+  const clean = []
+  for (const id of Array.isArray(ids) ? ids : []) {
+    if (typeof id !== "string" || !id || seen.has(id)) continue
+    seen.add(id)
+    clean.push(id)
+    if (clean.length >= BOARD_ORDER_MAX) break
+  }
+  const text = JSON.stringify({ version: BOARD_ORDER_VERSION, ids: clean }, null, 2) + "\n"
+  try {
+    fs.mkdirSync(path.dirname(orderFile), { recursive: true })
+  } catch (e) {
+    throw new BoardStoreError("write-failed", String((e && e.message) || e))
+  }
+  const tmp = orderFile + ".tmp-" + process.pid + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8)
+  try {
+    fs.writeFileSync(tmp, text, "utf8")
+    fs.renameSync(tmp, orderFile)
+  } catch (e) {
+    try {
+      fs.unlinkSync(tmp)
+    } catch {}
+    throw new BoardStoreError("write-failed", String((e && e.message) || e))
+  }
+  let back = null
+  try {
+    back = JSON.parse(fs.readFileSync(orderFile, "utf8"))
+  } catch (e) {
+    throw new BoardStoreError("verify-failed", "read-back failed: " + String((e && e.message) || e))
+  }
+  if (!back || back.version !== BOARD_ORDER_VERSION || !Array.isArray(back.ids) || !isDeepStrictEqual(back.ids, clean)) {
+    throw new BoardStoreError("verify-failed", "read-back order mismatch")
+  }
+  return clean
 }
 
 /**

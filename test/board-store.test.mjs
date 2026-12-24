@@ -11,6 +11,8 @@ import {
   listRecords,
   writeRecordAtomic,
   makeBoardView,
+  readBoardOrder,
+  writeBoardOrder,
   MAX_RECORD_BYTES
 } from "../scripts/board-store.mjs"
 
@@ -522,4 +524,54 @@ test("CLI record-*: set/show/list on temp HOME", (t) => {
   assert.notEqual(huge.status, 0)
   assert.equal(huge.json.error, "invalid-record")
   assert.equal(fs.existsSync(path.join(taskHub, "board", "tasks", "task-huge1.json")), false)
+})
+
+test("readBoardOrder/writeBoardOrder: missing/empty, corrupt shape, dedupe, normalize, atomic write", (t) => {
+  const dir = tmpDir(t)
+  const orderFile = path.join(dir, "board", "order.json")
+
+  // 缺失 → 空，不报错、不建文件
+  assert.deepEqual(readBoardOrder(orderFile), { ok: true, ids: [] })
+  assert.equal(fs.existsSync(orderFile), false)
+
+  // 坏 JSON / 错形状 → ok:false 不抛错
+  fs.mkdirSync(path.dirname(orderFile), { recursive: true })
+  fs.writeFileSync(orderFile, "{bad")
+  const badJson = readBoardOrder(orderFile)
+  assert.equal(badJson.ok, false)
+  assert.ok(badJson.error.startsWith("bad-json"))
+  assert.deepEqual(badJson.ids, [])
+  for (const raw of ["null", "[]", "0", '""', JSON.stringify({ version: 2, ids: [] }), JSON.stringify({ version: 1, ids: "x" })]) {
+    fs.writeFileSync(orderFile, raw)
+    const res = readBoardOrder(orderFile)
+    assert.equal(res.ok, false, raw)
+    assert.ok(res.error.startsWith("bad-shape"), raw)
+    assert.deepEqual(res.ids, [])
+  }
+
+  // 合法：过滤非字符串/空串并去重
+  fs.writeFileSync(
+    orderFile,
+    JSON.stringify({ version: 1, ids: ["task-b", 5, "", "task-a", "task-b", null, "task-c"] })
+  )
+  assert.deepEqual(readBoardOrder(orderFile), { ok: true, ids: ["task-b", "task-a", "task-c"] })
+
+  // 原子写：规范化（去重、非字符串丢弃、上限 500），回读校验，无 tmp 残留
+  const written = writeBoardOrder(orderFile, ["task-x", 1, "", "task-y", "task-x"])
+  assert.deepEqual(written, ["task-x", "task-y"])
+  assert.deepEqual(JSON.parse(fs.readFileSync(orderFile, "utf8")), { version: 1, ids: ["task-x", "task-y"] })
+  assert.deepEqual(fs.readdirSync(path.dirname(orderFile)).filter((n) => n.includes(".tmp-")), [])
+  assert.deepEqual(readBoardOrder(orderFile).ids, ["task-x", "task-y"])
+
+  // 上限 500
+  const many = Array.from({ length: 510 }, (_, i) => "task-" + i)
+  const capped = writeBoardOrder(orderFile, many)
+  assert.equal(capped.length, 500)
+  assert.equal(capped[0], "task-0")
+  assert.equal(capped[499], "task-499")
+
+  // 目录不存在时自动建目录；非数组输入按空处理
+  const nested = path.join(dir, "nested", "deeper", "order.json")
+  assert.deepEqual(writeBoardOrder(nested, null), [])
+  assert.deepEqual(readBoardOrder(nested), { ok: true, ids: [] })
 })
