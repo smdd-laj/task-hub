@@ -930,10 +930,259 @@ async function handleTaskWorkersOrder(req, res) {
   })
 }
 
+/* ---------------- task-worker-update / task-worker-remove (lead/operator member edits) ---------------- */
+
+const TASK_WORKER_UPDATE_FIELDS = new Set(["taskId", "session", "expectRev", "workerId", "patch"])
+const TASK_WORKER_REMOVE_FIELDS = new Set(["taskId", "session", "expectRev", "workerId"])
+const WORKER_PATCH_FIELDS = ["label", "project", "directory"]
+// 与 scripts/board-store.mjs 的 isAbsolutePath 同判据（该函数未导出）：Windows 盘符或 / 开头。
+const WORKER_ABS_PATH_RE = /^([A-Za-z]:[\\/]|\/)/
+
+/**
+ * 读取并做两端点共用的前置校验，返回 { taskId, existing, session, workerId, patch } 或 null（已回错误响应）。
+ * 顺序与 /task-status 一致：body → JSON → 字段白名单 → taskId → 记录 → session → 负责人/看板管家 → expectRev → workerId。
+ */
+async function readWorkerActionRequest(req, res, allowedFields) {
+  let raw = ""
+  try {
+    raw = await readJsonBody(req, TASK_WORKER_BODY_MAX)
+  } catch (error) {
+    if (error && error.code === "body-too-large") {
+      sendError(res, 413, "body-too-large", `body exceeds ${TASK_WORKER_BODY_MAX} bytes`)
+      return null
+    }
+    sendError(res, 400, "bad-body", String((error && error.message) || error))
+    return null
+  }
+  let body = null
+  try {
+    body = raw ? JSON.parse(raw) : null
+  } catch {
+    sendError(res, 400, "bad-json", "request body must be valid JSON")
+    return null
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    sendError(res, 400, "bad-body", "request body must be a JSON object")
+    return null
+  }
+  for (const key of Object.keys(body)) {
+    if (!allowedFields.has(key)) {
+      sendError(res, 400, "unknown-field", key)
+      return null
+    }
+  }
+
+  const taskId = typeof body.taskId === "string" ? body.taskId.trim() : ""
+  if (!taskId || !RECORD_ID_RE.test(taskId)) {
+    sendError(res, 400, "bad-task", String(body.taskId === undefined ? "" : body.taskId).slice(0, 120))
+    return null
+  }
+  const recordRes = readRecord(BOARD_TASKS_DIR, taskId)
+  if (recordRes.error === "not-found") {
+    sendError(res, 404, "record-not-found", taskId)
+    return null
+  }
+  if (recordRes.error === "bad-id") {
+    sendError(res, 400, "bad-task", taskId)
+    return null
+  }
+  if (recordRes.error) {
+    sendError(res, 500, "record-unreadable", recordRes.error)
+    return null
+  }
+  const existing = recordRes.record
+
+  const session = typeof body.session === "string" ? body.session.trim() : ""
+  if (!session || !SESSION_ID_RE.test(session)) {
+    sendError(res, 400, "bad-session", session.slice(0, 80))
+    return null
+  }
+  if (session !== existing.leadSessionId && !isOperator(session)) {
+    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}（也不是看板管家）`)
+    return null
+  }
+
+  if (body.expectRev === undefined || body.expectRev === null) {
+    sendError(res, 400, "missing-fields", "expectRev is required")
+    return null
+  }
+  if (!Number.isInteger(body.expectRev)) {
+    sendError(res, 400, "bad-arg", "expectRev must be an integer")
+    return null
+  }
+  if (body.expectRev !== existing.rev) {
+    sendError(res, 409, "rev-conflict", `expected ${body.expectRev}, found ${existing.rev}`)
+    return null
+  }
+
+  // workerId 与 expectRev 一样是必填项：缺失按 missing-fields，类型错/空串按 bad-arg，别让它们落到 404。
+  if (body.workerId === undefined || body.workerId === null) {
+    sendError(res, 400, "missing-fields", "workerId is required")
+    return null
+  }
+  const workerId = typeof body.workerId === "string" ? body.workerId.trim() : ""
+  if (!workerId) {
+    sendError(res, 400, "bad-arg", `workerId must be a non-empty string: ${String(body.workerId).slice(0, 80)}`)
+    return null
+  }
+
+  return { taskId, existing, session, workerId, patch: body.patch }
+}
+
+/**
+ * 成员行「⋯」→ 重命名显示名 / 编辑项目与目录：只改这一个 worker 的 label/project/directory，
+ * 其它字段与其它 worker 原样保留；不碰宿主会话，也不改 leadSessionId。
+ */
+async function handleTaskWorkerUpdate(req, res) {
+  const ctx = await readWorkerActionRequest(req, res, TASK_WORKER_UPDATE_FIELDS)
+  if (!ctx) return
+  const { taskId, existing, session, workerId, patch } = ctx
+
+  const workers = Array.isArray(existing.workers) ? existing.workers : []
+  const index = workers.findIndex((w) => w && w.sessionId === workerId)
+  if (index < 0) {
+    sendError(res, 404, "worker-not-found", workerId)
+    return
+  }
+
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+    sendError(res, 400, "invalid-patch", "patch must be an object")
+    return
+  }
+  const keys = Object.keys(patch)
+  if (!keys.length) {
+    sendError(res, 400, "invalid-patch", "patch must not be empty")
+    return
+  }
+  const fields = {}
+  for (const key of keys) {
+    if (!WORKER_PATCH_FIELDS.includes(key)) {
+      sendError(res, 400, "invalid-patch", `unknown patch field: ${key}`)
+      return
+    }
+    // 上限与 scripts/board-store.mjs 的 worker 校验一致（label ≤120、project ≤80、directory ≤500 且非空须绝对路径），
+    // 否则这里放过、validateRecord 再报 invalid-record，用户看到的错误码就和字段对不上。
+    if (key === "label") {
+      if (typeof patch.label !== "string") {
+        sendError(res, 400, "invalid-patch", "label: must be a string")
+        return
+      }
+      const label = patch.label.trim()
+      if (!label || label.length > 120) {
+        sendError(res, 400, "invalid-patch", "label: must be 1..120 characters")
+        return
+      }
+      fields.label = label
+      continue
+    }
+    if (typeof patch[key] !== "string") {
+      sendError(res, 400, "invalid-patch", `${key}: must be a string`)
+      return
+    }
+    const value = patch[key].trim()
+    if (key === "project" && value.length > 80) {
+      sendError(res, 400, "invalid-patch", "project: must be a string of length <= 80")
+      return
+    }
+    if (key === "directory") {
+      if (value.length > 500) {
+        sendError(res, 400, "invalid-patch", "directory: must be a string of length <= 500")
+        return
+      }
+      // 空串表示清空；非空必须是绝对路径（不做路径存在性检查）。
+      if (value && !WORKER_ABS_PATH_RE.test(value)) {
+        sendError(res, 400, "invalid-patch", "directory: must be an absolute path")
+        return
+      }
+    }
+    fields[key] = value
+  }
+
+  const nextWorkers = workers.map((worker, i) => (i === index ? { ...worker, ...fields } : worker))
+  const candidate = { ...existing, workers: nextWorkers }
+  const errors = validateRecord(candidate)
+  if (errors.length) {
+    sendError(res, 400, "invalid-record", errors.map((e) => `${e.field}: ${e.message}`).join("; "))
+    return
+  }
+
+  let written = null
+  try {
+    written = writeRecordAtomic(BOARD_TASKS_DIR, BOARD_BACKUP_DIR, candidate, { expectRev: existing.rev })
+  } catch (error) {
+    const code = error && error.code ? String(error.code) : "write-failed"
+    const detail = (error && (error.detail || error.message)) || String(error)
+    sendError(res, code === "rev-conflict" ? 409 : 500, code, detail)
+    return
+  }
+
+  const saved = (written.record.workers || [])[index] || {}
+  log(
+    `task-worker-update ok task=${taskId} worker=${workerId} rev=${written.record.rev} by=${session === existing.leadSessionId ? "lead" : "operator"}`
+  )
+  sendJson(res, 200, {
+    ok: true,
+    worker: {
+      sessionId: String(saved.sessionId || workerId),
+      label: String(saved.label || ""),
+      project: String(saved.project || ""),
+      directory: String(saved.directory || "")
+    },
+    record: { rev: written.record.rev, updatedAt: written.record.updatedAt }
+  })
+}
+
+/**
+ * 成员行「⋯」→ 移出任务：只从 workers[] 摘掉登记，不删宿主会话、不动 leadSessionId。
+ * 负责人是任务的锚点，必须走任务归档（/task-status 或 record-set），不能当成员移出去。
+ */
+async function handleTaskWorkerRemove(req, res) {
+  const ctx = await readWorkerActionRequest(req, res, TASK_WORKER_REMOVE_FIELDS)
+  if (!ctx) return
+  const { taskId, existing, session, workerId } = ctx
+
+  if (workerId === existing.leadSessionId) {
+    sendError(res, 400, "cannot-remove-lead", workerId)
+    return
+  }
+  const workers = Array.isArray(existing.workers) ? existing.workers : []
+  if (!workers.some((w) => w && w.sessionId === workerId)) {
+    sendError(res, 404, "worker-not-found", workerId)
+    return
+  }
+
+  const candidate = { ...existing, workers: workers.filter((w) => w.sessionId !== workerId) }
+  const errors = validateRecord(candidate)
+  if (errors.length) {
+    sendError(res, 400, "invalid-record", errors.map((e) => `${e.field}: ${e.message}`).join("; "))
+    return
+  }
+
+  let written = null
+  try {
+    written = writeRecordAtomic(BOARD_TASKS_DIR, BOARD_BACKUP_DIR, candidate, { expectRev: existing.rev })
+  } catch (error) {
+    const code = error && error.code ? String(error.code) : "write-failed"
+    const detail = (error && (error.detail || error.message)) || String(error)
+    sendError(res, code === "rev-conflict" ? 409 : 500, code, detail)
+    return
+  }
+
+  log(
+    `task-worker-remove ok task=${taskId} worker=${workerId} rev=${written.record.rev} by=${session === existing.leadSessionId ? "lead" : "operator"}`
+  )
+  sendJson(res, 200, {
+    ok: true,
+    removed: workerId,
+    record: { rev: written.record.rev, updatedAt: written.record.updatedAt }
+  })
+}
+
 /* ---------------- deprecated write endpoints ---------------- */
 // Phase 2：旧写入口（名册保存、巡检日程、建会话、发文件、归档任务、注册项目）全部停用。
-// 现役受控写入口：POST /task-worker（面板新会话）、POST /task-links（面板链接管理）、POST /task-status（面板状态切换）、
-// POST /task-order（任务列表拖动排序）、POST /task-workers-order（成员拖动排序），均校验负责人或看板管家并写薄记录；
+// 现役受控写入口（7 个）：POST /task-worker（面板新会话）、POST /task-links（面板链接管理）、POST /task-status（面板状态切换）、
+// POST /task-order（任务列表拖动排序）、POST /task-workers-order（成员拖动排序）、
+// POST /task-worker-update（成员重命名/项目/目录）、POST /task-worker-remove（成员移出任务），均校验负责人或看板管家并写薄记录；
 // 其余读路径 /board、/states、/health；以下旧路径即使收到写请求也返回 410，不落盘。
 const DEPRECATED_ENDPOINTS = {
   "/tasks/save": "taskhub record-set（负责人经薄记录写入）",
@@ -1515,6 +1764,36 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
+  // 受控写入入口：成员行重命名/项目/目录（负责人或看板管家可写，只改该 worker 的 label/project/directory，校验 expectRev）。
+  if (url.pathname === "/task-worker-update") {
+    if (req.method !== "POST") {
+      sendError(res, 405, "method-not-allowed", "POST /task-worker-update required")
+      return
+    }
+    try {
+      await handleTaskWorkerUpdate(req, res)
+    } catch (error) {
+      log(`task-worker-update failed ${String((error && error.stack) || error).slice(0, 800)}`)
+      if (!res.headersSent) sendError(res, 500, "task-worker-update-failed", String((error && error.message) || error))
+    }
+    return
+  }
+
+  // 受控写入入口：成员行移出任务（负责人或看板管家可写，只摘掉 workers[] 登记，不删宿主会话）。
+  if (url.pathname === "/task-worker-remove") {
+    if (req.method !== "POST") {
+      sendError(res, 405, "method-not-allowed", "POST /task-worker-remove required")
+      return
+    }
+    try {
+      await handleTaskWorkerRemove(req, res)
+    } catch (error) {
+      log(`task-worker-remove failed ${String((error && error.stack) || error).slice(0, 800)}`)
+      if (!res.headersSent) sendError(res, 500, "task-worker-remove-failed", String((error && error.message) || error))
+    }
+    return
+  }
+
   // 只读：任务执行图（薄记录骨架 + 宿主会话 parentID 后代；不改记录/不写文件/宿主失败降级 200）。
   if (url.pathname === "/task-graph") {
     try {
@@ -1526,7 +1805,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // Phase 2：以下旧写入口全部停用（返回 410，不落盘）；现役读投影为 /board、/states、/health、/task-graph，写仅受控 POST /task-worker、POST /task-links、POST /task-status、POST /task-order、POST /task-workers-order。
+  // Phase 2：以下旧写入口全部停用（返回 410，不落盘）；现役读投影为 /board、/states、/health、/task-graph，写仅受控 POST /task-worker、POST /task-links、POST /task-status、POST /task-order、POST /task-workers-order、POST /task-worker-update、POST /task-worker-remove。
   if (Object.prototype.hasOwnProperty.call(DEPRECATED_ENDPOINTS, url.pathname)) {
     deprecatedResponse(res, url.pathname)
     return
