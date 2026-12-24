@@ -596,3 +596,125 @@ test("panel renders task links as standalone rows with task-link classes", () =>
   assert.equal(LEGACY_DOC_RE.test(src), false)
   assert.equal(LEGACY_DOC_RE.test(main), false)
 })
+
+test("panel restores member row menu: rename / edit fields / remove via POST /task-worker-update and /task-worker-remove", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  const html = read("panel/index.html")
+  for (const marker of [
+    '"/task-worker-update"',
+    '"/task-worker-remove"',
+    "function toggleWorkerMenu",
+    "function workerMenu",
+    "async function submitWorkerUpdate",
+    "async function submitWorkerRemove",
+    "async function postWorkerAction",
+    "function resetWorkerMenu",
+    "S.workerMenuFor",
+    "S.workerMenuTaskId",
+    "S.workerBusy",
+    "S.workerRemoveConfirm",
+    "workerMenu:",
+    "workerRename:",
+    "workerEdit:",
+    "workerRemove:",
+    "workerRemoveConfirm:",
+    "workerRemoved:",
+    "workerSaved:",
+    "workerLeadOnly:",
+    'expectRev: task.rev',
+    "workerId: member.sessionId",
+    "if (!isLeadMember && canManageTask(task)) {",
+    'button("\\u22ef", "tiny"',
+    'more.setAttribute("aria-label", t("workerMenu"))'
+  ]) {
+    assert.ok(src.includes(marker), "src.js should contain member menu marker " + marker)
+  }
+  for (const text of ["编辑成员", "显示名", "移出任务", "确认移出", "已移出任务（会话保留）", "成员已更新", "仅负责人或看板管家可改成员"]) {
+    assert.ok(src.includes(text), "src.js should contain member menu wording " + text)
+  }
+  // 负责人行不给菜单（负责人是任务锚点，只能随任务状态/记录变）
+  const leadGuard = src.indexOf("if (!isLeadMember && canManageTask(task)) {")
+  assert.ok(leadGuard > 0, "member menu must be guarded by non-lead + canManageTask")
+  assert.ok(src.includes("const isLeadMember = Boolean(member.isLead) || task.coordinator === member.sessionId"))
+  // 请求体只带白名单 patch 字段；客户端预校验上限与 record schema 一致；失败先刷新再提示；成功刷新 /board
+  const updateSrc = src.slice(src.indexOf("async function submitWorkerUpdate"), src.indexOf("async function submitWorkerRemove"))
+  assert.ok(updateSrc.includes('body.label = label'), "rename patch sends label")
+  assert.ok(updateSrc.includes('body.project = project'), "edit patch sends project")
+  assert.ok(updateSrc.includes('body.directory = directory'), "edit patch sends directory")
+  for (const marker of ["label.length > 120", "project.length > 80", "directory.length > 500", "/^([A-Za-z]:[\\\\/]|\\/)/"]) {
+    assert.ok(updateSrc.includes(marker), "client-side limits must match schema: " + marker)
+  }
+  assert.ok(updateSrc.includes('S.workerError = t("workerLabelInvalid")'), "label limit must surface in the existing error slot")
+  assert.ok(updateSrc.includes('S.workerError = t("workerProjectInvalid")'))
+  assert.ok(updateSrc.includes('S.workerError = t("workerDirInvalid")'))
+  assert.ok(updateSrc.includes('S.workerError = t("workerDirAbsolute")'))
+  assert.ok(src.includes("workerLabelInvalid: \"显示名需 1..120 字\""), "label wording must state 120")
+  assert.ok(src.includes("workerProjectInvalid: \"项目最多 80 字\""), "project wording must state 80")
+  assert.ok(src.includes("workerDirInvalid: \"目录最多 500 字\""), "directory wording must state 500")
+  assert.equal(src.includes("workerFieldsInvalid"), false, "old combined 200-char message must be gone")
+  assert.ok(updateSrc.includes("patch: body"), "update must send the whitelisted patch object")
+  assert.ok(/if \(result\.code === "rev-conflict" \|\| result\.code === "record-not-found" \|\| result\.code === "worker-not-found"\)/.test(updateSrc))
+  assert.ok(updateSrc.includes("await loadBoard(false)"))
+  const removeSrc = src.slice(src.indexOf("async function submitWorkerRemove"), src.indexOf("/** 两个成员写入口共用"))
+  assert.ok(removeSrc.includes("S.workerRemoveConfirm = true"), "remove must require a second confirming click")
+  assert.ok(/if \(result\.code === "rev-conflict" \|\| result\.code === "record-not-found" \|\| result\.code === "worker-not-found"\)/.test(removeSrc))
+  // 切会话清掉菜单状态（不动 workerBusy 进行中状态）
+  const sync = src.slice(src.indexOf("function syncCurrentSession"), src.indexOf("host.onReady("))
+  for (const marker of ['S.workerMenuFor = ""', 'S.workerMenuTaskId = ""', "S.workerRemoveConfirm = false"]) {
+    assert.ok(sync.includes(marker), "session switch must clear " + marker)
+  }
+  assert.equal(sync.includes("S.workerBusy"), false, "session switch must not touch in-flight worker request state")
+  // 切任务时收起只属于别的任务的成员菜单
+  assert.ok(src.includes("if (S.workerMenuFor && S.workerMenuTaskId !== task.id) resetWorkerMenu()"))
+  for (const marker of ["/task-worker-update", "/task-worker-remove", "toggleWorkerMenu", "workerMenu", "submitWorkerUpdate", "submitWorkerRemove"]) {
+    assert.ok(main.includes(marker), "main.js should contain member menu marker " + marker)
+  }
+  for (const marker of [".member", ".worker-menu", ".worker-row"]) {
+    assert.ok(html.includes(marker), "index.html should contain member menu style " + marker)
+  }
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(ROLE_UI_RE.test(main), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
+  assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
+})
+
+test("panel collapses goal/acceptance/constraints into default-closed sections keyed per task", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  const html = read("panel/index.html")
+  const fn = src.slice(src.indexOf("function infoBlock("), src.indexOf("function isLeadOf("))
+  assert.ok(fn.includes("key"), "infoBlock must accept a stable key")
+  assert.ok(fn.includes('task.id + "\\u0000" + key'), "open state key must include task.id")
+  assert.ok(fn.includes("S.infoOpen.has(openKey)"), "default state must be read from S.infoOpen (closed when absent)")
+  assert.ok(fn.includes('box.className = "ledger collapsible"'), "sections must use the collapsible ledger class")
+  assert.ok(fn.includes('head.className = "ledger-head"'), "title row must be the toggle")
+  assert.ok(fn.includes('caret.textContent = open ? "\\u25be" : "\\u25b8"'), "caret must reflect collapsed/expanded")
+  assert.ok(fn.includes("summaryText.slice(0, 40)"), "summary must truncate the first line")
+  // 默认收起：正文只在 open 时渲染
+  assert.ok(fn.indexOf("if (open) {") > 0, "body must render only when expanded")
+  assert.ok(fn.includes("S.infoOpen.add(openKey)") && fn.includes("S.infoOpen.delete(openKey)"), "click toggles the open state")
+  for (const marker of ["infoOpen: new Set()", 'infoBlock(t("goal"), task.goal, "goal", task)', 'infoBlock(t("acceptance"), task.acceptance, "acceptance", task)', 'infoBlock(t("constraints"), task.constraints.map((c) => "\\u00b7 " + c).join("\\n"), "constraints", task)']) {
+    assert.ok(src.includes(marker), "src.js should contain collapsible info marker " + marker)
+  }
+  // statusLine 仍常显：不在折叠块里
+  const detailSrc = src.slice(src.lastIndexOf("if (task.statusLine) {"), src.indexOf("if (task.goal)"))
+  assert.ok(detailSrc.includes("line.className = \"statusline\""), "statusLine must keep rendering outside the collapsible blocks")
+  assert.equal(detailSrc.includes("infoBlock"), false, "statusLine must not become a collapsible section")
+  // 切会话不清展开状态；/board 后清掉已不存在任务的键
+  const sync = src.slice(src.indexOf("function syncCurrentSession"), src.indexOf("host.onReady("))
+  assert.equal(sync.includes("S.infoOpen"), false, "session switch must not clear infoOpen")
+  const loadSrc = src.slice(src.indexOf("async function loadBoard"), src.indexOf("/* ---------------- sessions"))
+  assert.ok(loadSrc.includes("if (!S.tasks.has(taskId)) S.infoOpen.delete(key)"), "loadBoard must drop keys of vanished tasks")
+  for (const marker of ["infoBlock", "infoOpen", "ledger-head", "ledger-caret", "ledger-summary"]) {
+    assert.ok(main.includes(marker), "main.js should contain collapsible info marker " + marker)
+  }
+  for (const marker of [".ledger.collapsible", ".ledger-head", ".ledger-caret", ".ledger-summary"]) {
+    assert.ok(html.includes(marker), "index.html should contain collapsible info style " + marker)
+  }
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
+  assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
+})

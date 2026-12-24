@@ -2009,6 +2009,18 @@ ${GUEST_UI_LOOK_CSS}`;
       operatorEntry: "Board operator",
       operatorEntryTitle: "Open the board operator session",
       dragWorker: "Drag to reorder within the group",
+      workerMenu: "Edit member",
+      workerRename: "Display name",
+      workerEdit: "Project / folder",
+      workerRemove: "Remove from task",
+      workerRemoveConfirm: "Confirm remove",
+      workerRemoved: "Removed from task (session kept)",
+      workerSaved: "Member updated",
+      workerLabelInvalid: "Display name must be 1..120 chars",
+      workerProjectInvalid: "Project must be at most 80 chars",
+      workerDirInvalid: "Folder must be at most 500 chars",
+      workerDirAbsolute: "Folder must be an absolute path",
+      workerLeadOnly: "Only the lead session or board operator can edit members",
       tabDetail: "Details",
       tabGraph: "Exec graph",
       graphOnlyRunning: "Running only",
@@ -2107,6 +2119,18 @@ ${GUEST_UI_LOOK_CSS}`;
       operatorEntry: "\u770B\u677F\u7BA1\u5BB6",
       operatorEntryTitle: "\u6253\u5F00\u770B\u677F\u7BA1\u5BB6\u4F1A\u8BDD",
       dragWorker: "\u62D6\u52A8\u8C03\u6574\u7EC4\u5185\u987A\u5E8F",
+      workerMenu: "\u7F16\u8F91\u6210\u5458",
+      workerRename: "\u663E\u793A\u540D",
+      workerEdit: "\u9879\u76EE / \u76EE\u5F55",
+      workerRemove: "\u79FB\u51FA\u4EFB\u52A1",
+      workerRemoveConfirm: "\u786E\u8BA4\u79FB\u51FA",
+      workerRemoved: "\u5DF2\u79FB\u51FA\u4EFB\u52A1\uFF08\u4F1A\u8BDD\u4FDD\u7559\uFF09",
+      workerSaved: "\u6210\u5458\u5DF2\u66F4\u65B0",
+      workerLabelInvalid: "\u663E\u793A\u540D\u9700 1..120 \u5B57",
+      workerProjectInvalid: "\u9879\u76EE\u6700\u591A 80 \u5B57",
+      workerDirInvalid: "\u76EE\u5F55\u6700\u591A 500 \u5B57",
+      workerDirAbsolute: "\u76EE\u5F55\u987B\u4E3A\u7EDD\u5BF9\u8DEF\u5F84\uFF08\u76D8\u7B26\u6216 / \u5F00\u5934\uFF09",
+      workerLeadOnly: "\u4EC5\u8D1F\u8D23\u4EBA\u6216\u770B\u677F\u7BA1\u5BB6\u53EF\u6539\u6210\u5458",
       tabDetail: "\u8BE6\u60C5",
       tabGraph: "\u6267\u884C\u56FE",
       graphOnlyRunning: "\u4EC5\u6267\u884C\u4E2D",
@@ -2154,6 +2178,7 @@ ${GUEST_UI_LOOK_CSS}`;
     reloadTimer: 0,
     fallbackTimer: 0,
     ticker: 0,
+    infoOpen: /* @__PURE__ */ new Set(),
     newFor: "",
     newTitle: "",
     newLabel: "",
@@ -2166,6 +2191,14 @@ ${GUEST_UI_LOOK_CSS}`;
     linksBusy: false,
     linksError: "",
     statusBusy: false,
+    workerMenuFor: "",
+    workerMenuTaskId: "",
+    workerLabel: "",
+    workerProject: "",
+    workerDirectory: "",
+    workerError: "",
+    workerRemoveConfirm: false,
+    workerBusy: false,
     dragTaskId: null,
     dragId: null,
     dragGroupKey: null,
@@ -2254,6 +2287,10 @@ ${GUEST_UI_LOOK_CSS}`;
       const tasks = records.map(taskOfRecord);
       S.ids = tasks.map((task) => task.id);
       S.tasks = new Map(tasks.map((task) => [task.id, task]));
+      for (const key of [...S.infoOpen]) {
+        const taskId = key.split("\0")[0];
+        if (!S.tasks.has(taskId)) S.infoOpen.delete(key);
+      }
       S.errors = Array.isArray(data.errors) ? data.errors : [];
       S.boardAt = Number(data.generatedAt) || Date.now();
       const runtime = data.runtime && typeof data.runtime === "object" ? data.runtime : {};
@@ -2892,7 +2929,246 @@ ${GUEST_UI_LOOK_CSS}`;
     renderState(state, member);
     S.stateNodes.push({ el: state, member });
     row.append(info, state);
-    return row;
+    if (!isLeadMember && canManageTask(task)) {
+      const more = button2("\u22EF", "tiny", () => toggleWorkerMenu(task, member), t("workerMenu"));
+      more.setAttribute("aria-label", t("workerMenu"));
+      more.disabled = S.workerBusy;
+      row.appendChild(more);
+    }
+    const wrap = document.createElement("div");
+    wrap.className = "member";
+    wrap.appendChild(row);
+    if (S.workerMenuFor === member.sessionId && !isLeadMember) wrap.appendChild(workerMenu(task, member));
+    return wrap;
+  }
+  function resetWorkerMenu() {
+    S.workerMenuFor = "";
+    S.workerMenuTaskId = "";
+    S.workerLabel = "";
+    S.workerProject = "";
+    S.workerDirectory = "";
+    S.workerError = "";
+    S.workerRemoveConfirm = false;
+  }
+  function toggleWorkerMenu(task, member) {
+    if (S.workerBusy) return;
+    if (!canManageTask(task)) {
+      toast(t("workerLeadOnly"), "error");
+      return;
+    }
+    if (S.workerMenuFor === member.sessionId) {
+      resetWorkerMenu();
+      renderDetail();
+      return;
+    }
+    resetWorkerMenu();
+    S.workerMenuFor = member.sessionId;
+    S.workerMenuTaskId = task.id;
+    S.workerLabel = String(member.alias || member.title || "");
+    S.workerProject = String(member.project || "");
+    S.workerDirectory = String(member.directory || "");
+    renderDetail();
+  }
+  function workerMenu(task, member) {
+    const box = document.createElement("div");
+    box.className = "menu worker-menu";
+    const inputRow = (value, placeholder, onInput) => {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "rename";
+      input.placeholder = placeholder;
+      input.title = placeholder;
+      input.value = value;
+      input.disabled = S.workerBusy;
+      input.oninput = () => onInput(input.value);
+      return input;
+    };
+    const renameRow = document.createElement("div");
+    renameRow.className = "worker-row";
+    const renameInput = inputRow(S.workerLabel, t("workerRename"), (value) => {
+      S.workerLabel = value;
+    });
+    const renameSave = button2(
+      S.workerBusy ? t("saving") : t("save"),
+      "primary",
+      () => void submitWorkerUpdate(task, member, { label: S.workerLabel })
+    );
+    renameSave.disabled = S.workerBusy;
+    const renameCancel = button2(t("cancel"), "", () => {
+      if (S.workerBusy) return;
+      resetWorkerMenu();
+      renderDetail();
+    });
+    renameCancel.disabled = S.workerBusy;
+    renameRow.append(renameInput, renameSave, renameCancel);
+    const editRow = document.createElement("div");
+    editRow.className = "worker-row";
+    const projectInput = inputRow(S.workerProject, t("workerEdit") + " \xB7 project", (value) => {
+      S.workerProject = value;
+    });
+    const directoryInput = inputRow(S.workerDirectory, t("workerEdit") + " \xB7 directory", (value) => {
+      S.workerDirectory = value;
+    });
+    const editSave = button2(
+      S.workerBusy ? t("saving") : t("save"),
+      "primary",
+      () => void submitWorkerUpdate(task, member, { project: S.workerProject, directory: S.workerDirectory })
+    );
+    editSave.disabled = S.workerBusy;
+    const editCancel = button2(t("cancel"), "", () => {
+      if (S.workerBusy) return;
+      resetWorkerMenu();
+      renderDetail();
+    });
+    editCancel.disabled = S.workerBusy;
+    editRow.append(projectInput, directoryInput, editSave, editCancel);
+    const removeRow = document.createElement("div");
+    removeRow.className = "worker-row";
+    const remove = button2(
+      S.workerRemoveConfirm ? t("workerRemoveConfirm") : t("workerRemove"),
+      "danger",
+      () => void submitWorkerRemove(task, member)
+    );
+    remove.disabled = S.workerBusy;
+    removeRow.appendChild(remove);
+    if (S.workerRemoveConfirm) {
+      const keep = button2(t("cancel"), "", () => {
+        if (S.workerBusy) return;
+        S.workerRemoveConfirm = false;
+        renderDetail();
+      });
+      keep.disabled = S.workerBusy;
+      removeRow.appendChild(keep);
+    }
+    box.append(renameRow, editRow, removeRow);
+    if (S.workerError) {
+      const err = document.createElement("div");
+      err.className = "orphan";
+      err.textContent = S.workerError;
+      box.appendChild(err);
+    }
+    return box;
+  }
+  async function submitWorkerUpdate(task, member, patch) {
+    if (S.workerBusy) return;
+    if (!canManageTask(task)) {
+      toast(t("workerLeadOnly"), "error");
+      return;
+    }
+    const body = {};
+    if (patch.label !== void 0) {
+      const label = String(patch.label || "").trim();
+      if (!label || label.length > 120) {
+        S.workerError = t("workerLabelInvalid");
+        renderDetail();
+        return;
+      }
+      body.label = label;
+    }
+    if (patch.project !== void 0) {
+      const project = String(patch.project || "").trim();
+      if (project.length > 80) {
+        S.workerError = t("workerProjectInvalid");
+        renderDetail();
+        return;
+      }
+      body.project = project;
+    }
+    if (patch.directory !== void 0) {
+      const directory = String(patch.directory || "").trim();
+      if (directory.length > 500) {
+        S.workerError = t("workerDirInvalid");
+        renderDetail();
+        return;
+      }
+      if (directory && !/^([A-Za-z]:[\\/]|\/)/.test(directory)) {
+        S.workerError = t("workerDirAbsolute");
+        renderDetail();
+        return;
+      }
+      body.directory = directory;
+    }
+    S.workerBusy = true;
+    S.workerError = "";
+    renderDetail();
+    const result = await postWorkerAction("/task-worker-update", {
+      taskId: task.id,
+      session: S.me,
+      expectRev: task.rev,
+      workerId: member.sessionId,
+      patch: body
+    });
+    S.workerBusy = false;
+    if (result.code) {
+      if (result.code === "rev-conflict" || result.code === "record-not-found" || result.code === "worker-not-found") {
+        await loadBoard(false);
+      }
+      S.workerError = result.code + (result.detail ? " \xB7 " + result.detail : "");
+      toast(S.workerError, "error");
+      renderDetail();
+      return;
+    }
+    resetWorkerMenu();
+    toast(t("workerSaved"), "success");
+    await loadBoard(false);
+  }
+  async function submitWorkerRemove(task, member) {
+    if (S.workerBusy) return;
+    if (!canManageTask(task)) {
+      toast(t("workerLeadOnly"), "error");
+      return;
+    }
+    if (!S.workerRemoveConfirm) {
+      S.workerRemoveConfirm = true;
+      S.workerError = "";
+      renderDetail();
+      return;
+    }
+    S.workerBusy = true;
+    S.workerError = "";
+    renderDetail();
+    const result = await postWorkerAction("/task-worker-remove", {
+      taskId: task.id,
+      session: S.me,
+      expectRev: task.rev,
+      workerId: member.sessionId
+    });
+    S.workerBusy = false;
+    if (result.code) {
+      if (result.code === "rev-conflict" || result.code === "record-not-found" || result.code === "worker-not-found") {
+        await loadBoard(false);
+      }
+      S.workerError = result.code + (result.detail ? " \xB7 " + result.detail : "");
+      toast(S.workerError, "error");
+      renderDetail();
+      return;
+    }
+    resetWorkerMenu();
+    toast(t("workerRemoved"), "success");
+    await loadBoard(false);
+  }
+  async function postWorkerAction(path, payload) {
+    let res = null;
+    let data = null;
+    let code = "";
+    let detail = "";
+    try {
+      res = await host.serviceRequest({ method: "POST", path, body: JSON.stringify(payload) });
+      const text = typeof res?.body === "string" ? res.body : "";
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+        const err = data && data.error;
+        code = typeof err === "string" ? err : err && (err.code || err.error) || "ERR";
+        detail = data && data.detail ? String(data.detail) : "";
+      }
+    } catch (error) {
+      code = String(error && error.code || error && error.message || "ERR");
+    }
+    return { code, detail };
   }
   function groupMembers(members) {
     const groups = /* @__PURE__ */ new Map();
@@ -3189,16 +3465,40 @@ ${GUEST_UI_LOOK_CSS}`;
     row.append(toggle, add);
     return row;
   }
-  function infoBlock(label, text) {
+  function infoBlock(label, text, key, task = currentTask()) {
+    const openKey = task && key ? task.id + "\0" + key : "";
+    const open = Boolean(openKey) && S.infoOpen.has(openKey);
     const box = document.createElement("div");
-    box.className = "ledger";
-    const head = document.createElement("div");
-    head.className = "dirs-label";
-    head.textContent = label;
-    const body = document.createElement("div");
-    body.className = "info-body";
-    body.textContent = text;
-    box.append(head, body);
+    box.className = "ledger collapsible" + (open ? " open" : "");
+    const head = document.createElement("button");
+    head.type = "button";
+    head.className = "ledger-head";
+    head.setAttribute("aria-expanded", open ? "true" : "false");
+    const caret = document.createElement("span");
+    caret.className = "ledger-caret";
+    caret.textContent = open ? "\u25BE" : "\u25B8";
+    const title = document.createElement("span");
+    title.className = "dirs-label";
+    title.textContent = label;
+    const summaryText = String(text || "").split(/\r?\n/).map((line) => line.trim()).find(Boolean) || "";
+    const summary = document.createElement("span");
+    summary.className = "ledger-summary";
+    summary.textContent = summaryText.length > 40 ? summaryText.slice(0, 40).trimEnd() + "\u2026" : summaryText;
+    summary.title = summaryText;
+    head.append(caret, title, summary);
+    head.onclick = () => {
+      if (!openKey) return;
+      if (S.infoOpen.has(openKey)) S.infoOpen.delete(openKey);
+      else S.infoOpen.add(openKey);
+      renderDetail();
+    };
+    box.appendChild(head);
+    if (open) {
+      const body = document.createElement("div");
+      body.className = "info-body";
+      body.textContent = text;
+      box.appendChild(body);
+    }
     return box;
   }
   function isLeadOf(task) {
@@ -3870,6 +4170,7 @@ ${GUEST_UI_LOOK_CSS}`;
       S.linksDraft = [];
       S.linksError = "";
     }
+    if (S.workerMenuFor && S.workerMenuTaskId !== task.id) resetWorkerMenu();
     const head = document.createElement("div");
     head.className = "head";
     const name = document.createElement("span");
@@ -3939,9 +4240,9 @@ ${GUEST_UI_LOOK_CSS}`;
       line.textContent = task.statusLine;
       box.appendChild(line);
     }
-    if (task.goal) box.appendChild(infoBlock(t("goal"), task.goal));
-    if (task.acceptance) box.appendChild(infoBlock(t("acceptance"), task.acceptance));
-    if (task.constraints.length) box.appendChild(infoBlock(t("constraints"), task.constraints.map((c) => "\xB7 " + c).join("\n")));
+    if (task.goal) box.appendChild(infoBlock(t("goal"), task.goal, "goal", task));
+    if (task.acceptance) box.appendChild(infoBlock(t("acceptance"), task.acceptance, "acceptance", task));
+    if (task.constraints.length) box.appendChild(infoBlock(t("constraints"), task.constraints.map((c) => "\xB7 " + c).join("\n"), "constraints", task));
     const members = task.members || [];
     if (!members.length) {
       const warn = document.createElement("div");
@@ -4049,6 +4350,13 @@ ${GUEST_UI_LOOK_CSS}`;
     S.linksEditFor = "";
     S.linksDraft = [];
     S.linksError = "";
+    S.workerMenuFor = "";
+    S.workerMenuTaskId = "";
+    S.workerLabel = "";
+    S.workerProject = "";
+    S.workerDirectory = "";
+    S.workerError = "";
+    S.workerRemoveConfirm = false;
     S.dragTaskId = null;
     S.dragId = null;
     S.dragGroupKey = null;

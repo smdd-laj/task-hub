@@ -55,6 +55,11 @@
   .group-add { flex: 0 0 auto; padding: 1px 6px; }
   .group-add:disabled { opacity: .45; cursor: not-allowed; }
   .new-session { padding-inline-start: 8px; }
+  /* 成员行「⋯」菜单：行是网格单元，菜单作为同一格内的第二行展开，不挤别的成员。 */
+  .member { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .worker-menu { padding-inline-start: 8px; }
+  .worker-row { display: flex; align-items: center; gap: 4px; flex-basis: 100%; flex-wrap: wrap; }
+  .worker-row .rename { min-width: 6rem; }
   .btn.tiny { padding: 1px 6px; font-size: 11px; margin-inline-start: 4px; }
   .item .btn.tiny { padding: 3px 9px; font-size: 12px; }
   .field { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--hint); }
@@ -182,6 +187,18 @@
   /* 账本行：单独一条抬高面的条，和上面那排文件芯片区分开，不再重复列同一批文件。 */
   .ledger { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; margin: 2px 0 6px; }
   .ledger .dirs-label { color: var(--surface-fg); font-weight: 600; }
+  /* 目标/验收/约束：默认收起，标题即按钮；右侧一行摘要替代整段长文。 */
+  .ledger.collapsible { padding: 4px 6px; }
+  .ledger-head {
+    width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 6px;
+    padding: 2px; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer;
+  }
+  .ledger-head:hover .dirs-label { color: var(--accent); }
+  .ledger-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 6px; }
+  .ledger-caret { flex: 0 0 auto; color: var(--hint); font-size: 11px; width: 10px; }
+  .ledger-summary { flex: 1; min-width: 0; font-size: 12px; color: var(--hint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ledger.collapsible .info-body { padding: 4px 2px 2px 16px; }
+  .ledger.collapsible .dirs-label { flex: 0 0 auto; }
   .ledger .file { background: transparent; border: 1px solid var(--line); }
   .file.click { cursor: pointer; }
   .file.click:hover { color: var(--accent); }

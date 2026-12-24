@@ -61,6 +61,18 @@ const DICT = {
     operatorEntry: "Board operator",
     operatorEntryTitle: "Open the board operator session",
     dragWorker: "Drag to reorder within the group",
+    workerMenu: "Edit member",
+    workerRename: "Display name",
+    workerEdit: "Project / folder",
+    workerRemove: "Remove from task",
+    workerRemoveConfirm: "Confirm remove",
+    workerRemoved: "Removed from task (session kept)",
+    workerSaved: "Member updated",
+    workerLabelInvalid: "Display name must be 1..120 chars",
+    workerProjectInvalid: "Project must be at most 80 chars",
+    workerDirInvalid: "Folder must be at most 500 chars",
+    workerDirAbsolute: "Folder must be an absolute path",
+    workerLeadOnly: "Only the lead session or board operator can edit members",
     tabDetail: "Details", tabGraph: "Exec graph",
     graphOnlyRunning: "Running only", graphShowHistory: "Show history sessions",
     graphCount: (running, waiting) => `${running} running \u00b7 ${waiting} waiting`,
@@ -112,6 +124,18 @@ const DICT = {
     operatorEntry: "看板管家",
     operatorEntryTitle: "打开看板管家会话",
     dragWorker: "拖动调整组内顺序",
+    workerMenu: "编辑成员",
+    workerRename: "显示名",
+    workerEdit: "项目 / 目录",
+    workerRemove: "移出任务",
+    workerRemoveConfirm: "确认移出",
+    workerRemoved: "已移出任务（会话保留）",
+    workerSaved: "成员已更新",
+    workerLabelInvalid: "显示名需 1..120 字",
+    workerProjectInvalid: "项目最多 80 字",
+    workerDirInvalid: "目录最多 500 字",
+    workerDirAbsolute: "目录须为绝对路径（盘符或 / 开头）",
+    workerLeadOnly: "仅负责人或看板管家可改成员",
     tabDetail: "详情", tabGraph: "执行图",
     graphOnlyRunning: "仅执行中", graphShowHistory: "显示历史会话",
     graphCount: (running, waiting) => `${running} 执行中 \u00b7 ${waiting} 等待`,
@@ -134,10 +158,13 @@ const S = {
   expanded: new Set(),
   errors: [], loadError: "", loading: false,
   boardAt: 0, reloadTimer: 0, fallbackTimer: 0, ticker: 0,
+  infoOpen: new Set(),
   newFor: "", newTitle: "", newLabel: "", newAgent: "分档开发主代理",
   newBusy: false, newError: "", newCreated: null,
   linksEditFor: "", linksDraft: [], linksBusy: false, linksError: "",
   statusBusy: false,
+  workerMenuFor: "", workerMenuTaskId: "", workerLabel: "", workerProject: "", workerDirectory: "",
+  workerError: "", workerRemoveConfirm: false, workerBusy: false,
   dragTaskId: null, dragId: null, dragGroupKey: null,
   detailTab: "detail",
   graph: { taskId: "", loading: false, error: "", at: 0, data: null },
@@ -227,6 +254,11 @@ async function loadBoard(refresh) {
     const tasks = records.map(taskOfRecord)
     S.ids = tasks.map((task) => task.id)
     S.tasks = new Map(tasks.map((task) => [task.id, task]))
+    // 折叠小节的展开状态按任务记：已不存在的任务（删除/改名）留下的键清掉，避免旧任务 id 长占内存。
+    for (const key of [...S.infoOpen]) {
+      const taskId = key.split("\u0000")[0]
+      if (!S.tasks.has(taskId)) S.infoOpen.delete(key)
+    }
     S.errors = Array.isArray(data.errors) ? data.errors : []
     S.boardAt = Number(data.generatedAt) || Date.now()
     const runtime = data.runtime && typeof data.runtime === "object" ? data.runtime : {}
@@ -931,7 +963,263 @@ function memberRow(task, member, groupKey) {
   S.stateNodes.push({ el: state, member })
 
   row.append(info, state)
-  return row
+  // 成员行「⋯」：非负责人成员且负责人/看板管家可管理时给重命名/编辑/移出入口（负责人是任务锚点，只能由任务状态/记录改，不能移出）。
+  if (!isLeadMember && canManageTask(task)) {
+    const more = button("\u22ef", "tiny", () => toggleWorkerMenu(task, member), t("workerMenu"))
+    more.setAttribute("aria-label", t("workerMenu"))
+    more.disabled = S.workerBusy
+    row.appendChild(more)
+  }
+  const wrap = document.createElement("div")
+  wrap.className = "member"
+  wrap.appendChild(row)
+  if (S.workerMenuFor === member.sessionId && !isLeadMember) wrap.appendChild(workerMenu(task, member))
+  return wrap
+}
+
+/* ---------------- member menu（重命名/编辑/移出，POST /task-worker-update、/task-worker-remove） ---------------- */
+
+function resetWorkerMenu() {
+  S.workerMenuFor = ""
+  S.workerMenuTaskId = ""
+  S.workerLabel = ""
+  S.workerProject = ""
+  S.workerDirectory = ""
+  S.workerError = ""
+  S.workerRemoveConfirm = false
+}
+
+function toggleWorkerMenu(task, member) {
+  if (S.workerBusy) return
+  if (!canManageTask(task)) {
+    toast(t("workerLeadOnly"), "error")
+    return
+  }
+  // 同一时刻只开一个成员菜单；再点同一个则关闭。
+  if (S.workerMenuFor === member.sessionId) {
+    resetWorkerMenu()
+    renderDetail()
+    return
+  }
+  resetWorkerMenu()
+  S.workerMenuFor = member.sessionId
+  S.workerMenuTaskId = task.id
+  S.workerLabel = String(member.alias || member.title || "")
+  S.workerProject = String(member.project || "")
+  S.workerDirectory = String(member.directory || "")
+  renderDetail()
+}
+
+function workerMenu(task, member) {
+  const box = document.createElement("div")
+  box.className = "menu worker-menu"
+
+  const inputRow = (value, placeholder, onInput) => {
+    const input = document.createElement("input")
+    input.type = "text"
+    input.className = "rename"
+    input.placeholder = placeholder
+    input.title = placeholder
+    input.value = value
+    input.disabled = S.workerBusy
+    input.oninput = () => onInput(input.value)
+    return input
+  }
+
+  // 重命名显示名（空串没有意义：清空显示名会让成员行退化成会话 id 尾号）。
+  const renameRow = document.createElement("div")
+  renameRow.className = "worker-row"
+  const renameInput = inputRow(S.workerLabel, t("workerRename"), (value) => {
+    S.workerLabel = value
+  })
+  const renameSave = button(S.workerBusy ? t("saving") : t("save"), "primary", () =>
+    void submitWorkerUpdate(task, member, { label: S.workerLabel })
+  )
+  renameSave.disabled = S.workerBusy
+  const renameCancel = button(t("cancel"), "", () => {
+    if (S.workerBusy) return
+    resetWorkerMenu()
+    renderDetail()
+  })
+  renameCancel.disabled = S.workerBusy
+  renameRow.append(renameInput, renameSave, renameCancel)
+
+  // 编辑项目与目录：两个都可清空（目录不做路径存在性检查，绝对路径约束由服务端 validateRecord 兜底）。
+  const editRow = document.createElement("div")
+  editRow.className = "worker-row"
+  const projectInput = inputRow(S.workerProject, t("workerEdit") + " \u00b7 project", (value) => {
+    S.workerProject = value
+  })
+  const directoryInput = inputRow(S.workerDirectory, t("workerEdit") + " \u00b7 directory", (value) => {
+    S.workerDirectory = value
+  })
+  const editSave = button(S.workerBusy ? t("saving") : t("save"), "primary", () =>
+    void submitWorkerUpdate(task, member, { project: S.workerProject, directory: S.workerDirectory })
+  )
+  editSave.disabled = S.workerBusy
+  const editCancel = button(t("cancel"), "", () => {
+    if (S.workerBusy) return
+    resetWorkerMenu()
+    renderDetail()
+  })
+  editCancel.disabled = S.workerBusy
+  editRow.append(projectInput, directoryInput, editSave, editCancel)
+
+  // 移出任务：两步确认，只摘掉薄记录登记，不删宿主会话。
+  const removeRow = document.createElement("div")
+  removeRow.className = "worker-row"
+  const remove = button(S.workerRemoveConfirm ? t("workerRemoveConfirm") : t("workerRemove"), "danger", () =>
+    void submitWorkerRemove(task, member)
+  )
+  remove.disabled = S.workerBusy
+  removeRow.appendChild(remove)
+  if (S.workerRemoveConfirm) {
+    const keep = button(t("cancel"), "", () => {
+      if (S.workerBusy) return
+      S.workerRemoveConfirm = false
+      renderDetail()
+    })
+    keep.disabled = S.workerBusy
+    removeRow.appendChild(keep)
+  }
+
+  box.append(renameRow, editRow, removeRow)
+  if (S.workerError) {
+    const err = document.createElement("div")
+    err.className = "orphan"
+    err.textContent = S.workerError
+    box.appendChild(err)
+  }
+  return box
+}
+
+async function submitWorkerUpdate(task, member, patch) {
+  if (S.workerBusy) return
+  if (!canManageTask(task)) {
+    toast(t("workerLeadOnly"), "error")
+    return
+  }
+  const body = {}
+  if (patch.label !== undefined) {
+    const label = String(patch.label || "").trim()
+    if (!label || label.length > 120) {
+      S.workerError = t("workerLabelInvalid")
+      renderDetail()
+      return
+    }
+    body.label = label
+  }
+  if (patch.project !== undefined) {
+    const project = String(patch.project || "").trim()
+    if (project.length > 80) {
+      S.workerError = t("workerProjectInvalid")
+      renderDetail()
+      return
+    }
+    body.project = project
+  }
+  if (patch.directory !== undefined) {
+    const directory = String(patch.directory || "").trim()
+    if (directory.length > 500) {
+      S.workerError = t("workerDirInvalid")
+      renderDetail()
+      return
+    }
+    // 空串表示清空；非空必须是绝对路径（与服务端 / 记录 schema 同判据，不做存在性检查）。
+    if (directory && !/^([A-Za-z]:[\\/]|\/)/.test(directory)) {
+      S.workerError = t("workerDirAbsolute")
+      renderDetail()
+      return
+    }
+    body.directory = directory
+  }
+  S.workerBusy = true
+  S.workerError = ""
+  renderDetail()
+
+  const result = await postWorkerAction("/task-worker-update", {
+    taskId: task.id,
+    session: S.me,
+    expectRev: task.rev,
+    workerId: member.sessionId,
+    patch: body
+  })
+  S.workerBusy = false
+  if (result.code) {
+    // 记录已被别人改过/成员已不存在：先刷新 /board 让 rev 与成员列表回到真值，再提示；保留输入。
+    if (result.code === "rev-conflict" || result.code === "record-not-found" || result.code === "worker-not-found") {
+      await loadBoard(false)
+    }
+    S.workerError = result.code + (result.detail ? " \u00b7 " + result.detail : "")
+    toast(S.workerError, "error")
+    renderDetail()
+    return
+  }
+  resetWorkerMenu()
+  toast(t("workerSaved"), "success")
+  await loadBoard(false)
+}
+
+async function submitWorkerRemove(task, member) {
+  if (S.workerBusy) return
+  if (!canManageTask(task)) {
+    toast(t("workerLeadOnly"), "error")
+    return
+  }
+  if (!S.workerRemoveConfirm) {
+    S.workerRemoveConfirm = true
+    S.workerError = ""
+    renderDetail()
+    return
+  }
+  S.workerBusy = true
+  S.workerError = ""
+  renderDetail()
+
+  const result = await postWorkerAction("/task-worker-remove", {
+    taskId: task.id,
+    session: S.me,
+    expectRev: task.rev,
+    workerId: member.sessionId
+  })
+  S.workerBusy = false
+  if (result.code) {
+    if (result.code === "rev-conflict" || result.code === "record-not-found" || result.code === "worker-not-found") {
+      await loadBoard(false)
+    }
+    S.workerError = result.code + (result.detail ? " \u00b7 " + result.detail : "")
+    toast(S.workerError, "error")
+    renderDetail()
+    return
+  }
+  resetWorkerMenu()
+  toast(t("workerRemoved"), "success")
+  await loadBoard(false)
+}
+
+/** 两个成员写入口共用：POST 服务、解析 {ok,error,detail}，网络异常折算成 code。 */
+async function postWorkerAction(path, payload) {
+  let res = null
+  let data = null
+  let code = ""
+  let detail = ""
+  try {
+    res = await host.serviceRequest({ method: "POST", path, body: JSON.stringify(payload) })
+    const text = typeof res?.body === "string" ? res.body : ""
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+      const err = data && data.error
+      code = typeof err === "string" ? err : (err && (err.code || err.error)) || "ERR"
+      detail = data && data.detail ? String(data.detail) : ""
+    }
+  } catch (error) {
+    code = String((error && error.code) || (error && error.message) || "ERR")
+  }
+  return { code, detail }
 }
 
 function groupMembers(members) {
@@ -1246,16 +1534,48 @@ function groupHeader(task, key, list, hasCoord) {
   return row
 }
 
-function infoBlock(label, text) {
+/**
+ * 详情区「目标 / 验收 / 约束」小节：默认收起，标题行右侧给首行摘要（超 ~40 字截断），点击标题行展开。
+ * 展开状态按任务记在 S.infoOpen（`task.id + "\u0000" + key`），切任务/切会话不清；statusLine 不受影响仍常显。
+ */
+function infoBlock(label, text, key, task = currentTask()) {
+  const openKey = task && key ? task.id + "\u0000" + key : ""
+  const open = Boolean(openKey) && S.infoOpen.has(openKey)
   const box = document.createElement("div")
-  box.className = "ledger"
-  const head = document.createElement("div")
-  head.className = "dirs-label"
-  head.textContent = label
-  const body = document.createElement("div")
-  body.className = "info-body"
-  body.textContent = text
-  box.append(head, body)
+  box.className = "ledger collapsible" + (open ? " open" : "")
+  const head = document.createElement("button")
+  head.type = "button"
+  head.className = "ledger-head"
+  head.setAttribute("aria-expanded", open ? "true" : "false")
+  const caret = document.createElement("span")
+  caret.className = "ledger-caret"
+  caret.textContent = open ? "\u25be" : "\u25b8"
+  const title = document.createElement("span")
+  title.className = "dirs-label"
+  title.textContent = label
+  const summaryText = String(text || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean) || ""
+  const summary = document.createElement("span")
+  summary.className = "ledger-summary"
+  summary.textContent = summaryText.length > 40 ? summaryText.slice(0, 40).trimEnd() + "\u2026" : summaryText
+  summary.title = summaryText
+  head.append(caret, title, summary)
+  head.onclick = () => {
+    if (!openKey) return
+    if (S.infoOpen.has(openKey)) S.infoOpen.delete(openKey)
+    else S.infoOpen.add(openKey)
+    renderDetail()
+  }
+  box.appendChild(head)
+  // 默认收起不渲染正文（约束可能是多行长文），展开才挂 .info-body。
+  if (open) {
+    const body = document.createElement("div")
+    body.className = "info-body"
+    body.textContent = text
+    box.appendChild(body)
+  }
   return box
 }
 
@@ -1996,6 +2316,8 @@ function renderDetail() {
     S.linksDraft = []
     S.linksError = ""
   }
+  // 成员菜单同理只对打开它的那条成员行生效：切到别的任务时收起（不动 workerBusy 进行中状态）。
+  if (S.workerMenuFor && S.workerMenuTaskId !== task.id) resetWorkerMenu()
 
   const head = document.createElement("div")
   head.className = "head"
@@ -2072,9 +2394,9 @@ function renderDetail() {
     box.appendChild(line)
   }
 
-  if (task.goal) box.appendChild(infoBlock(t("goal"), task.goal))
-  if (task.acceptance) box.appendChild(infoBlock(t("acceptance"), task.acceptance))
-  if (task.constraints.length) box.appendChild(infoBlock(t("constraints"), task.constraints.map((c) => "\u00b7 " + c).join("\n")))
+  if (task.goal) box.appendChild(infoBlock(t("goal"), task.goal, "goal", task))
+  if (task.acceptance) box.appendChild(infoBlock(t("acceptance"), task.acceptance, "acceptance", task))
+  if (task.constraints.length) box.appendChild(infoBlock(t("constraints"), task.constraints.map((c) => "\u00b7 " + c).join("\n"), "constraints", task))
 
   const members = task.members || []
   if (!members.length) {
@@ -2191,6 +2513,13 @@ function syncCurrentSession(session) {
   S.linksEditFor = ""
   S.linksDraft = []
   S.linksError = ""
+  S.workerMenuFor = ""
+  S.workerMenuTaskId = ""
+  S.workerLabel = ""
+  S.workerProject = ""
+  S.workerDirectory = ""
+  S.workerError = ""
+  S.workerRemoveConfirm = false
   S.dragTaskId = null
   S.dragId = null
   S.dragGroupKey = null
