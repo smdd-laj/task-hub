@@ -182,7 +182,9 @@ development pipeline agents.
   privileged commands: **only the user runs them manually; agents must not
   self-register**. Whitelisted sessions can do lead-level board writes on any
   task (`record-set` / `worker-add` / panel `/task-worker` / `/task-links`,
-  still with `expectRev`/atomic write/backup, `leadSessionId` immutable);
+  still with `expectRev`/atomic write/backup, `leadSessionId` immutable), but
+  `status` = `done`/`dropped` changes only on the user's explicit request and
+  reconciliation checks status without changing it;
   `/board` exposes `runtime.operators` so the panel enables the buttons, and the
   panel header has a fixed board-operator entry (first session in
   `runtime.operators`, click to jump; hidden when no operator is configured). The
@@ -280,7 +282,9 @@ CLI on `PATH`; that is the only external command it runs.
 - No web dashboard or HTML generation (unless the user explicitly asks), and
   the old 11239 site is frozen read-only — not maintained or verified.
 - No background patrol, four-bucket patrol files, or legacy document
-  generation. The lead closes rounds on demand with `record-set`.
+  generation. The lead closes rounds on demand with `record-set`, and only the
+  user decides `status` = `done`/`dropped` (an agent that finishes the work
+  updates `statusLine` and asks whether to mark it done).
 - No persistence for manual drag ordering in the panel.
 - No automatic session discovery; sessions come from the thin record.
 

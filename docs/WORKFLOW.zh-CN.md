@@ -14,8 +14,8 @@
 
 | 角色 | 谁 | 只做什么 |
 |---|---|---|
-| **负责人（lead）** | 记录 `leadSessionId` 指向的会话：独立协调会话（`信箱调度`）或编排会话（如 `分档开发主代理`）兼任；新建任务可 `task-create --lead-session <已有 ses>` 复用，`leadSessionId` 事后不可改 | 读薄记录、查状态、派单、用 `record-set` 收口；不直接改业务代码（读代码/查库按该会话角色人设） |
-| **看板管家（operator）** | `~/.task-hub/operators.json` 白名单里的会话（`operator-list/add/remove` 仅用户手动执行，agent 不得自行登记） | 统一看板入口/接单建任务（`task-create`）、只读查所有任务；以 operator 权限维护任意任务 `links`/`workers`/`status` 等看板元数据（`record-set`/`worker-add`/面板，仍带 `expectRev`/原子写/备份）；不读不改业务代码、不设计方案/评审、不代替负责人报进展 |
+| **负责人（lead）** | 记录 `leadSessionId` 指向的会话：独立协调会话（`信箱调度`）或编排会话（如 `分档开发主代理`）兼任；新建任务可 `task-create --lead-session <已有 ses>` 复用，`leadSessionId` 事后不可改 | 读薄记录、查状态、派单、用 `record-set` 收口（`status` 的 `done`/`dropped` 仅用户拍板）；不直接改业务代码（读代码/查库按该会话角色人设） |
+| **看板管家（operator）** | `~/.task-hub/operators.json` 白名单里的会话（`operator-list/add/remove` 仅用户手动执行，agent 不得自行登记） | 统一看板入口/接单建任务（`task-create`）、只读查所有任务；以 operator 权限维护任意任务 `links`/`workers`/`statusLine` 等看板元数据（`record-set`/`worker-add`/面板，仍带 `expectRev`/原子写/备份；`status` 的 `done`/`dropped` 仅用户明确要求时可改，对账只核对不改状态）；不读不改业务代码、不设计方案/评审、不代替负责人报进展 |
 | **worker（成员）** | `workers[]` 里的会话（`worker-add` 新建时不写 `role`；旧记录的 `role: main/helper` 仅兼容保留） | 推进任务或按派单范围协作；派单正文第一行可用 `【主线】`/`【辅助】` 标注用途 |
 
 子代理分工：
@@ -54,10 +54,10 @@
    - 派执行 worker 必须写 `【回话】coordinator=<ses_id>` 与强制补发句；`returnResult: true` 只覆盖首回合。
    - 跨回合（2026-12-22 实测）：worker 首回合先回 `[INTERIM] 等子代理：…`；子代理返回后父主会话被宿主唤醒，必须用跨会话工具（`tools.openchamber` action `session.send`，parameters `{sessionId:"<coordinator ses_id>", prompt:"[FINAL] …"}`）补发一次 `[FINAL]` 回 coordinator；不依赖 `returnResult`；只补发一次；无该工具首回合写 `NO_CROSS_SESSION_TOOL`。
    - 子代理只回报父会话，禁止直发协调（指令写「只回报父会话，不要跨会话发消息」）。
-   - 协调收到 `[INTERIM]` 按在跑记、不结案；超时无 `[FINAL]` 用 `session.status` + `session.messages` 查；收到 `[FINAL]` 核验证据后才 `record-set` 收口；`NO_CROSS_SESSION_TOOL` 走查 `session.messages` 取回。
+   - 协调收到 `[INTERIM]` 按在跑记、不结案；超时无 `[FINAL]` 用 `session.status` + `session.messages` 查；收到 `[FINAL]` 核验证据后才 `record-set` 收口（`statusLine`；`status` 的 `done`/`dropped` 只由用户拍板）；`NO_CROSS_SESSION_TOOL` 走查 `session.messages` 取回。
    - 回执固定四行：回执 / 证据 / 卡点 / 下一步；成员不自己向用户弹问题，选项写进回执卡点由负责人统一问。
-6. **维护薄记录**：有变化才写，`taskhub record-set --task <id> --session <ses_lead> --expect-rev <rev> --line "..." [--status ...] [--workers-json ...] [--links-json ...]`；先用 `record-show` 取 `rev`；非 lead 会被拒（`not-lead`）；失败原样回报。负责人也可在面板详情头部四态按钮直接切 `status`（`POST /task-status`，阻塞/已完成/已废弃/进行中），`record-set --status` 仍可用；任务列表拖动（`POST /task-order`）、成员行 `⋮⋮` 手柄拖动（`POST /task-workers-order`，仅同组）以及成员行「⋯」菜单的重命名/编辑项目与目录（`POST /task-worker-update`，只改该成员的 `label`/`project`/`directory`）和移出任务（`POST /task-worker-remove`，只摘登记不删会话）由负责人或看板管家操作。链接按 `magpie-rules/opencode/task-collab.md` 第十节「任务链接（links）规范」：只放本任务直接相关外部入口（成员 MR/DMS、云效需求/任务、飞书话题/文档等），label 用 `<类型> <编号>（<用途>·<状态>）` 并随进展更新状态，撤回/驳回/完成后不再需要的移除；负责人可在面板链接区「管理链接」（`POST /task-links`）增改删。
-7. **收口**：有出处的结论写进 `statusLine`/`status`/`workers`/`links`；成品放可选 `deliverables/`；不再写 `HEAD.md`/`SUMMARY.md`/`RUNBOOK.md`/`DECISIONS.md`/`progress`/`patrol.json`/`state/dispatch`，不跑 `board-gen`。
+6. **维护薄记录**：有变化才写，`taskhub record-set --task <id> --session <ses_lead> --expect-rev <rev> --line "..." [--status ...] [--workers-json ...] [--links-json ...]`；先用 `record-show` 取 `rev`；非 lead 会被拒（`not-lead`）；失败原样回报。负责人也可在面板详情头部四态按钮切 `status`（`POST /task-status`，阻塞/已完成/已废弃/进行中），`record-set --status` 仍可用，但 **`done`/`dropped`（已完成/已废弃）只由用户拍板**；任务列表拖动（`POST /task-order`）、成员行 `⋮⋮` 手柄拖动（`POST /task-workers-order`，仅同组）以及成员行「⋯」菜单的重命名/编辑项目与目录（`POST /task-worker-update`，只改该成员的 `label`/`project`/`directory`）和移出任务（`POST /task-worker-remove`，只摘登记不删会话）由负责人或看板管家操作。链接按 `magpie-rules/opencode/task-collab.md` 第十节「任务链接（links）规范」：只放本任务直接相关外部入口（成员 MR/DMS、云效需求/任务、飞书话题/文档等），label 用 `<类型> <编号>（<用途>·<状态>）` 并随进展更新状态，撤回/驳回/完成后不再需要的移除；负责人可在面板链接区「管理链接」（`POST /task-links`）增改删。
+7. **收口**：有出处的结论写进 `statusLine`/`status`/`workers`/`links`；**`status` 的 `done`/`dropped` 仅用户拍板**——agent 自认为完成也只写 `statusLine`（如「已完成 X，等用户确认收口」），并用提问工具（`lead.digest` 卡片或 `question`）问用户是否标记完成、提示也可直接在面板点状态按钮，不得因「测试全绿 / 都做完 / 已推送」自行置位；`blocked` 属工作状态可照实写。成品放可选 `deliverables/`；不再写 `HEAD.md`/`SUMMARY.md`/`RUNBOOK.md`/`DECISIONS.md`/`progress`/`patrol.json`/`state/dispatch`，不跑 `board-gen`。
 
 ## 五、停点
 

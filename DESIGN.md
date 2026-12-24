@@ -74,7 +74,7 @@
 - 子代理完成后父主会话会自动收到 `background-result` 并进入新回合，但该回合 `FINAL` **不会**自动送到协调会话（P7 复现静默丢失）。
 - 派单方派执行 worker 时须写 `【回话】coordinator=<ses_id>` 并写死补发要求：若本回合先结束（已回 `[INTERIM]`），子代理返回后必须用跨会话工具（`tools.openchamber` action `session.send`，parameters `{sessionId:"<coordinator ses_id>", prompt:"[FINAL] …"}`）补发一次最终回执回 coordinator；不能依赖 `returnResult`；只补发一次，不重复首轮内容；会话没有该工具则首回合写 `NO_CROSS_SESSION_TOOL`。
 - 子代理只回报父会话，禁止直发协调；给子代理的指令写明「只回报父会话，不要跨会话发消息」。
-- 协调接收侧：收 `[INTERIM]` 按在跑记录、不结案；超时无 `[FINAL]` 用 `session.status` + `session.messages` 查实际结果；收 `[FINAL]` 核验证据后才 `taskhub record-set` 更新并收口；`NO_CROSS_SESSION_TOOL` 走查 `session.messages` 取回。
+- 协调接收侧：收 `[INTERIM]` 按在跑记录、不结案；超时无 `[FINAL]` 用 `session.status` + `session.messages` 查实际结果；收 `[FINAL]` 核验证据后才 `taskhub record-set` 更新并收口（`statusLine`；`status` 的 `done`/`dropped` 仅用户拍板）；`NO_CROSS_SESSION_TOOL` 走查 `session.messages` 取回。
 
 ## 6. 旧介质清理与冻结
 

@@ -134,9 +134,9 @@ taskhub doctor
 收口 task-xxxxxx
 ```
 
-它会用 `taskhub record-show` 读薄记录，结合成员会话状态/消息与本轮回执，按需归类（在跑 / 可推进 / 等你定 / 已完成），只对可推进/未开工的派单或催办，有出处的结论用 `taskhub record-set` 写进薄记录（`statusLine`/`status`/`workers`/`links`）。它不再读 `HEAD.md`/`SUMMARY.md`/`progress`，也不写 `patrol.json`/`state/dispatch`、不跑 `board-gen`；旧文件原地冻结只读。
+它会用 `taskhub record-show` 读薄记录，结合成员会话状态/消息与本轮回执，按需归类（在跑 / 可推进 / 等你定 / 已完成），只对可推进/未开工的派单或催办，有出处的结论用 `taskhub record-set` 写进薄记录（`statusLine`/`status`/`workers`/`links`）。**`status` 的 `done`/`dropped` 只由你拍板**：它做完只会把现状写进 `statusLine`，并用提问卡问你是否标记完成；要标记就在面板点状态按钮，或直接说「完成 / 收口」（→ `done`）/「关掉 / 废弃」（→ `dropped`）。它不再读 `HEAD.md`/`SUMMARY.md`/`progress`，也不写 `patrol.json`/`state/dispatch`、不跑 `board-gen`；旧文件原地冻结只读。
 
-派单与回投（2026-12-22 协议）：派单写 `【回话】coordinator=<ses>` 与补发句；`returnResult` 只覆盖首回合；worker 首回合先回 `[INTERIM]`，子代理返回后必须用跨会话工具 `session.send` 补发一次 `[FINAL]` 回协调；子代理只回报父会话。协调收 `[FINAL]` 核验证据后再 `record-set` 收口。
+派单与回投（2026-12-22 协议）：派单写 `【回话】coordinator=<ses>` 与补发句；`returnResult` 只覆盖首回合；worker 首回合先回 `[INTERIM]`，子代理返回后必须用跨会话工具 `session.send` 补发一次 `[FINAL]` 回协调；子代理只回报父会话。协调收 `[FINAL]` 核验证据后再 `record-set` 收口（`statusLine`；`done`/`dropped` 仅用户拍板）。
 
 ## 7. 旧数据清理
 

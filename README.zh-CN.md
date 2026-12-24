@@ -85,7 +85,7 @@ taskhub doctor
 - **每件任务一条薄记录**：记录含标题、目标、验收、约束、状态、一句话现状、负责人/成员指针、链接、时间与修订号；没有强制进度文档集。
 - **实时状态**：服务订阅 OpenChamber 事件流，静默超过 30 秒回退 `opencode` CLI 校准；面板通过 `host.onSessions` 收快照，并每 30 秒全量兜底一次。
 - **只读面板 + 七个受控写入口**：面板经 `host.serviceRequest` → `GET /board` 取数；写入只有分组头「+」→ `POST /task-worker`（校验负责人或看板管家 + `expectRev`，建会话并追加不写 role 的 worker，无 prompt/旧名册/旧文档）、详情底部链接区「管理链接」（负责人或看板管家可见/可用）→ `POST /task-links`（同校验，仅替换 `links`；JSON 白名单 `{taskId,session,links,expectRev?}`，body ≤64KB）、详情头部四态状态按钮（进行中/阻塞/已完成/已废弃）→ `POST /task-status`（同校验，仅改 `status`；body `{taskId,session,expectRev,status}`）、任务列表整项拖动排序 → `POST /task-order`（`{session, ids}`，负责人或看板管家，写 `board/order.json`）、成员行 `⋮⋮` 手柄拖动排序 → `POST /task-workers-order`（`{taskId,session,expectRev,workerIds}`，同校验，只重排 `workers[]`，仅同一分组内生效）、成员行「⋯」菜单的重命名显示名 / 编辑项目与目录 → `POST /task-worker-update`（`{taskId,session,expectRev,workerId,patch}`，同校验，`patch` 只允许 `label`（trim 后 1..120）/`project`（≤80）/`directory`（≤500，空串表示清空，非空须绝对路径），未知键/越界/相对目录 400 `invalid-patch`（detail 带字段与规则），成员不存在 404 `worker-not-found`，只改这一个成员）与移出任务 → `POST /task-worker-remove`（`{taskId,session,expectRev,workerId}`，同校验，只从 `workers[]` 摘掉登记，**不删宿主会话、不动 `leadSessionId`**，负责人 400 `cannot-remove-lead`）；旧写端点仍返回 410。
-- **看板管家（operator）**：白名单 `~/.task-hub/operators.json`（`{version:1, operators:[{sessionId,label,addedAt}]}`，上限 20，坏文件不放行）；`taskhub operator-list/operator-add/operator-remove` 为提权命令，**仅用户手动执行，agent 不得自行登记**。白名单会话可对任意任务做负责人级看板写入（`record-set`/`worker-add`/面板 `/task-worker`/`/task-links`/`/task-worker-update`/`/task-worker-remove`，仍带 `expectRev`/原子写/备份，`leadSessionId` 不可改）；`/board` 的 `runtime.operators` 供面板判断按钮可用，面板头部也有看板管家固定入口（取 `runtime.operators` 首个会话，点击跳转；无 operator 时隐藏）。看板管家不读不改业务代码、不设计方案/评审、不代替负责人报进展。
+- **看板管家（operator）**：白名单 `~/.task-hub/operators.json`（`{version:1, operators:[{sessionId,label,addedAt}]}`，上限 20，坏文件不放行）；`taskhub operator-list/operator-add/operator-remove` 为提权命令，**仅用户手动执行，agent 不得自行登记**。白名单会话可对任意任务做负责人级看板写入（`record-set`/`worker-add`/面板 `/task-worker`/`/task-links`/`/task-worker-update`/`/task-worker-remove`，仍带 `expectRev`/原子写/备份，`leadSessionId` 不可改；`status` 的 `done`/`dropped` 仅用户明确要求时可改，对账只核对不改状态）；`/board` 的 `runtime.operators` 供面板判断按钮可用，面板头部也有看板管家固定入口（取 `runtime.operators` 首个会话，点击跳转；无 operator 时隐藏）。看板管家不读不改业务代码、不设计方案/评审、不代替负责人报进展。
 - **任务链接（links）**：最多 20 条 `{label,href}`（label 1..80、href 1..1000 且 `http(s)://` 或单 `/` 站内路径）；只登记本任务直接相关外部入口（成员 MR/DMS、云效需求/任务、飞书话题/文档等，不含凭据/本地路径/纯聊天链接），label 约定 `<类型> <编号或识别>（<用途>·<状态>）`，状态随进展更新；负责人或看板管家经 `record-set --links-json` 或面板管理链接维护，收口对账时核对过期/失效项。
 - **活跃与待回答**：面板「活跃」计入负责人与成员；负责人/成员有待回答的 `lead.digest` 问题卡或等待输入（waiting-question/waiting-permission）时显示「待回答」标签，问题标题来自 service 读取宿主 session metadata 的 `runtime.pending`：主路径是面板每次 `/board` 刷新时 service 按约 1.5s TTL 从宿主 `GET /api/session?limit=500` 拉取（失败静默保留旧值并退避约 6.5s），另有 30 秒兜底刷新（`loadBoard`+`refreshHost`）。
 - **点名字跳会话**：点负责人或成员打开对应聊天；「活跃」「待回答」快捷入口跳到相关会话。
@@ -118,7 +118,7 @@ taskhub doctor
 
 - 面板和服务不跨会话发信；发信仍是会话里明确的一次动作。
 - 不再有 Web 看板或 HTML 页面（除非用户主动要求）；旧 11239 站点冻结只读，不维护、不验收。
-- 不再跑后台巡检/四桶/`patrol.json`，不再生成旧文档；由负责人按用户触发用 `record-set` 收口。
+- 不再跑后台巡检/四桶/`patrol.json`，不再生成旧文档；由负责人按用户触发用 `record-set` 收口，**`status` 的 `done`/`dropped` 只由用户拍板**（agent 完成工作只改 `statusLine`，并用提问卡请用户确认是否标记完成、提示也可直接在面板点状态按钮）。
 - 面板里手动拖拽排序不持久化。
 - 不自动发现新会话；成员来自薄记录。
 
