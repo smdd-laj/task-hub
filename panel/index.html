@@ -71,6 +71,16 @@
   .group-name .tag { margin-inline-start: 6px; }
   .caret { color: var(--hint); font-size: 11px; width: 10px; }
   .group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  /* 详情「项目 → worktree/分支」两级分组：项目标题行可折叠，右侧显示会话数。 */
+  .project-group {
+    width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 6px;
+    padding: 6px 8px; margin: 10px 0 2px; border: 0; border-bottom: 1px solid var(--line);
+    background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer;
+  }
+  .project-group:hover .project-name { color: var(--accent); }
+  .project-caret { color: var(--hint); font-size: 11px; width: 10px; flex: 0 0 auto; }
+  .project-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 700; letter-spacing: .02em; }
+  .project-count { flex: 0 0 auto; color: var(--hint); font-size: 11px; font-variant-numeric: tabular-nums; }
   .row { display: flex; align-items: center; gap: 6px;
     padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px;
     background: transparent; min-width: 0;

@@ -92,6 +92,79 @@ export function buildLiveMap(projectSnapshots, memberIds, tasks) {
   return next
 }
 
+/* ---------------- project / group pure logic（详情「项目 → worktree/分支 → 会话」两级分组） ---------------- */
+
+/** 归一化目录用于比较：`/` 统一成 `\`、去尾分隔符、小写（Windows 路径不区分大小写）。 */
+export function normalizeDir(dir) {
+  return String(dir || "")
+    .trim()
+    .replace(/\//g, "\\")
+    .replace(/\\+$/, "")
+    .toLowerCase()
+}
+
+function lastSegment(path) {
+  return String(path || "").split(/[\\/]/).filter(Boolean).pop() || ""
+}
+
+/** 宿主项目名形如「标题 · task-xxxxxxx」：只剥掉尾部 ` · task-<id>` 后缀（标题本身可能含 `·`）；剥不出就原样显示。 */
+export function projectTitle(label) {
+  const raw = String(label || "").trim()
+  const stripped = raw.replace(/\s*\u00b7\s*task-[A-Za-z0-9-]+\s*$/, "").trim()
+  return stripped || raw
+}
+
+/**
+ * 成员所在目录：宿主对 worktree 常给短名，不能让它盖掉记录里的绝对目录；
+ * 绝对路径优先（live 绝对 → 记录绝对），都没有才回落 live || stored。
+ */
+export function pickMemberDir(liveDir, stored) {
+  const live = String(liveDir || "").trim()
+  const storedDir = String(stored || "").trim()
+  const isAbs = (dir) => /^[A-Za-z]:[\\/]/.test(dir) || dir.startsWith("/")
+  if (isAbs(live)) return live
+  if (isAbs(storedDir)) return storedDir
+  return live || storedDir
+}
+
+/**
+ * 会话目录归属哪个宿主项目：
+ * - 归一化后比较（大小写/分隔符不敏感）；worktree 目录 `<base>--worktrees\<name>` 按 `<base>` 归到它所属的仓库；
+ * - 在 projects（[{path,label}]）里取最长前缀命中，返回 { key, label }（key = 归一化项目目录，供分组与折叠状态）；
+ * - 未命中回落到候选目录本身，label 取其最后一段（保留原大小写）。
+ */
+export function resolveProject(directory, projects) {
+  const raw = String(directory || "")
+    .trim()
+    .replace(/\//g, "\\")
+    .replace(/\\+$/, "")
+  if (!raw) return { key: "", label: "" }
+  const wt = /^(.*)--worktrees\\[^\\]+$/i.exec(raw)
+  const baseRaw = wt ? wt[1] : raw
+  const base = baseRaw.toLowerCase()
+  let best = null
+  for (const project of projects || []) {
+    const path = normalizeDir(project && project.path)
+    if (!path) continue
+    if (base !== path && !base.startsWith(path + "\\")) continue
+    if (!best || path.length > best.path.length) best = { path, label: project && project.label }
+  }
+  if (best) return { key: best.path, label: projectTitle(best.label) || lastSegment(baseRaw) }
+  return { key: base, label: lastSegment(baseRaw) }
+}
+
+/**
+ * 详情分组的键与显示名：
+ * - 有绝对目录用归一化完整路径做 key（不同项目下同名 worktree 目录不再撞键），label 取目录最后一段；
+ * - 空 / 宿主短名无法唯一标识，key 加项目前缀兜底，label 为空时由调用方回落「无目录」。
+ */
+export function groupKeyFor(directory, projectKey) {
+  const raw = String(directory || "").trim()
+  const norm = normalizeDir(raw)
+  if (/^[a-z]:\\/.test(norm) || norm.startsWith("\\")) return { key: norm, label: lastSegment(raw) }
+  return { key: String(projectKey || "") + "\u0000" + lastSegment(raw), label: lastSegment(raw) }
+}
+
 /* ---------------- task-graph pure logic（执行图 tab 共用，无 DOM/SDK 依赖） ---------------- */
 
 export const GRAPH_HISTORY_MS = 24 * 60 * 60 * 1000

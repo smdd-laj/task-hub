@@ -170,7 +170,7 @@ async function setup(t, { operators = true, operatorsRaw = null, records = null,
   return { home, taskHub, boardDir, boardTasks, backupDir, operatorsPath, orderFile: path.join(boardDir, "order.json"), hostHits, port, token, baseUrl, post, get }
 }
 
-test("POST /task-order: lead/operator reorder, /board sorts by order, normalize and auth", async (t) => {
+test("POST /task-order: any session reorders, /board sorts by order, normalize and auth", async (t) => {
   const fx = await setup(t)
 
   // 负责人排序：order 中存在的在前，未列出的按 id 升序追加
@@ -197,25 +197,24 @@ test("POST /task-order: lead/operator reorder, /board sorts by order, normalize 
   assert.equal(ignored.status, 200, ignored.text)
   assert.deepEqual(ignored.json.order, ["task-aaa", "task-bbb", "task-ccc"])
 
-  // 日志：by=lead / by=operator，不打印 token 与白名单 label
+  // 日志：by=<session>（审计会话 id），不打印 token 与白名单 label
   const logFile = path.join(fx.taskHub, "service.log")
   const deadline = Date.now() + 2000
   let logText = ""
   while (Date.now() < deadline) {
     logText = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : ""
-    if (logText.includes("task-order ok by=operator") && logText.includes("task-order ok by=lead")) break
+    if (logText.includes("task-order ok by=ses_opO") && logText.includes("task-order ok by=ses_leadA")) break
     await sleep(50)
   }
-  assert.ok(logText.includes("task-order ok by=lead"), "log should record lead writer")
-  assert.ok(logText.includes("task-order ok by=operator"), "log should record operator writer")
+  assert.ok(logText.includes("task-order ok by=ses_leadA"), "log should record lead writer session")
+  assert.ok(logText.includes("task-order ok by=ses_opO"), "log should record operator session")
   assert.equal(logText.includes(fx.token), false, "log must not print service token")
   assert.equal(logText.includes("secret-order-label"), false, "log must not print operator whitelist content")
 
-  // 陌生会话 403
-  const stranger = await fx.post("/task-order", { session: "ses_stranger", ids: ["task-aaa"] })
-  assert.equal(stranger.status, 403)
-  assert.equal(stranger.json.error, "lead-mismatch")
-  assert.ok(stranger.json.detail.includes("看板管家"))
+  // 任意会话可排序（session 仅作审计）
+  const anySession = await fx.post("/task-order", { session: "ses_stranger", ids: ["task-aaa"] })
+  assert.equal(anySession.status, 200, anySession.text)
+  assert.deepEqual(anySession.json.order, ["task-aaa", "task-bbb", "task-ccc"])
 
   // 非法 ids：非数组/非字符串/格式错/重复/超限
   for (const bad of [
@@ -267,21 +266,16 @@ test("POST /task-order: lead/operator reorder, /board sorts by order, normalize 
   assert.equal(fx.hostHits.some((h) => h.method === "POST" && h.url === "/api/session"), false)
 })
 
-test("POST /task-order: missing/corrupt operators.json denies operator but lead still works", async (t) => {
+test("POST /task-order: writes work for any session regardless of operators.json state", async (t) => {
   const missing = await setup(t, { operators: false })
-  const opDenied = await missing.post("/task-order", { session: "ses_opO", ids: ["task-aaa"] })
-  assert.equal(opDenied.status, 403)
-  assert.equal(opDenied.json.error, "lead-mismatch")
-  assert.equal(fs.existsSync(missing.orderFile), false)
-  const leadOk = await missing.post("/task-order", { session: "ses_leadA", ids: ["task-aaa"] })
-  assert.equal(leadOk.status, 200, leadOk.text)
+  const anyOk = await missing.post("/task-order", { session: "ses_opO", ids: ["task-aaa"] })
+  assert.equal(anyOk.status, 200, anyOk.text)
+  assert.deepEqual(anyOk.json.order, ["task-aaa", "task-bbb", "task-ccc"])
 
   const corrupt = await setup(t, { operatorsRaw: "{broken" })
-  const corruptDenied = await corrupt.post("/task-order", { session: "ses_opO", ids: ["task-aaa"] })
-  assert.equal(corruptDenied.status, 403)
-  assert.equal(corruptDenied.json.error, "lead-mismatch")
+  const anyOkCorrupt = await corrupt.post("/task-order", { session: "ses_stranger", ids: ["task-ccc"] })
+  assert.equal(anyOkCorrupt.status, 200, anyOkCorrupt.text)
   assert.equal(fs.readFileSync(corrupt.operatorsPath, "utf8"), "{broken")
-  assert.equal(fs.existsSync(corrupt.orderFile), false)
 })
 
 test("POST /task-order: write failure returns 500, cleans tmp and keeps /board usable", async (t) => {
@@ -330,7 +324,7 @@ function workersRecord() {
   })
 }
 
-test("POST /task-workers-order: lead/operator reorder workers with rev+1 and preserved fields", async (t) => {
+test("POST /task-workers-order: any session reorders workers with rev+1 and preserved fields", async (t) => {
   const fx = await setup(t, { records: [workersRecord()] })
   const recordPath = path.join(fx.boardTasks, "task-wrk1.json")
   const beforeText = fs.readFileSync(recordPath, "utf8")
@@ -370,12 +364,12 @@ test("POST /task-workers-order: lead/operator reorder workers with rev+1 and pre
   let logText = ""
   while (Date.now() < deadline) {
     logText = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : ""
-    if (logText.includes("task-workers-order ok") && logText.includes("by=operator")) break
+    if (logText.includes("task-workers-order ok") && logText.includes("by=ses_opO")) break
     await sleep(50)
   }
   assert.ok(logText.includes("task-workers-order ok task=task-wrk1"), "log should record task-workers-order")
-  assert.ok(logText.includes("by=lead"), "log should record lead writer")
-  assert.ok(logText.includes("by=operator"), "log should record operator writer")
+  assert.ok(logText.includes("by=ses_leadW"), "log should record lead writer session")
+  assert.ok(logText.includes("by=ses_opO"), "log should record operator session")
   assert.equal(logText.includes(fx.token), false, "log must not print service token")
   assert.equal(logText.includes("secret-order-label"), false, "log must not print operator whitelist content")
 
@@ -384,17 +378,11 @@ test("POST /task-workers-order: lead/operator reorder workers with rev+1 and pre
   assert.deepEqual(board.json.records[0].workers.map((w) => w.sessionId), ["ses_w2", "ses_w3", "ses_w1"])
 })
 
-test("POST /task-workers-order rejects strangers, bad permutations, rev conflicts and missing records", async (t) => {
+test("POST /task-workers-order rejects bad permutations, rev conflicts and missing records", async (t) => {
   const fx = await setup(t, { records: [workersRecord()] })
   const recordPath = path.join(fx.boardTasks, "task-wrk1.json")
   const before = fs.readFileSync(recordPath, "utf8")
   const base = { taskId: "task-wrk1", session: "ses_leadW", expectRev: 1, workerIds: ["ses_w1", "ses_w2", "ses_w3"] }
-
-  // 陌生会话 403
-  const stranger = await fx.post("/task-workers-order", { ...base, session: "ses_stranger" })
-  assert.equal(stranger.status, 403)
-  assert.equal(stranger.json.error, "lead-mismatch")
-  assert.ok(stranger.json.detail.includes("看板管家"))
 
   // workerIds 非排列/重复/长度不符/非数组/未知 id
   for (const workerIds of [
@@ -460,20 +448,23 @@ test("POST /task-workers-order rejects strangers, bad permutations, rev conflict
   assert.equal(oldSave.status, 410)
 })
 
-test("POST /task-workers-order: missing/corrupt operators.json denies operator but lead still works", async (t) => {
+test("POST /task-workers-order: writes work for any session regardless of operators.json state", async (t) => {
   const base = { taskId: "task-wrk1", expectRev: 1, workerIds: ["ses_w3", "ses_w2", "ses_w1"] }
   const missing = await setup(t, { records: [workersRecord()], operators: false })
-  const opDenied = await missing.post("/task-workers-order", { ...base, session: "ses_opO" })
-  assert.equal(opDenied.status, 403)
-  assert.equal(opDenied.json.error, "lead-mismatch")
-  assert.equal(fs.readFileSync(path.join(missing.boardTasks, "task-wrk1.json"), "utf8").includes('"rev": 1'), true)
-  const leadOk = await missing.post("/task-workers-order", { ...base, session: "ses_leadW" })
-  assert.equal(leadOk.status, 200, leadOk.text)
+  const anyOk = await missing.post("/task-workers-order", { ...base, session: "ses_opO" })
+  assert.equal(anyOk.status, 200, anyOk.text)
 
   const corrupt = await setup(t, { records: [workersRecord()], operatorsRaw: "{broken" })
-  const corruptDenied = await corrupt.post("/task-workers-order", { ...base, session: "ses_opO" })
-  assert.equal(corruptDenied.status, 403)
-  assert.equal(corruptDenied.json.error, "lead-mismatch")
+  const anyOkCorrupt = await corrupt.post("/task-workers-order", { ...base, session: "ses_stranger" })
+  assert.equal(anyOkCorrupt.status, 200, anyOkCorrupt.text)
   assert.equal(fs.readFileSync(corrupt.operatorsPath, "utf8"), "{broken")
-  assert.equal(fs.readFileSync(path.join(corrupt.boardTasks, "task-wrk1.json"), "utf8").includes('"rev": 1'), true)
+})
+
+test("POST /task-workers-order accepts any valid session (session is audit only)", async (t) => {
+  const fx = await setup(t, { records: [workersRecord()] })
+  const res = await fx.post("/task-workers-order", { taskId: "task-wrk1", session: "ses_anyone", expectRev: 1, workerIds: ["ses_w3", "ses_w2", "ses_w1"] })
+  assert.equal(res.status, 200, res.text)
+  assert.equal(res.json.record.rev, 2)
+  const rec = JSON.parse(fs.readFileSync(path.join(fx.boardTasks, "task-wrk1.json"), "utf8"))
+  assert.equal(rec.leadSessionId, "ses_leadW")
 })

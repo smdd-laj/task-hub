@@ -268,18 +268,18 @@ test("POST /task-worker-update: lead/operator patch one worker, rev+1, other wor
   assert.equal(maxDirRes.json.worker.directory.length, 500)
   assert.equal(fx.readRecordFile().rev, 7)
 
-  // 日志含 by=lead / by=operator 且不打印 token/白名单内容
+  // 日志含 by=<session>（审计会话 id）且不打印 token/白名单内容
   const logFile = path.join(fx.taskHub, "service.log")
   const deadline = Date.now() + 2000
   let logText = ""
   while (Date.now() < deadline) {
     logText = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : ""
-    if (logText.includes("task-worker-update ok") && logText.includes("by=operator")) break
+    if (logText.includes("task-worker-update ok") && logText.includes("by=ses_opS")) break
     await sleep(50)
   }
   assert.ok(logText.includes("task-worker-update ok"), "log should record task-worker-update ok")
-  assert.ok(logText.includes("by=lead"), "log should record lead writer")
-  assert.ok(logText.includes("by=operator"), "log should record operator writer")
+  assert.ok(logText.includes("by=ses_leadS"), "log should record lead writer session")
+  assert.ok(logText.includes("by=ses_opS"), "log should record operator session")
   assert.ok(logText.includes("worker=ses_w1"), "log should record the worker id")
   assert.equal(logText.includes(fx.token), false, "log must not print service token")
   assert.equal(logText.includes("secret-op-label"), false, "log must not print operator whitelist content")
@@ -349,12 +349,12 @@ test("POST /task-worker-remove: lead/operator drop the registration without dele
   }
   assert.ok(logText.includes("task-worker-remove ok"))
   assert.ok(logText.includes("worker=ses_w2"))
-  assert.ok(logText.includes("by=operator"))
+  assert.ok(logText.includes("by=ses_opS"))
   assert.equal(logText.includes(fx.token), false)
   assert.equal(logText.includes("secret-op-label"), false)
 })
 
-test("member write endpoints reject strangers, bad input, bad patch and rev conflicts without touching the record", async (t) => {
+test("member write endpoints reject bad input, bad patch and rev conflicts without touching the record", async (t) => {
   const fx = await setup(t)
   const before = fs.readFileSync(fx.recordPath, "utf8")
   const updateBase = {
@@ -368,12 +368,6 @@ test("member write endpoints reject strangers, bad input, bad patch and rev conf
 
   for (const routePath of ["/task-worker-update", "/task-worker-remove"]) {
     const payload = routePath === "/task-worker-update" ? updateBase : removeBase
-
-    // 陌生会话 403
-    const stranger = await fx.post(routePath, { ...payload, session: "ses_stranger" })
-    assert.equal(stranger.status, 403, routePath)
-    assert.equal(stranger.json.error, "lead-mismatch")
-    assert.ok(String(stranger.json.detail).includes("看板管家"))
 
     // 请求体：未知字段 / 坏 JSON / 非对象
     const unknown = await fx.post(routePath, { ...payload, extra: 1 })
@@ -480,7 +474,7 @@ test("member write endpoints reject strangers, bad input, bad patch and rev conf
   assert.equal(fx.hostHits.some((h) => h.method !== "GET"), false)
 })
 
-test("member write endpoints: body over 16KB is 413, unreadable record is 500, missing/corrupt operators deny operators only", async (t) => {
+test("member write endpoints: body over 16KB is 413, unreadable record is 500, writes work regardless of operators.json state", async (t) => {
   const fx = await setup(t)
   const oversize = await fx.post("/task-worker-update", {
     taskId: "task-wact1",
@@ -518,46 +512,33 @@ test("member write endpoints: body over 16KB is 413, unreadable record is 500, m
   }
   assert.equal(fs.readFileSync(badPath, "utf8"), "{bad")
 
-  // 缺 operators.json：operator 被拒，负责人仍可用
+  // 缺/坏 operators.json 只影响 /board runtime.operators，不影响写入口（session 仅作审计）
   const missing = await setup(t, { operators: false })
-  const opDenied = await missing.post("/task-worker-update", {
+  const anyUpdate = await missing.post("/task-worker-update", {
     taskId: "task-wact1",
     session: "ses_opS",
     expectRev: 1,
     workerId: "ses_w1",
     patch: { label: "x" }
   })
-  assert.equal(opDenied.status, 403)
-  assert.equal(opDenied.json.error, "lead-mismatch")
-  assert.equal(fs.readFileSync(missing.recordPath, "utf8"), missing.recordText)
-  const leadOk = await missing.post("/task-worker-update", {
+  assert.equal(anyUpdate.status, 200, anyUpdate.text)
+  const anyRemove = await missing.post("/task-worker-remove", {
     taskId: "task-wact1",
-    session: "ses_leadS",
-    expectRev: 1,
-    workerId: "ses_w1",
-    patch: { label: "x" }
-  })
-  assert.equal(leadOk.status, 200, leadOk.text)
-  const opRemoveDenied = await missing.post("/task-worker-remove", {
-    taskId: "task-wact1",
-    session: "ses_opS",
+    session: "ses_stranger",
     expectRev: 2,
     workerId: "ses_w1"
   })
-  assert.equal(opRemoveDenied.status, 403)
+  assert.equal(anyRemove.status, 200, anyRemove.text)
 
-  // 坏 operators.json：同样只拒 operator
   const corrupt = await setup(t, { operatorsRaw: "{broken" })
-  const corruptDenied = await corrupt.post("/task-worker-remove", {
+  const corruptOk = await corrupt.post("/task-worker-remove", {
     taskId: "task-wact1",
     session: "ses_opS",
     expectRev: 1,
     workerId: "ses_w1"
   })
-  assert.equal(corruptDenied.status, 403)
-  assert.equal(corruptDenied.json.error, "lead-mismatch")
+  assert.equal(corruptOk.status, 200, corruptOk.text)
   assert.equal(fs.readFileSync(corrupt.operatorsPath, "utf8"), "{broken")
-  assert.equal(fs.readFileSync(corrupt.recordPath, "utf8"), corrupt.recordText)
 })
 
 test("POST /task-worker-update: a patch that pushes the record over 16KB is 400 invalid-record", async (t) => {
@@ -588,4 +569,14 @@ test("POST /task-worker-update: a patch that pushes the record over 16KB is 400 
   assert.equal(res.json.error, "invalid-record")
   assert.ok(String(res.json.detail).includes("exceeds"), "detail should explain the record size limit")
   assert.equal(fs.readFileSync(fx.recordPath, "utf8"), fx.recordText)
+})
+
+test("member write endpoints accept any valid session (session is audit only)", async (t) => {
+  const fx = await setup(t)
+  const upd = await fx.post("/task-worker-update", { taskId: "task-wact1", session: "ses_anyone", expectRev: 1, workerId: "ses_w1", patch: { label: "任意会话改名" } })
+  assert.equal(upd.status, 200, upd.text)
+  assert.equal(upd.json.record.rev, 2)
+  const rec = JSON.parse(fs.readFileSync(fx.recordPath, "utf8"))
+  assert.equal(rec.leadSessionId, "ses_leadS")
+  assert.equal(rec.workers.find((w) => w.sessionId === "ses_w1").label, "任意会话改名")
 })

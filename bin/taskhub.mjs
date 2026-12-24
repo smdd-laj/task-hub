@@ -58,14 +58,9 @@ function fail(error, detail = "") {
   process.exit(1)
 }
 
-/** 写权限：记录负责人（leadSessionId）或看板管家（operator 白名单）。 */
-function canManageTask(record, session) {
-  if (!record || !session) return false
-  return session === record.leadSessionId || isOperator(session)
-}
-
-function byOf(record, session) {
-  return record && session === record.leadSessionId ? "lead" : "operator"
+/** 写入不再校验负责人/看板管家：--session 只作审计记录（保留 expectRev 并发保护）。 */
+function byOf(session) {
+  return String(session || "")
 }
 
 function ok(data) {
@@ -385,7 +380,7 @@ function cmdDeprecated() {
   fail(
     "deprecated",
     cmd +
-      " 已在 Phase 2 停用：不再写 tasks.json、不生成看板。任务元信息改走 taskhub record-set（负责人或看板管家写）。"
+      " 已在 Phase 2 停用：不再写 tasks.json、不生成看板。任务元信息改走 taskhub record-set（任何会话可写，--session 仅作审计）。"
   )
 }
 
@@ -462,10 +457,6 @@ async function cmdWorkerAdd() {
   if (res.error === "bad-id") fail("bad-task", taskId)
   if (res.error) fail("record-unreadable", res.error)
   const existing = res.record
-  if (!canManageTask(existing, session)) {
-    fail("lead-mismatch", `--session ${session} != leadSessionId ${existing.leadSessionId}（也不是看板管家）`)
-  }
-
   let expectRev
   if (flags["expect-rev"] !== undefined) {
     if (flags["expect-rev"] === true) fail("missing-fields", "--expect-rev 需要整数")
@@ -557,7 +548,7 @@ async function cmdWorkerAdd() {
     worker,
     record: { rev: written.record.rev, updatedAt: written.record.updatedAt },
     session: { agent, via: sess.via || "cli" },
-    by: byOf(existing, session)
+    by: byOf(session)
   })
 }
 
@@ -668,12 +659,7 @@ function cmdRecordSet() {
   if (!create && !existing) fail("record-not-found", taskId + "（新记录请加 --create）")
 
   if (session && !SESSION_ID_RE.test(session)) fail("bad-session", session)
-  if (!create) {
-    if (!session) fail("missing-fields", "更新记录必须给 --session <ses_lead>")
-    if (!canManageTask(existing, session)) {
-      fail("not-lead", "该记录 leadSessionId 不是 " + session + "（也不是看板管家）")
-    }
-  }
+  if (!create && !session) fail("missing-fields", "更新记录必须给 --session <ses>（仅作审计）")
 
   const base = existing
     ? JSON.parse(JSON.stringify(existing))
@@ -742,10 +728,10 @@ function cmdRecordSet() {
   if (create) {
     if (!session) fail("missing-fields", "--create 必须给 --session <ses_lead>（leadSessionId 只能来自 --session）")
     if (isOperator(session)) {
-      fail("lead-mismatch", "看板管家不能作为 lead 创建记录，建任务请用 task-create")
+      fail("operator-cannot-be-lead", "看板管家不能作为 lead 创建记录，建任务请用 task-create")
     }
     if (base.leadSessionId && base.leadSessionId !== session) {
-      fail("lead-mismatch", `--session ${session} != --json leadSessionId ${base.leadSessionId}`)
+      fail("lead-session-mismatch", `--session ${session} != --json leadSessionId ${base.leadSessionId}`)
     }
     base.leadSessionId = session
     if (!SESSION_ID_RE.test(String(base.leadSessionId || ""))) fail("bad-session", String(base.leadSessionId || ""))
@@ -756,7 +742,7 @@ function cmdRecordSet() {
     base.updatedAt = base.createdAt
     base.rev = 1
   } else {
-    if (base.leadSessionId !== existing.leadSessionId) fail("lead-mismatch", "record-set 不允许改 leadSessionId")
+    if (base.leadSessionId !== existing.leadSessionId) fail("lead-immutable", "record-set 不允许改 leadSessionId")
     if (expectRev !== undefined && expectRev !== existing.rev) fail("rev-conflict", `expected ${expectRev}, found ${existing.rev}`)
     base.version = 1
     base.id = taskId
@@ -770,7 +756,7 @@ function cmdRecordSet() {
 
   if (dryRun) {
     const preview = { ...base, rev: create ? 1 : existing.rev + 1, updatedAt: Date.now() }
-    return ok({ dryRun: true, task: taskId, rev: preview.rev, record: preview, by: create ? "lead" : byOf(existing, session) })
+    return ok({ dryRun: true, task: taskId, rev: preview.rev, record: preview, by: byOf(session) })
   }
 
   try {
@@ -785,7 +771,7 @@ function cmdRecordSet() {
       created: res.created,
       backup: res.backup || "",
       record: res.record,
-      by: create ? "lead" : byOf(existing, session)
+      by: byOf(session)
     })
   } catch (e) {
     boardFail("write-failed", e)
@@ -832,20 +818,20 @@ function help() {
     "  taskhub repo-list",
     "  taskhub task-create --title <t> --goal <g> --accept <a> [--constraints-json JSON] [--dir <abs>] [--lead-session <已存在 ses>] [--agent 信箱调度|分档开发主代理|值班调度] [--dry-run]   # 建最小任务目录 + 写首版薄记录；默认注册项目 + 建 lead 会话（负责人 · <t>）；给 --lead-session 则复用已有会话当负责人（不再新建会话、不注册空任务项目，仅校验 ses 格式不探测存在性，不可与 --agent 同给）",
     "  taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]   # 只建 git worktree，不写名册/记录",
-    "  taskhub worker-add --task <id> --session <ses_lead|ses_operator> --repo <alias|abs> --branch feature/<slug> [--base <branch>] [--title <t>] [--agent 分档开发主代理|信箱调度|值班调度] [--label <s>] [--project <s>] [--expect-rev N] [--dry-run]   # 一条龙：建 worktree + 建 worker 会话 + 追加薄记录 workers（负责人或看板管家；rev+1；不写 tasks.json/旧文档）",
+    "  taskhub worker-add --task <id> --session <ses> --repo <alias|abs> --branch feature/<slug> [--base <branch>] [--title <t>] [--agent 分档开发主代理|信箱调度|值班调度] [--label <s>] [--project <s>] [--expect-rev N] [--dry-run]   # 一条龙：建 worktree + 建 worker 会话 + 追加薄记录 workers（任何会话；--session 仅作审计；rev+1；不写 tasks.json/旧文档）",
     "  taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]",
     "  taskhub list [--active]   # 只读：列出 board/tasks 薄记录（孤儿任务目录见 doctor）",
     "  taskhub doctor   # 只读：薄记录 + 孤儿任务目录体检",
     "  taskhub board-add | repo-record | member-add | coordinator | board-gen   # 已停用（Phase 2 deprecated，非 0 退出，不写 tasks.json/不生成看板）",
     "  taskhub record-list [--status active|blocked|done|dropped]   # 只读：列出 board/tasks 薄记录（坏文件只报错不删）",
     "  taskhub record-show --task <id>   # 只读：看单条薄记录",
-    "  taskhub record-set --task <id> --session <ses_lead> [--json <file>] [--status X] [--line S] [--title S] [--goal S] [--accept S] [--constraints-json JSON] [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]   # 负责人或看板管家（operator）写一条薄记录（原子写/备份/rev+1；创建需 --create 且必须给 --session）",
+    "  taskhub record-set --task <id> --session <ses> [--json <file>] [--status X] [--line S] [--title S] [--goal S] [--accept S] [--constraints-json JSON] [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]   # 任何会话可写（--session 仅作审计；原子写/备份/rev+1；创建需 --create 且必须给 --session 当 leadSessionId）",
     "  taskhub operator-list   # 只读：列出看板管家白名单（~/.task-hub/operators.json）",
     "  taskhub operator-add --session <ses> [--label <s>]   # 提权命令，仅用户手动执行；agent 不得自行登记",
     "  taskhub operator-remove --session <ses>   # 提权命令，仅用户手动执行；agent 不得自行登记",
     "",
     "worktree 落点：D:\\work\\<repo>--worktrees\\<名字>。",
-    "薄记录真源：~/.task-hub/board/tasks/<id>.json（负责人或看板管家经 record-set 写）；旧 tasks.json 与 legacy 任务目录已删除。",
+    "薄记录真源：~/.task-hub/board/tasks/<id>.json（record-set 写，任何会话；--session 仅作审计）；旧 tasks.json 与 legacy 任务目录已删除。",
     "提权命令（operator-add/remove）仅用户手动执行；agent 不得自行登记。看板管家白名单文件：" + OPERATORS_FILE,
     "长期 worktree（--long-lived）已取消（2026-12-16）：合 test/develop/release 请在仓库主检出临时 git switch --detach origin/<branch>，合完切回主分支。"
   ]

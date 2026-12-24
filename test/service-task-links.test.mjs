@@ -273,7 +273,6 @@ test("POST /task-links validates task/session/rev/links with no side effects", a
     ["bad task id", { ...base, taskId: "BAD" }, 400, "bad-task"],
     ["missing record", { ...base, taskId: "task-nope" }, 404, "record-not-found"],
     ["bad session", { ...base, session: "not-a-session" }, 400, "bad-session"],
-    ["non-lead", { ...base, session: "ses_other" }, 403, "lead-mismatch"],
     ["non-int expectRev", { ...base, expectRev: "1" }, 400, "bad-arg"],
     ["rev conflict", { ...base, expectRev: 9 }, 409, "rev-conflict"],
     ["links not array", { ...base, links: "nope" }, 400, "invalid-links"],
@@ -349,4 +348,19 @@ test("POST /task-links returns 500 record-unreadable for corrupt record without 
   assert.equal(res.json.error, "record-unreadable")
   assert.equal(fs.readFileSync(fx.recordPath, "utf8"), broken)
   assert.equal(fs.existsSync(fx.backupDir), false)
+})
+
+test("POST /task-links accepts any valid session (session is audit only)", async (t) => {
+  const fx = await setup(t)
+  const res = await fx.post({
+    taskId: "task-lnk1",
+    session: "ses_anyone",
+    expectRev: 1,
+    links: [{ label: "MR 9", href: "https://e.example/mr/9" }]
+  })
+  assert.equal(res.status, 200, res.text)
+  assert.equal(res.json.record.rev, 2)
+  assert.deepEqual(res.json.links, [{ label: "MR 9", href: "https://e.example/mr/9" }])
+  const record = JSON.parse(fs.readFileSync(fx.recordPath, "utf8"))
+  assert.equal(record.leadSessionId, "ses_leadL")
 })

@@ -300,7 +300,6 @@ test("POST /task-worker rejects missing/bad auth, bad bodies and invalid fields 
     ["bad task id", { ...base, taskId: "BAD" }, 400, "bad-task", {}],
     ["missing record", { ...base, taskId: "task-nope" }, 404, "record-not-found", {}],
     ["bad session", { ...base, session: "not-a-session" }, 400, "bad-session", {}],
-    ["non-lead", { ...base, session: "ses_other" }, 403, "lead-mismatch", {}],
     ["rev conflict", { ...base, expectRev: 9 }, 409, "rev-conflict", {}],
     ["non-int expectRev", { ...base, expectRev: "1" }, 400, "bad-arg", {}],
     ["empty title", { ...base, title: "   " }, 400, "bad-title", {}],
@@ -424,4 +423,21 @@ test("POST /task-worker record write failure keeps old record and reports sessio
   assert.equal(fx.fakeHost.hits.length, 1)
   assert.equal(fs.readFileSync(fx.recordPath, "utf8"), fx.recordText)
   assert.equal(fs.readFileSync(fx.backupDir, "utf8"), "not-a-dir\n")
+})
+
+test("POST /task-worker accepts any valid session (session is audit only)", async (t) => {
+  const fx = await setup(t, { handler: () => ({ body: { data: { id: "ses_anyWorker1" } } }) })
+  const res = await fx.post({
+    taskId: "task-wka",
+    session: "ses_anyone",
+    title: "任意会话建会话",
+    directory: fx.worktreeDir,
+    expectRev: 1
+  })
+  assert.equal(res.status, 201, res.text)
+  assert.equal(res.json.ok, true)
+  assert.equal(res.json.sessionId, "ses_anyWorker1")
+  assert.equal(res.json.record.rev, 2)
+  const record = JSON.parse(fs.readFileSync(fx.recordPath, "utf8"))
+  assert.equal(record.leadSessionId, "ses_leadW")
 })

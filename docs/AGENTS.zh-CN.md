@@ -14,7 +14,7 @@
 | 角色 | 模式 | 什么时候派 / 用 | 产出 | 交给谁 | 停点 |
 |---|---|---|---|---|---|
 | `信箱调度` | primary | 协调/负责人会话：用 `taskhub record-*` 维护薄记录、按需收口、派单；也可被设为 lead 主导者 | 薄记录更新（`statusLine`/`status`/`workers`/`links`；`status` 的 `done`/`dropped` 仅用户拍板）、派单/催办、可选 `deliverables/` 成品 | 结论回给用户与各成员会话；建 worktree 可按需派 `worktree-builder` | 只有「等你定」且命中硬边界时才提问 |
-| `看板管家` | primary | 看板管家（operator）：统一看板入口/接单建任务（`task-create`）、只读查所有任务；凭 `~/.task-hub/operators.json` 白名单维护任意任务 links/workers/statusLine（`status` 的 `done`/`dropped` 只在用户明确要求时改，看板对账只核对不改状态；`record-set`/`worker-add`/面板）；不读不改业务代码、不设计方案/评审、不代替负责人报进展、不自行登记 operator | 看板元数据写入、建任务/首版记录与 links、只读 `record-*`/面板/执行图 | 用户（看板入口）；不派子代理 | 需要用户拍板时用提问工具；不在白名单时请用户手动 `operator-add` |
+| `看板管家` | primary | 看板管家（operator）：统一看板入口/接单建任务（`task-create`）、只读查所有任务；不再拥有写权限特权（写入口任何会话可用、`session` 仅作审计）；仍可维护任意任务 links/workers/statusLine（`status` 的 `done`/`dropped` 只在用户明确要求时改，看板对账只核对不改状态；`record-set`/`worker-add`/面板与其他会话同等）；不读不改业务代码、不设计方案/评审、不代替负责人报进展、不自行登记 operator | 看板元数据写入、建任务/首版记录与 links、只读 `record-*`/面板/执行图 | 用户（看板入口）；不派子代理 | 需要用户拍板时用提问工具；不在白名单时请用户手动 `operator-add` |
 | `看板操作` | subagent | 已退役（2026-12-22）：旧的建任务/加项目/写名册/上板流程不再使用；文件保留为停用说明 | 被派到时回报 `deprecated` 与改用命令，不执行旧命令 | 派单方（通常是 `信箱调度`） | 停下回报 |
 | `worktree-builder` | subagent | 建一个仓库的一个 worktree 并顺手建会话（可多仓并行，同仓串行）；不写名册/薄记录 | `path` / `branch` / `head` / `session` | `信箱调度`（回来后由负责人 `record-set --workers-json` 更新记录） | 命令报错即回，不换基线不猜分支 |
 

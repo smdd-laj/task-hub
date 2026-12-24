@@ -5,7 +5,12 @@ import {
   collectMemberIds,
   relevantSessions,
   mergeSessionSnapshots,
-  buildLiveMap
+  buildLiveMap,
+  normalizeDir,
+  projectTitle,
+  resolveProject,
+  groupKeyFor,
+  pickMemberDir
 } from "../panel/logic.mjs"
 
 test("ensureLivePlaceholders adds unknown placeholder for missing members only", () => {
@@ -94,4 +99,63 @@ test("buildLiveMap rebuilds from empty map: drops stale sessions, keeps cross-pr
     directory: "D:\\work\\w",
     parentId: null
   })
+})
+
+test("normalizeDir unifies separators, trailing slash and case", () => {
+  assert.equal(normalizeDir("D:/Work/Jonglfow-Micro/"), "d:\\work\\jonglfow-micro")
+  assert.equal(normalizeDir("\\\\server\\share\\x\\"), "\\\\server\\share\\x")
+  assert.equal(normalizeDir(""), "")
+  assert.equal(normalizeDir(null), "")
+})
+
+test("projectTitle strips only a trailing ` · task-<id>` suffix, keeping middle dots inside the title", () => {
+  assert.equal(projectTitle("\u5fae\u670d\u52a1 \u00b7 task-yszmld"), "\u5fae\u670d\u52a1")
+  assert.equal(projectTitle("A \u00b7 B \u00b7 task-abc"), "A \u00b7 B")
+  assert.equal(projectTitle("A \u00b7 B"), "A \u00b7 B")
+  assert.equal(projectTitle("just a name"), "just a name")
+  assert.equal(projectTitle(""), "")
+})
+
+test("pickMemberDir prefers absolute paths over host short names so groups keep the repo and full-path key", () => {
+  // 宿主对 worktree 常只给短名：记录里的绝对目录优先，避免把成员挂到假项目 w1
+  assert.equal(pickMemberDir("w1", "D:\\work\\jonglfow-micro--worktrees\\w1"), "D:\\work\\jonglfow-micro--worktrees\\w1")
+  assert.equal(pickMemberDir("D:\\work\\a", "D:\\work\\b"), "D:\\work\\a")
+  assert.equal(pickMemberDir("w1", "w2"), "w1")
+  assert.equal(pickMemberDir("", "D:\\work\\x"), "D:\\work\\x")
+  assert.equal(pickMemberDir(null, null), "")
+  const projects = [{ path: "D:\\work\\jonglfow-micro", label: "\u5fae\u670d\u52a1 \u00b7 task-abc" }]
+  const dir = pickMemberDir("w1", "D:\\work\\jonglfow-micro--worktrees\\w1")
+  const project = resolveProject(dir, projects)
+  assert.deepEqual(project, { key: "d:\\work\\jonglfow-micro", label: "\u5fae\u670d\u52a1" })
+  assert.deepEqual(groupKeyFor(dir, project.key), { key: "d:\\work\\jonglfow-micro--worktrees\\w1", label: "w1" })
+})
+
+test("resolveProject maps worktree dirs to their repo, matches longest prefix, falls back to last segment", () => {
+  const projects = [
+    { id: "p1", path: "D:\\work\\jonglfow-micro", label: "\u5fae\u670d\u52a1 \u00b7 task-yszmld" },
+    { id: "p2", path: "D:\\work", label: "\u5de5\u4f5c\u533a" },
+    { id: "p3", path: "d:\\work\\jonglfow-micro--worktrees", label: "worktrees" }
+  ]
+  // worktree 目录按 --worktrees 归到仓库，label 取「·」前标题
+  assert.deepEqual(resolveProject("D:\\work\\jonglfow-micro--worktrees\\dividend-readmodel", projects), {
+    key: "d:\\work\\jonglfow-micro",
+    label: "\u5fae\u670d\u52a1"
+  })
+  // 大小写 / 分隔符不敏感，子目录仍归到项目
+  assert.equal(resolveProject("d:/WORK/JONGLFOW-MICRO/sub", projects).key, "d:\\work\\jonglfow-micro")
+  // 最长前缀：没有更具体的项目时回到上层目录
+  assert.equal(resolveProject("D:\\work\\other\\x", projects).key, "d:\\work")
+  // 未命中回落候选目录，label 用最后一段（保留原大小写）
+  assert.deepEqual(resolveProject("E:\\elsewhere\\Thing", projects), { key: "e:\\elsewhere\\thing", label: "Thing" })
+  assert.deepEqual(resolveProject("", projects), { key: "", label: "" })
+  assert.deepEqual(resolveProject("D:\\work\\x", []), { key: "d:\\work\\x", label: "x" })
+})
+
+test("groupKeyFor keys groups by full normalized path and scopes non-absolute dirs by project", () => {
+  const a = groupKeyFor("D:\\work\\a--worktrees\\same", "d:\\work\\a")
+  const b = groupKeyFor("D:\\work\\b--worktrees\\same", "d:\\work\\b")
+  assert.deepEqual(a, { key: "d:\\work\\a--worktrees\\same", label: "same" })
+  assert.notEqual(a.key, b.key)
+  assert.deepEqual(groupKeyFor("", "d:\\work\\a"), { key: "d:\\work\\a\u0000", label: "" })
+  assert.deepEqual(groupKeyFor("slug", "d:\\work\\a"), { key: "d:\\work\\a\u0000slug", label: "slug" })
 })

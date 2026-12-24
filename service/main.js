@@ -17,7 +17,7 @@ import { execFile } from "node:child_process"
 import { makeBoardView, listRecords, readRecord, writeRecordAtomic, validateRecord, readBoardOrder, writeBoardOrder, RECORD_ID_RE, SESSION_ID_RE, RECORD_STATUSES, BOARD_ORDER_MAX } from "../scripts/board-store.mjs"
 import { AGENTS, createSession } from "../scripts/create-session.mjs"
 import { pendingWorkerCandidate, appendWorkerCandidate, isDuplicateWorker } from "../scripts/worker-append.mjs"
-import { readOperators, isOperator } from "../scripts/operators.mjs"
+import { readOperators } from "../scripts/operators.mjs"
 
 const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT || 0)
 const TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN || ""
@@ -246,7 +246,7 @@ function serviceRunCli(cmdPath, args, opts = {}) {
   })
 }
 
-/* ---------------- task-worker (lead/operator new session) ---------------- */
+/* ---------------- task-worker (new session) ---------------- */
 
 function sendJson(res, status, payload) {
   res.writeHead(status, { "content-type": "application/json" })
@@ -372,10 +372,6 @@ async function handleTaskWorker(req, res) {
   const session = typeof body.session === "string" ? body.session.trim() : ""
   if (!session || !SESSION_ID_RE.test(session)) {
     sendError(res, 400, "bad-session", session.slice(0, 80))
-    return
-  }
-  if (session !== existing.leadSessionId && !isOperator(session)) {
-    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}（也不是看板管家）`)
     return
   }
 
@@ -504,7 +500,7 @@ async function handleTaskWorker(req, res) {
     return
   }
 
-  log(`task-worker ok task=${taskId} session=${sid} rev=${written.record.rev} by=${session === existing.leadSessionId ? "lead" : "operator"}`)
+  log(`task-worker ok task=${taskId} session=${sid} rev=${written.record.rev} by=${session}`)
   sendJson(res, 201, {
     ok: true,
     sessionId: sid,
@@ -513,7 +509,7 @@ async function handleTaskWorker(req, res) {
   })
 }
 
-/* ---------------- task-links (lead/operator link management) ---------------- */
+/* ---------------- task-links (link management) ---------------- */
 
 const TASK_LINKS_FIELDS = new Set(["taskId", "session", "links", "expectRev"])
 
@@ -572,10 +568,6 @@ async function handleTaskLinks(req, res) {
     sendError(res, 400, "bad-session", session.slice(0, 80))
     return
   }
-  if (session !== existing.leadSessionId && !isOperator(session)) {
-    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}（也不是看板管家）`)
-    return
-  }
 
   if (body.expectRev !== undefined && body.expectRev !== null) {
     if (!Number.isInteger(body.expectRev)) {
@@ -610,7 +602,7 @@ async function handleTaskLinks(req, res) {
     return
   }
 
-  log(`task-links ok task=${taskId} rev=${written.record.rev} by=${session === existing.leadSessionId ? "lead" : "operator"}`)
+  log(`task-links ok task=${taskId} rev=${written.record.rev} by=${session}`)
   sendJson(res, 200, {
     ok: true,
     links: written.record.links,
@@ -618,7 +610,7 @@ async function handleTaskLinks(req, res) {
   })
 }
 
-/* ---------------- task-status (lead/operator status change) ---------------- */
+/* ---------------- task-status (status change) ---------------- */
 
 const TASK_STATUS_FIELDS = new Set(["taskId", "session", "status", "expectRev"])
 
@@ -677,10 +669,6 @@ async function handleTaskStatus(req, res) {
     sendError(res, 400, "bad-session", session.slice(0, 80))
     return
   }
-  if (session !== existing.leadSessionId && !isOperator(session)) {
-    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}（也不是看板管家）`)
-    return
-  }
 
   const status = typeof body.status === "string" ? body.status.trim() : ""
   if (!RECORD_STATUSES.includes(status)) {
@@ -719,7 +707,7 @@ async function handleTaskStatus(req, res) {
     return
   }
 
-  log(`task-status ok task=${taskId} rev=${written.record.rev} by=${session === existing.leadSessionId ? "lead" : "operator"}`)
+  log(`task-status ok task=${taskId} rev=${written.record.rev} by=${session}`)
   sendJson(res, 200, {
     ok: true,
     status: written.record.status,
@@ -727,7 +715,7 @@ async function handleTaskStatus(req, res) {
   })
 }
 
-/* ---------------- task-order (lead/operator board order) ---------------- */
+/* ---------------- task-order (board order) ---------------- */
 
 const TASK_ORDER_FIELDS = new Set(["session", "ids"])
 
@@ -767,11 +755,6 @@ async function handleTaskOrder(req, res) {
     return
   }
   const records = listRecords(BOARD_TASKS_DIR).records
-  const isLead = records.some((r) => r.leadSessionId === session)
-  if (!isLead && !isOperator(session)) {
-    sendError(res, 403, "lead-mismatch", `session ${session} 不是任何任务的负责人，也不是看板管家（负责人或看板管家才可排序）`)
-    return
-  }
 
   const ids = body.ids
   if (!Array.isArray(ids) || ids.length > BOARD_ORDER_MAX) {
@@ -808,11 +791,11 @@ async function handleTaskOrder(req, res) {
     sendError(res, 500, code, detail)
     return
   }
-  log(`task-order ok by=${isLead ? "lead" : "operator"} count=${finalOrder.length}`)
+  log(`task-order ok by=${session} count=${finalOrder.length}`)
   sendJson(res, 200, { ok: true, order: finalOrder })
 }
 
-/* ---------------- task-workers-order (lead/operator worker reorder) ---------------- */
+/* ---------------- task-workers-order (worker reorder) ---------------- */
 
 const TASK_WORKERS_ORDER_FIELDS = new Set(["taskId", "session", "expectRev", "workerIds"])
 
@@ -871,10 +854,6 @@ async function handleTaskWorkersOrder(req, res) {
     sendError(res, 400, "bad-session", session.slice(0, 80))
     return
   }
-  if (session !== existing.leadSessionId && !isOperator(session)) {
-    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}（也不是看板管家）`)
-    return
-  }
 
   const workers = Array.isArray(existing.workers) ? existing.workers : []
   const workerIds = body.workerIds
@@ -923,14 +902,14 @@ async function handleTaskWorkersOrder(req, res) {
     return
   }
 
-  log(`task-workers-order ok task=${taskId} rev=${written.record.rev} by=${session === existing.leadSessionId ? "lead" : "operator"}`)
+  log(`task-workers-order ok task=${taskId} rev=${written.record.rev} by=${session}`)
   sendJson(res, 200, {
     ok: true,
     record: { rev: written.record.rev, updatedAt: written.record.updatedAt }
   })
 }
 
-/* ---------------- task-worker-update / task-worker-remove (lead/operator member edits) ---------------- */
+/* ---------------- task-worker-update / task-worker-remove (member edits) ---------------- */
 
 const TASK_WORKER_UPDATE_FIELDS = new Set(["taskId", "session", "expectRev", "workerId", "patch"])
 const TASK_WORKER_REMOVE_FIELDS = new Set(["taskId", "session", "expectRev", "workerId"])
@@ -940,7 +919,7 @@ const WORKER_ABS_PATH_RE = /^([A-Za-z]:[\\/]|\/)/
 
 /**
  * 读取并做两端点共用的前置校验，返回 { taskId, existing, session, workerId, patch } 或 null（已回错误响应）。
- * 顺序与 /task-status 一致：body → JSON → 字段白名单 → taskId → 记录 → session → 负责人/看板管家 → expectRev → workerId。
+ * 顺序与 /task-status 一致：body → JSON → 字段白名单 → taskId → 记录 → session（仅作审计，不校验负责人）→ expectRev → workerId。
  */
 async function readWorkerActionRequest(req, res, allowedFields) {
   let raw = ""
@@ -997,11 +976,6 @@ async function readWorkerActionRequest(req, res, allowedFields) {
     sendError(res, 400, "bad-session", session.slice(0, 80))
     return null
   }
-  if (session !== existing.leadSessionId && !isOperator(session)) {
-    sendError(res, 403, "lead-mismatch", `session ${session} != leadSessionId ${existing.leadSessionId}（也不是看板管家）`)
-    return null
-  }
-
   if (body.expectRev === undefined || body.expectRev === null) {
     sendError(res, 400, "missing-fields", "expectRev is required")
     return null
@@ -1118,7 +1092,7 @@ async function handleTaskWorkerUpdate(req, res) {
 
   const saved = (written.record.workers || [])[index] || {}
   log(
-    `task-worker-update ok task=${taskId} worker=${workerId} rev=${written.record.rev} by=${session === existing.leadSessionId ? "lead" : "operator"}`
+    `task-worker-update ok task=${taskId} worker=${workerId} rev=${written.record.rev} by=${session}`
   )
   sendJson(res, 200, {
     ok: true,
@@ -1169,7 +1143,7 @@ async function handleTaskWorkerRemove(req, res) {
   }
 
   log(
-    `task-worker-remove ok task=${taskId} worker=${workerId} rev=${written.record.rev} by=${session === existing.leadSessionId ? "lead" : "operator"}`
+    `task-worker-remove ok task=${taskId} worker=${workerId} rev=${written.record.rev} by=${session}`
   )
   sendJson(res, 200, {
     ok: true,
@@ -1182,10 +1156,10 @@ async function handleTaskWorkerRemove(req, res) {
 // Phase 2：旧写入口（名册保存、巡检日程、建会话、发文件、归档任务、注册项目）全部停用。
 // 现役受控写入口（7 个）：POST /task-worker（面板新会话）、POST /task-links（面板链接管理）、POST /task-status（面板状态切换）、
 // POST /task-order（任务列表拖动排序）、POST /task-workers-order（成员拖动排序）、
-// POST /task-worker-update（成员重命名/项目/目录）、POST /task-worker-remove（成员移出任务），均校验负责人或看板管家并写薄记录；
+// POST /task-worker-update（成员重命名/项目/目录）、POST /task-worker-remove（成员移出任务），写入口不校验负责人（session 仅作审计）并写薄记录；
 // 其余读路径 /board、/states、/health；以下旧路径即使收到写请求也返回 410，不落盘。
 const DEPRECATED_ENDPOINTS = {
-  "/tasks/save": "taskhub record-set（负责人经薄记录写入）",
+  "/tasks/save": "taskhub record-set（薄记录写入）",
   "/schedules": "已取消定时巡检；由负责人/协调会话按需处理",
   "/createSession": "POST /task-worker（面板新会话）或 taskhub task-create / 宿主 startSession",
   "/sendFile": "会话内直接发送消息",
@@ -1689,7 +1663,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // 受控写入入口：面板「新会话」按钮（负责人或看板管家可写，校验 expectRev，不写旧名册/旧文档）。
+  // 受控写入入口：面板「新会话」按钮（任何会话可写，session 仅作审计，校验 expectRev，不写旧名册/旧文档）。
   if (url.pathname === "/task-worker") {
     if (req.method !== "POST") {
       sendError(res, 405, "method-not-allowed", "POST /task-worker required")
@@ -1704,7 +1678,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // 受控写入入口：面板「管理链接」（负责人或看板管家可写，校验 expectRev，不写旧名册/旧文档）。
+  // 受控写入入口：面板「管理链接」（任何会话可写，session 仅作审计，校验 expectRev，不写旧名册/旧文档）。
   if (url.pathname === "/task-links") {
     if (req.method !== "POST") {
       sendError(res, 405, "method-not-allowed", "POST /task-links required")
@@ -1719,7 +1693,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // 受控写入入口：面板状态切换（负责人或看板管家可写，校验 expectRev，只改 status，不写旧名册/旧文档）。
+  // 受控写入入口：面板状态切换（任何会话可写，session 仅作审计，校验 expectRev，只改 status，不写旧名册/旧文档）。
   if (url.pathname === "/task-status") {
     if (req.method !== "POST") {
       sendError(res, 405, "method-not-allowed", "POST /task-status required")
@@ -1734,7 +1708,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // 受控写入入口：任务列表拖动排序（负责人或看板管家可写，写 board/order.json）。
+  // 受控写入入口：任务列表拖动排序（任何会话可写，session 仅作审计，写 board/order.json）。
   if (url.pathname === "/task-order") {
     if (req.method !== "POST") {
       sendError(res, 405, "method-not-allowed", "POST /task-order required")
@@ -1749,7 +1723,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // 受控写入入口：成员行拖动排序（负责人或看板管家可写，只重排 workers[] 顺序，校验 expectRev）。
+  // 受控写入入口：成员行拖动排序（任何会话可写，session 仅作审计，只重排 workers[] 顺序，校验 expectRev）。
   if (url.pathname === "/task-workers-order") {
     if (req.method !== "POST") {
       sendError(res, 405, "method-not-allowed", "POST /task-workers-order required")
@@ -1764,7 +1738,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // 受控写入入口：成员行重命名/项目/目录（负责人或看板管家可写，只改该 worker 的 label/project/directory，校验 expectRev）。
+  // 受控写入入口：成员行重命名/项目/目录（任何会话可写，session 仅作审计，只改该 worker 的 label/project/directory，校验 expectRev）。
   if (url.pathname === "/task-worker-update") {
     if (req.method !== "POST") {
       sendError(res, 405, "method-not-allowed", "POST /task-worker-update required")
@@ -1779,7 +1753,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // 受控写入入口：成员行移出任务（负责人或看板管家可写，只摘掉 workers[] 登记，不删宿主会话）。
+  // 受控写入入口：成员行移出任务（任何会话可写，session 仅作审计，只摘掉 workers[] 登记，不删宿主会话）。
   if (url.pathname === "/task-worker-remove") {
     if (req.method !== "POST") {
       sendError(res, 405, "method-not-allowed", "POST /task-worker-remove required")

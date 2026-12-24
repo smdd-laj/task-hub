@@ -6,20 +6,22 @@ One task, many agent sessions, one thin task record.
 
 Task Hub is an OpenChamber panel, a small local status service, and the
 `taskhub` CLI for work that more than one session has to move forward. Each
-task has one small JSON record under `~/.task-hub/board/tasks/<id>.json`. The
-task lead (the session named by `leadSessionId`) or a board operator (a
-session in `~/.task-hub/operators.json`) is allowed to write it through
-`taskhub record-set`. The panel is read-only except seven controlled writes:
-the lead/operator can add a new session from a group's `+` button
-(`POST /task-worker`, which validates lead-or-operator and `expectRev`,
+task has one small JSON record under `~/.task-hub/board/tasks/<id>.json`.
+Any session can write it through `taskhub record-set` (writes are not gated
+on the lead/board operator; `session` is audit-only; `expectRev` concurrency
+protection and data constraints such as "the lead cannot be removed" stay;
+the lead is the task executor/status owner, not a write pass). The panel is
+read-only except seven controlled writes, all usable by any session:
+add a new session from a group's `+` button (only needs a unique absolute
+directory; `POST /task-worker` validates `session` format and `expectRev`,
 creates the session, and appends a worker without role/prompt/legacy roster),
 edit the task's `links` from the detail links section (`POST /task-links`,
-same checks, only replaces `links`), switch the task's four-state status
-from the detail header buttons (`POST /task-status`, same checks, only
+data checks only, only replaces `links`), switch the task's four-state status
+from the detail header buttons (`POST /task-status`, data checks only, only
 replaces `status`: active/blocked/done/dropped), reorder the task list by
-dragging whole items (`POST /task-order`, lead-or-operator, persists
+dragging whole items (`POST /task-order`, any session, persists
 `board/order.json`), reorder workers by dragging a row's `⋮⋮` handle
-(`POST /task-workers-order`, same checks + `expectRev`, only reorders
+(`POST /task-workers-order`, data checks only + `expectRev`, only reorders
 `workers[]`, within the same group), rename a worker or edit its
 project/folder from the row's `⋯` menu (`POST /task-worker-update`, same
 checks, `patch` limited to `label`/`project`/`directory`, only that worker
@@ -68,7 +70,7 @@ lead session, and its workers (from `workers[]`). Full steps:
 # Thin records (source of truth)
 taskhub record-list [--status active|blocked|done|dropped]
 taskhub record-show --task <id>
-taskhub record-set --task <id> --session <ses_lead|ses_operator> \
+taskhub record-set --task <id> --session <ses> \
   [--status active|blocked|done|dropped] [--line "<status line>"] \
   [--title ...] [--goal ...] [--accept ...] [--constraints-json JSON] \
   [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]
@@ -84,7 +86,7 @@ taskhub task-create --title <t> --goal <g> --accept <a> \
 
 # Workspaces
 taskhub worktree-create --repo <alias|abs> --branch feature/<slug> [--base master] [--task <id>] [--dry-run]
-taskhub worker-add --task <id> --session <ses_lead|ses_operator> --repo <alias|abs> --branch feature/<slug> \
+taskhub worker-add --task <id> --session <ses> --repo <alias|abs> --branch feature/<slug> \
   [--base <branch>] [--title <t>] [--agent 分档开发主代理|信箱调度|值班调度] [--label <s>] [--project <s>] \
   [--expect-rev N] [--dry-run]
 taskhub session-create --dir <abs> --title <t> [--agent 分档开发主代理|信箱调度|值班调度]
@@ -95,13 +97,13 @@ taskhub list [--active]
 taskhub doctor
 ```
 
-- `record-set` write permission: `--session` must be the task's lead session or
-  a board operator (whitelist `~/.task-hub/operators.json`). Writes are atomic
+- `record-set` writes are not gated on the lead/board operator: any session can
+  write, and `--session` is audit-only (required, `ses_` format checked). Writes are atomic
   (tmp + rename), bump `rev`, back up the previous version to
   `~/.task-hub/board/backup/<id>.bak`, and support `--expect-rev` to avoid
   overwriting a newer revision. Unknown record fields are rejected;
   `leadSessionId` is immutable (operators cannot change it via `--create`
-  either). Successful output includes `by: lead|operator`.
+  either). Successful output includes `by: <session>` (audit session id).
 - `record-list` / `record-show` are read-only and report bad record files
   without deleting them.
 - `worktree-create` only creates a git worktree; it does not write a roster or
@@ -111,10 +113,10 @@ taskhub doctor
   worktree (default agent `分档开发主代理`, default title
   `<taskId> · <label || branch>`), and appends `{ sessionId, label, project?,
   directory }` to the thin record's `workers[]` (`rev+1`, backup, validation;
-  no legacy `role`). `--session` must be the task lead or a board operator,
+  no legacy `role`). `--session` is audit-only (required, `ses_` format checked),
   `--expect-rev` guards concurrent updates, and `--dry-run` prints the plan with
   no worktree/session/record side effects; successful output includes
-  `by: lead|operator`.
+  `by: <session>` (audit session id).
 - **Removed:** `task-show`, `overview`, `check`, `record-migrate`, and
   `record-export-legacy` (the old `tasks.json` is gone; no legacy
   read/migration/export code remains).
@@ -129,7 +131,7 @@ taskhub doctor
 | File | Role |
 |---|---|
 | `agents/信箱调度.md` | lead: maintains the thin record with `taskhub record-*`, closes rounds, dispatches work |
-| `agents/看板管家.md` | board operator: unified board entry / intake + task creation; reads all tasks; maintains any task's links/workers/status metadata via the operator whitelist (no business code access, does not report progress for leads, does not self-register) |
+| `agents/看板管家.md` | board operator: unified board entry / intake + task creation; reads all tasks; maintains any task's links/workers/status metadata like any other session (writes are not gated; `session` is audit-only) (no business code access, does not report progress for leads, does not self-register) |
 | `agents/worktree-builder.md` | creates one git worktree and its session per dispatch; does not write records |
 | `agents/看板操作.md` | retired (2026-12-22); kept as a deprecation notice |
 | `skills/task-board/SKILL.md` | retired (2026-12-22); kept as a deprecation notice |
@@ -145,7 +147,11 @@ development pipeline agents.
 - **Tasks with several sessions.** Each task lists its lead session
   (`leadSessionId`) and workers (`workers[]`) from the thin record. The panel
   keeps the classic tabs, search, sorting, active-session shortcuts, waiting
-  items, detail view, and click-to-open-session jumps.
+  items, detail view, and click-to-open-session jumps. Detail members are grouped
+  **project → worktree/branch → session**: the project name comes from the host
+  project label (a `<repo>--worktrees\<name>` directory is folded back into its
+  repo), the worktree/branch group shows the directory name, and each project row
+  is collapsible with its session count on the right.
 - **One thin record per task.** The record stores title, goal, acceptance,
   constraints, status, status line, lead/worker pointers, links, timestamps,
   and revision. There is no required progress-document set.
@@ -159,17 +165,17 @@ development pipeline agents.
   session snapshots through `host.onSessions` and reconciles every 30 seconds.
 - **Read-only panel + seven controlled writes.** The panel reads data via
   `host.serviceRequest` → `GET /board`; the only writes are the group `+`
-  new-session action (`POST /task-worker`, lead-or-operator + expectRev
+  new-session action (`POST /task-worker`, any session + expectRev
   checked), which creates a session and appends a worker without
-  role/prompt/legacy roster, the lead/operator links editor
-  (`POST /task-links`, same checks, replaces only `links`), the detail
-  header four-state status buttons (`POST /task-status`, same checks, replaces
+  role/prompt/legacy roster, the links editor (any session)
+  (`POST /task-links`, data checks only, replaces only `links`), the detail
+  header four-state status buttons (`POST /task-status`, data checks only, replaces
   only `status`: active/blocked/done/dropped; body
   `{taskId, session, expectRev, status}`), dragging whole task items
-  (`POST /task-order`, `{session, ids}`, lead-or-operator, persists
+  (`POST /task-order`, `{session, ids}`, any session, persists
   `board/order.json`), dragging a worker row's `⋮⋮` handle
   (`POST /task-workers-order`, `{taskId, session, expectRev, workerIds}`,
-  same checks, reorders only `workers[]`, same-group only), and the row's `⋯`
+  data checks only, reorders only `workers[]`, same-group only), and the row's `⋯`
   menu (`POST /task-worker-update` with `{taskId, session, expectRev,
   workerId, patch}` — `patch` limited to `label`/`project`/`directory`, one
   worker only; `POST /task-worker-remove` with the same body minus `patch` —
@@ -177,16 +183,17 @@ development pipeline agents.
   be removed). All legacy write
   endpoints still return HTTP 410.
 - **Board operator.** Whitelist `~/.task-hub/operators.json` (`{version:1,
-  operators:[{sessionId,label,addedAt}]}`, max 20; corrupt files never
-  authorize). `taskhub operator-list/operator-add/operator-remove` are
+  operators:[{sessionId,label,addedAt}]}`, max 20; corrupt files are ignored
+  for the operator entry). `taskhub operator-list/operator-add/operator-remove` are
   privileged commands: **only the user runs them manually; agents must not
-  self-register**. Whitelisted sessions can do lead-level board writes on any
-  task (`record-set` / `worker-add` / panel `/task-worker` / `/task-links`,
-  still with `expectRev`/atomic write/backup, `leadSessionId` immutable), but
-  `status` = `done`/`dropped` changes only on the user's explicit request and
-  reconciliation checks status without changing it;
-  `/board` exposes `runtime.operators` so the panel enables the buttons, and the
-  panel header has a fixed board-operator entry (first session in
+  self-register**. Whitelisted sessions have no write privilege any more: writes are open to any
+  session (`session` is audit-only; `expectRev`/atomic write/backup and
+  `leadSessionId` immutability stay); the operator keeps its role — creating and
+  initializing tasks, read-only listing, and maintaining board metadata like
+  any other session; `status` = `done`/`dropped` changes only on the user's
+  explicit request and reconciliation checks status without changing it;
+  `/board` still exposes `runtime.operators`, and the panel
+  header has a fixed board-operator entry (first session in
   `runtime.operators`, click to jump; hidden when no operator is configured). The
   operator does not read/modify business code, design/review, or report
   progress for leads.
@@ -252,22 +259,22 @@ skills load at session start); re-approve `sessions` only if the host prompts.
 The service exposes read paths `GET /health`, `GET /states`, `GET /board`
 (records + errors + runtime; `runtime.operators` lists operator sessions and
 no `legacy` field is returned), `GET /task-graph?task=<id>` (plus SSE/CLI state calibration), and seven controlled write endpoints:
-`POST /task-worker` (lead-or-operator + expectRev checked; creates a session and
+`POST /task-worker` (any session + expectRev checked; creates a session and
 appends a worker without role/prompt/legacy roster), `POST /task-links`
-(same checks; body `{taskId, session, links, expectRev?}`, replaces only
+(data checks only; body `{taskId, session, links, expectRev?}`, replaces only
 `links`, validated by the record schema), `POST /task-status`
-(same checks; body `{taskId, session, expectRev, status}`, replaces only
+(data checks only; body `{taskId, session, expectRev, status}`, replaces only
 `status` among active/blocked/done/dropped), `POST /task-order`
-(`{session, ids}`, lead-or-operator, normalized into `board/order.json`;
+(`{session, ids}`, any session, normalized into `board/order.json`;
 `/board` sorts by order and appends unlisted records by id ascending),
 `POST /task-workers-order` (`{taskId, session, expectRev, workerIds}`, same
 checks; `workerIds` must be a permutation of current `workers`, reorders
-only), `POST /task-worker-update` (same checks; body `{taskId, session,
+only), `POST /task-worker-update` (data checks only; body `{taskId, session,
 expectRev, workerId, patch}`; `patch` is a non-empty object limited to
 `label` (1..120 after trim), `project` (≤80), `directory` (≤500; empty string clears,
 non-empty must be absolute: drive letter or leading `/`),
 unknown keys 400 `invalid-patch`, unknown worker 404 `worker-not-found`; only
-that worker changes), and `POST /task-worker-remove` (same checks; body
+that worker changes), and `POST /task-worker-remove` (data checks only; body
 `{taskId, session, expectRev, workerId}`; removes only the `workers[]` entry —
 the host session is not deleted and `leadSessionId` is untouched; the lead is
 400 `cannot-remove-lead`). Legacy write endpoints

@@ -197,18 +197,18 @@ test("POST /task-status: lead/operator change status, rev+1, preserves fields, o
   assert.equal(active.status, 200, active.text)
   assert.equal(active.json.record.rev, 5)
 
-  // 日志含 by=lead / by=operator，不打印 token 与白名单 label
+  // 日志含 by=<session>（审计会话 id），不打印 token 与白名单 label
   const logFile = path.join(fx.taskHub, "service.log")
   const deadline = Date.now() + 2000
   let logText = ""
   while (Date.now() < deadline) {
     logText = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : ""
-    if (logText.includes("task-status ok") && logText.includes("by=operator")) break
+    if (logText.includes("task-status ok") && logText.includes("by=ses_opS")) break
     await sleep(50)
   }
   assert.ok(logText.includes("task-status ok"), "service log should record task-status ok")
-  assert.ok(logText.includes("by=lead"), "log should record lead writer")
-  assert.ok(logText.includes("by=operator"), "log should record operator writer")
+  assert.ok(logText.includes("by=ses_leadS"), "log should record lead writer session")
+  assert.ok(logText.includes("by=ses_opS"), "log should record operator session")
   assert.equal(logText.includes(fx.token), false, "log must not print service token")
   assert.equal(logText.includes("secret-op-label"), false, "log must not print operator whitelist content")
 
@@ -232,17 +232,10 @@ test("POST /task-status: lead/operator change status, rev+1, preserves fields, o
   assert.equal(fx.hostHits.some((h) => h.method === "POST" && h.url === "/api/session"), false)
 })
 
-test("POST /task-status rejects strangers, bad input, rev conflicts and missing records", async (t) => {
+test("POST /task-status rejects bad input, rev conflicts and missing records", async (t) => {
   const fx = await setup(t)
   const base = { taskId: "task-stat1", session: "ses_leadS", expectRev: 1, status: "done" }
   const before = fs.readFileSync(fx.recordPath, "utf8")
-
-  // 陌生会话 403
-  const stranger = await fx.post({ ...base, session: "ses_stranger" })
-  assert.equal(stranger.status, 403)
-  assert.equal(stranger.json.error, "lead-mismatch")
-  assert.ok(stranger.json.detail.includes("看板管家"))
-  assert.equal(fs.readFileSync(fx.recordPath, "utf8"), before)
 
   // 非法 status 400
   const badStatus = await fx.post({ ...base, status: "paused" })
@@ -324,20 +317,23 @@ test("POST /task-status: unreadable record file is 500 record-unreadable; body o
   assert.equal(fs.readFileSync(fx.recordPath, "utf8"), fx.recordText)
 })
 
-test("POST /task-status: missing or corrupt operators.json denies operator but lead still works", async (t) => {
+test("POST /task-status: writes work for any session regardless of operators.json state", async (t) => {
   const missing = await setup(t, { operators: false })
   const base = { taskId: "task-stat1", expectRev: 1, status: "blocked" }
-  const opDenied = await missing.post({ ...base, session: "ses_opS" })
-  assert.equal(opDenied.status, 403)
-  assert.equal(opDenied.json.error, "lead-mismatch")
-  assert.equal(fs.readFileSync(missing.recordPath, "utf8"), missing.recordText)
-  const leadOk = await missing.post({ ...base, session: "ses_leadS" })
-  assert.equal(leadOk.status, 200, leadOk.text)
+  const anyOk = await missing.post({ ...base, session: "ses_opS" })
+  assert.equal(anyOk.status, 200, anyOk.text)
+  assert.equal(anyOk.json.status, "blocked")
 
   const corrupt = await setup(t, { operatorsRaw: "{broken" })
-  const corruptDenied = await corrupt.post({ ...base, session: "ses_opS" })
-  assert.equal(corruptDenied.status, 403)
-  assert.equal(corruptDenied.json.error, "lead-mismatch")
+  const anyOkCorrupt = await corrupt.post({ ...base, session: "ses_stranger" })
+  assert.equal(anyOkCorrupt.status, 200, anyOkCorrupt.text)
   assert.equal(fs.readFileSync(corrupt.operatorsPath, "utf8"), "{broken")
-  assert.equal(fs.readFileSync(corrupt.recordPath, "utf8"), corrupt.recordText)
+})
+
+test("POST /task-status accepts any valid session (session is audit only)", async (t) => {
+  const fx = await setup(t)
+  const res = await fx.post({ taskId: "task-stat1", session: "ses_anyone", expectRev: 1, status: "done" })
+  assert.equal(res.status, 200, res.text)
+  assert.equal(res.json.status, "done")
+  assert.equal(res.json.record.rev, 2)
 })

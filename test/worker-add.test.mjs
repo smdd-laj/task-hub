@@ -337,7 +337,6 @@ test("worker-add validation errors fail non-zero with no worktree/session/record
   const longLabel = "x".repeat(121)
 
   const cases = [
-    ["wrong session", ["--session", "ses_other"], "lead-mismatch"],
     ["wrong expect-rev", ["--expect-rev", "9"], "rev-conflict"],
     ["non-int expect-rev", ["--expect-rev", "abc"], "bad-arg"],
     ["unknown repo", ["--repo", "nope"], "repo-unknown"],
@@ -416,9 +415,10 @@ test("worker-add record write failure keeps old record and reports sessionId + w
   assert.equal(fs.readFileSync(fx.boardBackup, "utf8"), "not-a-dir\n")
 })
 
-test("worker-add allows board operator (whitelist) to append worker; strangers still rejected", async (t) => {
+test("worker-add allows any session (--session is audit only) to append worker", async (t) => {
+  let seq = 0
   const fx = await setup(t, {
-    handler: () => ({ body: { data: { id: "ses_opWorker01" } } })
+    handler: () => ({ body: { data: { id: seq++ === 0 ? "ses_anyWorker01" : "ses_opWorker01" } } })
   })
   fs.writeFileSync(
     path.join(fx.taskHub, "operators.json"),
@@ -429,17 +429,16 @@ test("worker-add allows board operator (whitelist) to append worker; strangers s
     ) + "\n"
   )
 
+  // 任意会话（非负责人、非看板管家）可追加 worker
   const stranger = await runCliAsync(
     fx.home,
-    ["worker-add", "--task", "task-wk1", "--session", "ses_stranger", "--repo", "demo", "--branch", "feature/w1-bad"],
+    ["worker-add", "--task", "task-wk1", "--session", "ses_stranger", "--repo", "demo", "--branch", "feature/w1-any"],
     fx.env
   )
-  assert.notEqual(stranger.status, 0)
-  assert.equal(stranger.json.error, "lead-mismatch")
-  assert.ok(stranger.json.detail.includes("看板管家"), stranger.json.detail)
-  assert.equal(fx.fake.hits, 0)
-  assert.equal(fs.existsSync(fx.wtPath("w1-bad")), false)
-  assert.equal(fs.readFileSync(fx.recordPath, "utf8"), fx.recordText)
+  assert.equal(stranger.status, 0, stranger.stdout + stranger.stderr)
+  assert.equal(stranger.json.by, "ses_stranger")
+  assert.equal(stranger.json.worker.sessionId, "ses_anyWorker01")
+  assert.equal(stranger.json.record.rev, 2)
 
   const res = await runCliAsync(
     fx.home,
@@ -447,13 +446,9 @@ test("worker-add allows board operator (whitelist) to append worker; strangers s
     fx.env
   )
   assert.equal(res.status, 0, res.stdout + res.stderr)
-  assert.equal(res.json.by, "operator")
-  assert.equal(res.json.record.rev, 2)
+  assert.equal(res.json.by, "ses_opW")
+  assert.equal(res.json.record.rev, 3)
   assert.equal(res.json.worker.sessionId, "ses_opWorker01")
   const record = JSON.parse(fs.readFileSync(fx.recordPath, "utf8"))
   assert.equal(record.leadSessionId, "ses_leadW")
-  assert.equal(record.rev, 2)
-  assert.equal(record.workers.length, 2)
-  assert.equal(record.workers[1].sessionId, "ses_opWorker01")
-  assert.equal(fs.readFileSync(path.join(fx.boardBackup, "task-wk1.bak"), "utf8"), fx.recordText)
 })

@@ -1836,6 +1836,47 @@ ${GUEST_UI_LOOK_CSS}`;
     ensureLivePlaceholders(next, tasks);
     return next;
   }
+  function normalizeDir(dir) {
+    return String(dir || "").trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  }
+  function lastSegment(path) {
+    return String(path || "").split(/[\\/]/).filter(Boolean).pop() || "";
+  }
+  function projectTitle(label) {
+    const raw = String(label || "").trim();
+    const stripped = raw.replace(/\s*\u00b7\s*task-[A-Za-z0-9-]+\s*$/, "").trim();
+    return stripped || raw;
+  }
+  function pickMemberDir(liveDir, stored) {
+    const live = String(liveDir || "").trim();
+    const storedDir = String(stored || "").trim();
+    const isAbs = (dir) => /^[A-Za-z]:[\\/]/.test(dir) || dir.startsWith("/");
+    if (isAbs(live)) return live;
+    if (isAbs(storedDir)) return storedDir;
+    return live || storedDir;
+  }
+  function resolveProject(directory, projects) {
+    const raw = String(directory || "").trim().replace(/\//g, "\\").replace(/\\+$/, "");
+    if (!raw) return { key: "", label: "" };
+    const wt = /^(.*)--worktrees\\[^\\]+$/i.exec(raw);
+    const baseRaw = wt ? wt[1] : raw;
+    const base = baseRaw.toLowerCase();
+    let best = null;
+    for (const project of projects || []) {
+      const path = normalizeDir(project && project.path);
+      if (!path) continue;
+      if (base !== path && !base.startsWith(path + "\\")) continue;
+      if (!best || path.length > best.path.length) best = { path, label: project && project.label };
+    }
+    if (best) return { key: best.path, label: projectTitle(best.label) || lastSegment(baseRaw) };
+    return { key: base, label: lastSegment(baseRaw) };
+  }
+  function groupKeyFor(directory, projectKey) {
+    const raw = String(directory || "").trim();
+    const norm = normalizeDir(raw);
+    if (/^[a-z]:\\/.test(norm) || norm.startsWith("\\")) return { key: norm, label: lastSegment(raw) };
+    return { key: String(projectKey || "") + "\0" + lastSegment(raw), label: lastSegment(raw) };
+  }
   var GRAPH_HISTORY_MS = 24 * 60 * 60 * 1e3;
   function graphStatus(node, live, pending = false) {
     if (pending) return "wait";
@@ -1983,7 +2024,6 @@ ${GUEST_UI_LOOK_CSS}`;
       creating: "Creating",
       cancel: "Cancel",
       noDirectory: "This group has no absolute path to create in",
-      leadOnly: "Only the lead session or board operator can create sessions",
       sessionCreated: "Session created",
       orphanSession: "Session created but not saved to the record \u2014 copy the id and repair with record-set",
       copyId: "Copy id",
@@ -2003,8 +2043,6 @@ ${GUEST_UI_LOOK_CSS}`;
       linksSaved: "Links saved",
       linkEmpty: "No links yet",
       linkInvalid: "Each link needs a label (1..80 chars) and an http(s):// or single-/ URL (max 1000)",
-      leadOnlyLinks: "Only the lead session or board operator can edit links",
-      leadOnlyStatus: "Only the lead session or board operator can change status",
       statusSaved: "Status updated",
       operatorEntry: "Board operator",
       operatorEntryTitle: "Open the board operator session",
@@ -2020,7 +2058,6 @@ ${GUEST_UI_LOOK_CSS}`;
       workerProjectInvalid: "Project must be at most 80 chars",
       workerDirInvalid: "Folder must be at most 500 chars",
       workerDirAbsolute: "Folder must be an absolute path",
-      workerLeadOnly: "Only the lead session or board operator can edit members",
       tabDetail: "Details",
       tabGraph: "Exec graph",
       graphOnlyRunning: "Running only",
@@ -2093,7 +2130,6 @@ ${GUEST_UI_LOOK_CSS}`;
       creating: "\u521B\u5EFA\u4E2D",
       cancel: "\u53D6\u6D88",
       noDirectory: "\u8FD9\u4E00\u7EC4\u62FF\u4E0D\u5230\u7EDD\u5BF9\u8DEF\u5F84\uFF0C\u4E0D\u80FD\u5EFA\u4F1A\u8BDD",
-      leadOnly: "\u4EC5\u8D1F\u8D23\u4EBA\u6216\u770B\u677F\u7BA1\u5BB6\u53EF\u65B0\u5EFA",
       sessionCreated: "\u5DF2\u5EFA\u4F1A\u8BDD",
       orphanSession: "\u4F1A\u8BDD\u5DF2\u5EFA\u4F46\u8BB0\u5F55\u672A\u5199\uFF0C\u8BF7\u590D\u5236 id \u540E\u7528 record-set \u8865\u6551",
       copyId: "\u590D\u5236 id",
@@ -2113,8 +2149,6 @@ ${GUEST_UI_LOOK_CSS}`;
       linksSaved: "\u94FE\u63A5\u5DF2\u4FDD\u5B58",
       linkEmpty: "\u8FD8\u6CA1\u6709\u94FE\u63A5",
       linkInvalid: "\u6BCF\u6761\u94FE\u63A5\u9700\u8981 1..80 \u5B57\u6587\u6848\u548C http(s):// \u6216\u5355 / \u94FE\u63A5\u5730\u5740\uFF08\u22641000\uFF09",
-      leadOnlyLinks: "\u4EC5\u8D1F\u8D23\u4EBA\u6216\u770B\u677F\u7BA1\u5BB6\u53EF\u7BA1\u7406\u94FE\u63A5",
-      leadOnlyStatus: "\u4EC5\u8D1F\u8D23\u4EBA\u6216\u770B\u677F\u7BA1\u5BB6\u53EF\u6539\u72B6\u6001",
       statusSaved: "\u72B6\u6001\u5DF2\u66F4\u65B0",
       operatorEntry: "\u770B\u677F\u7BA1\u5BB6",
       operatorEntryTitle: "\u6253\u5F00\u770B\u677F\u7BA1\u5BB6\u4F1A\u8BDD",
@@ -2130,7 +2164,6 @@ ${GUEST_UI_LOOK_CSS}`;
       workerProjectInvalid: "\u9879\u76EE\u6700\u591A 80 \u5B57",
       workerDirInvalid: "\u76EE\u5F55\u6700\u591A 500 \u5B57",
       workerDirAbsolute: "\u76EE\u5F55\u987B\u4E3A\u7EDD\u5BF9\u8DEF\u5F84\uFF08\u76D8\u7B26\u6216 / \u5F00\u5934\uFF09",
-      workerLeadOnly: "\u4EC5\u8D1F\u8D23\u4EBA\u6216\u770B\u677F\u7BA1\u5BB6\u53EF\u6539\u6210\u5458",
       tabDetail: "\u8BE6\u60C5",
       tabGraph: "\u6267\u884C\u56FE",
       graphOnlyRunning: "\u4EC5\u6267\u884C\u4E2D",
@@ -2171,6 +2204,8 @@ ${GUEST_UI_LOOK_CSS}`;
     stateNodes: [],
     groupNodes: [],
     expanded: /* @__PURE__ */ new Set(),
+    projects: [],
+    collapsedProjects: /* @__PURE__ */ new Set(),
     errors: [],
     loadError: "",
     loading: false,
@@ -2291,6 +2326,16 @@ ${GUEST_UI_LOOK_CSS}`;
         const taskId = key.split("\0")[0];
         if (!S.tasks.has(taskId)) S.infoOpen.delete(key);
       }
+      const liveProjectKeys = /* @__PURE__ */ new Set();
+      for (const task of S.tasks.values()) {
+        for (const member of task.members || []) {
+          const live = S.live.get(member.sessionId);
+          liveProjectKeys.add(resolveProject(pickMemberDir(live && live.directory, member.directory), S.projects).key || "");
+        }
+      }
+      for (const key of [...S.collapsedProjects]) {
+        if (!liveProjectKeys.has(key)) S.collapsedProjects.delete(key);
+      }
       S.errors = Array.isArray(data.errors) ? data.errors : [];
       S.boardAt = Number(data.generatedAt) || Date.now();
       const runtime = data.runtime && typeof data.runtime === "object" ? data.runtime : {};
@@ -2364,6 +2409,7 @@ ${GUEST_UI_LOOK_CSS}`;
   async function refreshHost() {
     const snapshot = await host.listProjects().catch(() => null);
     const projects = snapshot && Array.isArray(snapshot.projects) ? snapshot.projects : [];
+    S.projects = projects.filter((project) => project && project.id && project.directory).map((project) => ({ id: String(project.id), path: String(project.directory), label: String(project.name || "") })).sort((a, b) => b.path.length - a.path.length);
     const snapshots = [];
     for (const project of projects) {
       if (!project || !project.id) continue;
@@ -2776,7 +2822,7 @@ ${GUEST_UI_LOOK_CSS}`;
         S.selected = task.id;
         render();
       };
-      if (canReorderBoard() && S.sort === "manual") {
+      if (S.sort === "manual") {
         item.draggable = true;
         item.addEventListener("dragstart", (event) => {
           S.dragTaskId = task.id;
@@ -2809,7 +2855,7 @@ ${GUEST_UI_LOOK_CSS}`;
     const row = document.createElement("div");
     row.className = "row";
     const isLeadMember = Boolean(member.isLead) || task.coordinator === member.sessionId;
-    if (!isLeadMember && canManageTask(task)) {
+    if (!isLeadMember) {
       const handle = document.createElement("span");
       handle.className = "handle";
       handle.textContent = "\u22EE\u22EE";
@@ -2929,7 +2975,7 @@ ${GUEST_UI_LOOK_CSS}`;
     renderState(state, member);
     S.stateNodes.push({ el: state, member });
     row.append(info, state);
-    if (!isLeadMember && canManageTask(task)) {
+    if (!isLeadMember) {
       const more = button2("\u22EF", "tiny", () => toggleWorkerMenu(task, member), t("workerMenu"));
       more.setAttribute("aria-label", t("workerMenu"));
       more.disabled = S.workerBusy;
@@ -2952,10 +2998,6 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   function toggleWorkerMenu(task, member) {
     if (S.workerBusy) return;
-    if (!canManageTask(task)) {
-      toast(t("workerLeadOnly"), "error");
-      return;
-    }
     if (S.workerMenuFor === member.sessionId) {
       resetWorkerMenu();
       renderDetail();
@@ -3051,10 +3093,6 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   async function submitWorkerUpdate(task, member, patch) {
     if (S.workerBusy) return;
-    if (!canManageTask(task)) {
-      toast(t("workerLeadOnly"), "error");
-      return;
-    }
     const body = {};
     if (patch.label !== void 0) {
       const label = String(patch.label || "").trim();
@@ -3114,10 +3152,6 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   async function submitWorkerRemove(task, member) {
     if (S.workerBusy) return;
-    if (!canManageTask(task)) {
-      toast(t("workerLeadOnly"), "error");
-      return;
-    }
     if (!S.workerRemoveConfirm) {
       S.workerRemoveConfirm = true;
       S.workerError = "";
@@ -3174,12 +3208,36 @@ ${GUEST_UI_LOOK_CSS}`;
     const groups = /* @__PURE__ */ new Map();
     for (const member of members) {
       const live = liveOf(member);
-      const dir = live && live.directory || member.directory || "";
-      const key = dir ? dir.split(/[\\/]/).filter(Boolean).pop() : t("noFolder");
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(member);
+      const dir = pickMemberDir(live && live.directory, member.directory);
+      const project = resolveProject(dir, S.projects);
+      const { key, label } = groupKeyFor(dir, project.key);
+      if (!groups.has(key)) groups.set(key, { key, label: label || t("noFolder"), project, list: [] });
+      groups.get(key).list.push(member);
     }
     return groups;
+  }
+  function projectHeader(bucket) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "project-group";
+    const collapsed = S.collapsedProjects.has(bucket.key);
+    row.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    const caret = document.createElement("span");
+    caret.className = "project-caret";
+    caret.textContent = collapsed ? "\u25B8" : "\u25BE";
+    const name = document.createElement("span");
+    name.className = "project-name";
+    name.textContent = bucket.label;
+    const count = document.createElement("span");
+    count.className = "project-count";
+    count.textContent = String(bucket.entries.reduce((sum, entry) => sum + entry.list.length, 0));
+    row.append(caret, name, count);
+    row.onclick = () => {
+      if (S.collapsedProjects.has(bucket.key)) S.collapsedProjects.delete(bucket.key);
+      else S.collapsedProjects.add(bucket.key);
+      renderDetail();
+    };
+    return row;
   }
   function groupState(list) {
     const states = list.map((member) => stateOf(member));
@@ -3319,10 +3377,6 @@ ${GUEST_UI_LOOK_CSS}`;
       toast(t("noDirectory"), "error");
       return;
     }
-    if (!S.me || !canManageTask(task)) {
-      toast(t("leadOnly"), "error");
-      return;
-    }
     const title = String(S.newTitle || "").trim() || `${task.id} \xB7 ${t("newSession")}`;
     const label = String(S.newLabel || "").trim();
     const agent = S.newAgent || "\u5206\u6863\u5F00\u53D1\u4E3B\u4EE3\u7406";
@@ -3395,7 +3449,8 @@ ${GUEST_UI_LOOK_CSS}`;
     toast(message, "error");
     renderDetail();
   }
-  function groupHeader(task, key, list, hasCoord) {
+  function groupHeader(task, group, hasCoord) {
+    const key = group.key;
     const row = document.createElement("div");
     row.className = "group" + (hasCoord ? " coord" : "");
     const open = S.expanded.has(key);
@@ -3404,7 +3459,7 @@ ${GUEST_UI_LOOK_CSS}`;
     caret.textContent = open ? "\u25BE" : "\u25B8";
     const name = document.createElement("span");
     name.className = "group-name";
-    name.textContent = key;
+    name.textContent = group.label;
     if (hasCoord) {
       const tag = document.createElement("span");
       tag.className = "tag coord";
@@ -3413,8 +3468,8 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     const state = document.createElement("span");
     state.className = "state";
-    paintGroupState(state, list);
-    S.groupNodes.push({ el: state, list });
+    paintGroupState(state, group.list);
+    S.groupNodes.push({ el: state, list: group.list });
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "group-toggle";
@@ -3425,14 +3480,13 @@ ${GUEST_UI_LOOK_CSS}`;
       if (S.newFor === newSessionKey(task, key)) S.newFor = "";
       renderDetail();
     };
-    const dir = groupDirectory(list);
-    const canManage = canManageTask(task);
-    const canCreate = Boolean(dir) && canManage;
+    const dir = groupDirectory(group.list);
+    const canCreate = Boolean(dir);
     const add = document.createElement("button");
     add.type = "button";
     add.className = "btn accent group-add";
     add.textContent = "+";
-    add.title = !dir ? t("noDirectory") : !canManage ? t("leadOnly") : t("newSession");
+    add.title = !dir ? t("noDirectory") : t("newSession");
     add.setAttribute("aria-label", add.title);
     add.disabled = !canCreate;
     add.onclick = (event) => {
@@ -3501,12 +3555,6 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     return box;
   }
-  function isLeadOf(task) {
-    return Boolean(S.me) && S.me === task.coordinator;
-  }
-  function isOperator() {
-    return Boolean(S.me) && S.operators instanceof Set && S.operators.has(S.me);
-  }
   function operatorSessionId() {
     if (!(S.operators instanceof Set)) return "";
     for (const id of S.operators) {
@@ -3531,18 +3579,11 @@ ${GUEST_UI_LOOK_CSS}`;
       void gotoSession(ses).catch((error) => toast(String(error && error.code || "ERR"), "error"));
     };
   }
-  function canManageTask(task) {
-    return isLeadOf(task) || isOperator();
-  }
   function validLinkHref(href) {
     const value = String(href || "");
     return /^https?:\/\//i.test(value) || value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\");
   }
   function startLinksEdit(task) {
-    if (!canManageTask(task)) {
-      toast(t("leadOnlyLinks"), "error");
-      return;
-    }
     if (S.linksBusy) return;
     if (S.linksEditFor && S.linksEditFor !== task.id) {
       S.linksDraft = [];
@@ -3621,10 +3662,6 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   async function submitLinks(task) {
     if (S.linksBusy) return;
-    if (!canManageTask(task)) {
-      toast(t("leadOnlyLinks"), "error");
-      return;
-    }
     const cleaned = [];
     for (const item of S.linksDraft) {
       const label = String(item && item.label || "").trim();
@@ -3692,10 +3729,6 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   async function submitStatus(task, status) {
     if (S.statusBusy) return;
-    if (!canManageTask(task)) {
-      toast(t("leadOnlyStatus"), "error");
-      return;
-    }
     if (task.status === status) return;
     S.statusBusy = true;
     renderDetail();
@@ -3738,16 +3771,7 @@ ${GUEST_UI_LOOK_CSS}`;
     toast(t("statusSaved") + " \xB7 " + statusLabel(status), "success");
     await loadBoard(false);
   }
-  function canReorderBoard() {
-    if (isOperator()) return true;
-    if (!S.tasks || typeof S.tasks.values !== "function") return false;
-    for (const task of S.tasks.values()) {
-      if (isLeadOf(task)) return true;
-    }
-    return false;
-  }
   async function reorderTasks(fromId, toId) {
-    if (!canReorderBoard()) return;
     const from = S.ids.indexOf(fromId);
     const to = S.ids.indexOf(toId);
     if (from < 0 || to < 0 || from === to) return;
@@ -3788,7 +3812,6 @@ ${GUEST_UI_LOOK_CSS}`;
     await loadBoard(false);
   }
   async function reorderWorkers(task, fromId, toId) {
-    if (!canManageTask(task)) return;
     if (!fromId || !toId || fromId === toId) return;
     const workerIds = (task.members || []).filter((m) => m && m.sessionId && m.sessionId !== task.coordinator && !m.isLead).map((m) => m.sessionId);
     const from = workerIds.indexOf(fromId);
@@ -4185,17 +4208,12 @@ ${GUEST_UI_LOOK_CSS}`;
     phaseTag.className = "tag";
     phaseTag.textContent = task.status === "blocked" ? t("statusBlocked") : t("phase_" + taskPhase(task));
     head.appendChild(phaseTag);
-    const canManage = canManageTask(task);
     const statusBar = document.createElement("span");
     statusBar.className = "status-bar";
     for (const choice of STATUS_OPTIONS) {
       const statusBtn = button2(statusLabel(choice), "tiny" + (task.status === choice ? " active" : ""), () => void submitStatus(task, choice));
       statusBtn.dataset.status = choice;
-      statusBtn.disabled = !canManage || S.statusBusy;
-      if (!canManage) {
-        statusBtn.title = t("leadOnlyStatus");
-        statusBtn.setAttribute("aria-disabled", "true");
-      }
+      statusBtn.disabled = S.statusBusy;
       statusBar.appendChild(statusBtn);
     }
     head.appendChild(statusBar);
@@ -4251,85 +4269,87 @@ ${GUEST_UI_LOOK_CSS}`;
       box.appendChild(warn);
     } else {
       const groups = groupMembers(members);
-      const entries = [...groups.entries()].map(([key, list]) => {
-        const hasCoord = Boolean(task.coordinator) && list.some((m) => m.sessionId === task.coordinator);
-        const st = groupState(list);
+      const entries = [...groups.values()].map((group) => {
+        const hasCoord = Boolean(task.coordinator) && group.list.some((m) => m.sessionId === task.coordinator);
+        const st = groupState(group.list);
         const rank = hasCoord ? 0 : st === "running" || st === "running-child" ? 1 : st === "waiting" ? 2 : st === "failed" ? 3 : st === "done" ? 4 : 5;
-        return { key, list, hasCoord, rank };
+        return { ...group, hasCoord, rank };
       });
       entries.sort((a, b) => a.rank - b.rank);
+      const buckets = /* @__PURE__ */ new Map();
       for (const entry of entries) {
-        const ordered = [...entry.list].sort((a, b) => (b.sessionId === task.coordinator ? 1 : 0) - (a.sessionId === task.coordinator ? 1 : 0));
-        box.appendChild(groupHeader(task, entry.key, entry.list, entry.hasCoord));
-        if (S.newFor === newSessionKey(task, entry.key)) {
-          box.appendChild(newSessionEditor(task, entry.key, entry.list, groupDirectory(entry.list)));
+        const projectKey = entry.project.key || "";
+        if (!buckets.has(projectKey)) buckets.set(projectKey, { key: projectKey, label: entry.project.label || t("noFolder"), entries: [] });
+        buckets.get(projectKey).entries.push(entry);
+      }
+      for (const bucket of buckets.values()) {
+        box.appendChild(projectHeader(bucket));
+        if (S.collapsedProjects.has(bucket.key)) continue;
+        for (const entry of bucket.entries) {
+          const ordered = [...entry.list].sort((a, b) => (b.sessionId === task.coordinator ? 1 : 0) - (a.sessionId === task.coordinator ? 1 : 0));
+          box.appendChild(groupHeader(task, entry, entry.hasCoord));
+          if (S.newFor === newSessionKey(task, entry.key)) {
+            box.appendChild(newSessionEditor(task, entry.key, entry.list, groupDirectory(entry.list)));
+          }
+          if (!S.expanded.has(entry.key)) continue;
+          const grid = document.createElement("div");
+          grid.className = "members";
+          for (const member of ordered) grid.appendChild(memberRow(task, member, entry.key));
+          box.appendChild(grid);
         }
-        if (!S.expanded.has(entry.key)) continue;
-        const grid = document.createElement("div");
-        grid.className = "members";
-        for (const member of ordered) grid.appendChild(memberRow(task, member, entry.key));
-        box.appendChild(grid);
       }
     }
-    if (task.links.length || canManage) {
-      const section = document.createElement("section");
-      section.className = "task-links";
-      const head2 = document.createElement("div");
-      head2.className = "task-links-head";
-      const heading = document.createElement("div");
-      heading.className = "task-links-title";
-      heading.textContent = t("links");
-      head2.appendChild(heading);
-      if (S.linksEditFor !== task.id) {
-        const manage = button2(t("manageLinks"), "accent", () => startLinksEdit(task));
-        manage.disabled = !canManage;
-        if (!canManage) {
-          manage.title = t("leadOnlyLinks");
-          manage.setAttribute("aria-disabled", "true");
-        }
-        head2.appendChild(manage);
-      }
-      section.appendChild(head2);
-      if (S.linksEditFor === task.id) {
-        section.appendChild(linksEditor(task));
-      } else if (task.links.length) {
-        const list = document.createElement("div");
-        list.className = "task-links-list";
-        for (const link of task.links) {
-          const href = String(link && link.href || "");
-          if (!validLinkHref(href)) continue;
-          const a = document.createElement("a");
-          a.className = "task-link";
-          a.href = href;
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          a.title = href;
-          const icon2 = document.createElement("span");
-          icon2.className = "task-link-icon";
-          icon2.setAttribute("aria-hidden", "true");
-          icon2.textContent = "\u2197";
-          const text = document.createElement("span");
-          text.className = "task-link-label";
-          text.textContent = link.label || href;
-          a.append(icon2, text);
-          a.onclick = (event) => {
-            if (typeof host.openUrl === "function") {
-              event.preventDefault();
-              void Promise.resolve(host.openUrl(href)).catch(() => {
-              });
-            }
-          };
-          list.appendChild(a);
-        }
-        section.appendChild(list);
-      } else {
-        const empty = document.createElement("div");
-        empty.className = "task-links-empty";
-        empty.textContent = t("linkEmpty");
-        section.appendChild(empty);
-      }
-      box.appendChild(section);
+    const section = document.createElement("section");
+    section.className = "task-links";
+    const linksHead = document.createElement("div");
+    linksHead.className = "task-links-head";
+    const heading = document.createElement("div");
+    heading.className = "task-links-title";
+    heading.textContent = t("links");
+    linksHead.appendChild(heading);
+    if (S.linksEditFor !== task.id) {
+      linksHead.appendChild(button2(t("manageLinks"), "accent", () => startLinksEdit(task)));
     }
+    section.appendChild(linksHead);
+    if (S.linksEditFor === task.id) {
+      section.appendChild(linksEditor(task));
+    } else if (task.links.length) {
+      const list = document.createElement("div");
+      list.className = "task-links-list";
+      for (const link of task.links) {
+        const href = String(link && link.href || "");
+        if (!validLinkHref(href)) continue;
+        const a = document.createElement("a");
+        a.className = "task-link";
+        a.href = href;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.title = href;
+        const icon2 = document.createElement("span");
+        icon2.className = "task-link-icon";
+        icon2.setAttribute("aria-hidden", "true");
+        icon2.textContent = "\u2197";
+        const text = document.createElement("span");
+        text.className = "task-link-label";
+        text.textContent = link.label || href;
+        a.append(icon2, text);
+        a.onclick = (event) => {
+          if (typeof host.openUrl === "function") {
+            event.preventDefault();
+            void Promise.resolve(host.openUrl(href)).catch(() => {
+            });
+          }
+        };
+        list.appendChild(a);
+      }
+      section.appendChild(list);
+    } else {
+      const empty = document.createElement("div");
+      empty.className = "task-links-empty";
+      empty.textContent = t("linkEmpty");
+      section.appendChild(empty);
+    }
+    box.appendChild(section);
     box.scrollTop = scroll;
   }
   function render() {

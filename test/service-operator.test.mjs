@@ -84,11 +84,13 @@ async function setup(t) {
   )
 
   const hostHits = []
+  let hostSeq = 0
   const host = http.createServer((req, res) => {
     hostHits.push({ method: req.method, url: req.url, headers: req.headers })
     if (req.method === "POST" && req.url === "/api/session") {
+      hostSeq += 1
       res.writeHead(200, { "content-type": "application/json" })
-      res.end(JSON.stringify({ data: { id: "ses_opNew" } }))
+      res.end(JSON.stringify({ data: { id: hostSeq === 1 ? "ses_opNew" : "ses_opNew" + hostSeq } }))
       return
     }
     res.writeHead(404, { "content-type": "application/json" })
@@ -157,14 +159,14 @@ async function setup(t) {
   return { home, taskHub, boardTasks, worktreeDir, recordPath, recordText, operatorsPath, port, token, baseUrl, hostHits, request }
 }
 
-test("service allows board operator on /task-worker and /task-links; rejects strangers and bad/missing whitelist", async (t) => {
+test("service exposes board operators on /board and allows any session to write", async (t) => {
   const fx = await setup(t)
 
   const board = await fx.request("/board")
   assert.equal(board.status, 200, board.text)
   assert.deepEqual(board.json.runtime.operators, ["ses_opSvc"])
 
-  // operator 调 /task-worker
+  // 看板管家会话调 /task-worker（session 仅作审计）
   const worker = await fx.request("/task-worker", {
     method: "POST",
     body: { taskId: "task-ops", session: "ses_opSvc", title: "op 建会话", directory: fx.worktreeDir, expectRev: 1 }
@@ -177,31 +179,16 @@ test("service allows board operator on /task-worker and /task-links; rejects str
   assert.equal(record.workers.length, 1)
   assert.equal(record.workers[0].sessionId, "ses_opNew")
 
-  // operator 调 /task-links
+  // 任意会话调 /task-links：写入口不再校验负责人或看板管家
   const links = await fx.request("/task-links", {
     method: "POST",
-    body: { taskId: "task-ops", session: "ses_opSvc", expectRev: 2, links: [{ label: "MR 1", href: "https://example.com/mr/1" }] }
+    body: { taskId: "task-ops", session: "ses_stranger", expectRev: 2, links: [{ label: "MR 1", href: "https://example.com/mr/1" }] }
   })
   assert.equal(links.status, 200, links.text)
   assert.equal(links.json.record.rev, 3)
   assert.deepEqual(links.json.links, [{ label: "MR 1", href: "https://example.com/mr/1" }])
 
-  // 非 operator 仍 403
-  const strangerWorker = await fx.request("/task-worker", {
-    method: "POST",
-    body: { taskId: "task-ops", session: "ses_stranger", title: "x", directory: fx.worktreeDir }
-  })
-  assert.equal(strangerWorker.status, 403)
-  assert.equal(strangerWorker.json.error, "lead-mismatch")
-  const strangerLinks = await fx.request("/task-links", {
-    method: "POST",
-    body: { taskId: "task-ops", session: "ses_stranger", links: [] }
-  })
-  assert.equal(strangerLinks.status, 403)
-  assert.equal(strangerLinks.json.error, "lead-mismatch")
-
-  const recordAfter = fs.readFileSync(fx.recordPath, "utf8")
-  // 白名单损坏：不放行、/board 仍 200 且 operators=[]
+  // 白名单损坏：/board 仍 200 且 operators=[]，但写入口不依赖白名单
   fs.writeFileSync(fx.operatorsPath, "{bad")
   const boardBad = await fx.request("/board")
   assert.equal(boardBad.status, 200, boardBad.text)
@@ -210,10 +197,10 @@ test("service allows board operator on /task-worker and /task-links; rejects str
     method: "POST",
     body: { taskId: "task-ops", session: "ses_opSvc", expectRev: 3, links: [] }
   })
-  assert.equal(badLinks.status, 403)
-  assert.equal(fs.readFileSync(fx.recordPath, "utf8"), recordAfter)
+  assert.equal(badLinks.status, 200, badLinks.text)
+  assert.equal(badLinks.json.record.rev, 4)
 
-  // 白名单删除：同样拒绝
+  // 白名单删除：/board operators=[]，写入口仍可用
   fs.unlinkSync(fx.operatorsPath)
   const boardMissing = await fx.request("/board")
   assert.equal(boardMissing.status, 200)
@@ -222,8 +209,8 @@ test("service allows board operator on /task-worker and /task-links; rejects str
     method: "POST",
     body: { taskId: "task-ops", session: "ses_opSvc", title: "x", directory: fx.worktreeDir }
   })
-  assert.equal(missingWorker.status, 403)
-  assert.equal(fs.readFileSync(fx.recordPath, "utf8"), recordAfter)
+  assert.equal(missingWorker.status, 201, missingWorker.text)
+  assert.equal(missingWorker.json.record.rev, 5)
 
   // 其它端点回归
   const health = await fx.request("/health")

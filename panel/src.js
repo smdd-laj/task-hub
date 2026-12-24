@@ -10,7 +10,10 @@ import {
   filterGraphTree,
   flattenGraphTree,
   graphStatusCounts,
-  agentBadge
+  agentBadge,
+  resolveProject,
+  groupKeyFor,
+  pickMemberDir
 } from "./logic.mjs"
 
 const host = connectHost()
@@ -44,7 +47,6 @@ const DICT = {
     newSessionLabel: "Display name (optional)", newSessionAgent: "Agent",
     creating: "Creating", cancel: "Cancel",
     noDirectory: "This group has no absolute path to create in",
-    leadOnly: "Only the lead session or board operator can create sessions",
     sessionCreated: "Session created",
     orphanSession: "Session created but not saved to the record — copy the id and repair with record-set",
     copyId: "Copy id",
@@ -55,8 +57,6 @@ const DICT = {
     removeLink: "Remove", save: "Save", saving: "Saving", linksSaved: "Links saved",
     linkEmpty: "No links yet",
     linkInvalid: "Each link needs a label (1..80 chars) and an http(s):// or single-/ URL (max 1000)",
-    leadOnlyLinks: "Only the lead session or board operator can edit links",
-    leadOnlyStatus: "Only the lead session or board operator can change status",
     statusSaved: "Status updated",
     operatorEntry: "Board operator",
     operatorEntryTitle: "Open the board operator session",
@@ -72,7 +72,6 @@ const DICT = {
     workerProjectInvalid: "Project must be at most 80 chars",
     workerDirInvalid: "Folder must be at most 500 chars",
     workerDirAbsolute: "Folder must be an absolute path",
-    workerLeadOnly: "Only the lead session or board operator can edit members",
     tabDetail: "Details", tabGraph: "Exec graph",
     graphOnlyRunning: "Running only", graphShowHistory: "Show history sessions",
     graphCount: (running, waiting) => `${running} running \u00b7 ${waiting} waiting`,
@@ -107,7 +106,6 @@ const DICT = {
     newSessionLabel: "显示名（可选，缺省同标题）", newSessionAgent: "代理",
     creating: "创建中", cancel: "取消",
     noDirectory: "这一组拿不到绝对路径，不能建会话",
-    leadOnly: "仅负责人或看板管家可新建",
     sessionCreated: "已建会话",
     orphanSession: "会话已建但记录未写，请复制 id 后用 record-set 补救",
     copyId: "复制 id",
@@ -118,8 +116,6 @@ const DICT = {
     removeLink: "删除", save: "保存", saving: "保存中", linksSaved: "链接已保存",
     linkEmpty: "还没有链接",
     linkInvalid: "每条链接需要 1..80 字文案和 http(s):// 或单 / 链接地址（≤1000）",
-    leadOnlyLinks: "仅负责人或看板管家可管理链接",
-    leadOnlyStatus: "仅负责人或看板管家可改状态",
     statusSaved: "状态已更新",
     operatorEntry: "看板管家",
     operatorEntryTitle: "打开看板管家会话",
@@ -135,7 +131,6 @@ const DICT = {
     workerProjectInvalid: "项目最多 80 字",
     workerDirInvalid: "目录最多 500 字",
     workerDirAbsolute: "目录须为绝对路径（盘符或 / 开头）",
-    workerLeadOnly: "仅负责人或看板管家可改成员",
     tabDetail: "详情", tabGraph: "执行图",
     graphOnlyRunning: "仅执行中", graphShowHistory: "显示历史会话",
     graphCount: (running, waiting) => `${running} 执行中 \u00b7 ${waiting} 等待`,
@@ -156,6 +151,7 @@ const S = {
   pending: new Map(), operators: new Set(),
   stateNodes: [], groupNodes: [],
   expanded: new Set(),
+  projects: [], collapsedProjects: new Set(),
   errors: [], loadError: "", loading: false,
   boardAt: 0, reloadTimer: 0, fallbackTimer: 0, ticker: 0,
   infoOpen: new Set(),
@@ -259,6 +255,17 @@ async function loadBoard(refresh) {
       const taskId = key.split("\u0000")[0]
       if (!S.tasks.has(taskId)) S.infoOpen.delete(key)
     }
+    // 项目折叠状态同理按当前成员解析出的项目键清理，已消失的项目不留键。
+    const liveProjectKeys = new Set()
+    for (const task of S.tasks.values()) {
+      for (const member of task.members || []) {
+        const live = S.live.get(member.sessionId)
+        liveProjectKeys.add(resolveProject(pickMemberDir(live && live.directory, member.directory), S.projects).key || "")
+      }
+    }
+    for (const key of [...S.collapsedProjects]) {
+      if (!liveProjectKeys.has(key)) S.collapsedProjects.delete(key)
+    }
     S.errors = Array.isArray(data.errors) ? data.errors : []
     S.boardAt = Number(data.generatedAt) || Date.now()
     const runtime = data.runtime && typeof data.runtime === "object" ? data.runtime : {}
@@ -341,6 +348,11 @@ function subscribeProject(projectId, projectDirectory) {
 async function refreshHost() {
   const snapshot = await host.listProjects().catch(() => null)
   const projects = snapshot && Array.isArray(snapshot.projects) ? snapshot.projects : []
+  // 详情按宿主项目分组：存 path 供最长前缀匹配，按路径长度降序省掉每次解析重排；未取到项目一律空表（回落目录名）。
+  S.projects = projects
+    .filter((project) => project && project.id && project.directory)
+    .map((project) => ({ id: String(project.id), path: String(project.directory), label: String(project.name || "") }))
+    .sort((a, b) => b.path.length - a.path.length)
   const snapshots = []
   for (const project of projects) {
     if (!project || !project.id) continue
@@ -804,8 +816,8 @@ function renderList() {
       S.selected = task.id
       render()
     }
-    // 任务列表整项拖动排序：仅负责人或看板管家、且当前为手动排序（S.sort === "manual"）时可拖；名称/成员排序下不提供拖动，避免顺序被隐式改写。
-    if (canReorderBoard() && S.sort === "manual") {
+    // 任务列表整项拖动排序：手动排序（S.sort === "manual"）时可拖；名称/成员排序下不提供拖动，避免顺序被隐式改写。
+    if (S.sort === "manual") {
       item.draggable = true
       item.addEventListener("dragstart", (event) => {
         S.dragTaskId = task.id
@@ -838,9 +850,9 @@ function renderList() {
 function memberRow(task, member, groupKey) {
   const row = document.createElement("div")
   row.className = "row"
-  // 成员行拖动排序：非负责人成员且本会话可管理任务时加 ⋮⋮ 手柄；只在同一分组内生效。
+  // 成员行拖动排序：非负责人成员给 ⋮⋮ 手柄；只在同一分组内生效。
   const isLeadMember = Boolean(member.isLead) || task.coordinator === member.sessionId
-  if (!isLeadMember && canManageTask(task)) {
+  if (!isLeadMember) {
     const handle = document.createElement("span")
     handle.className = "handle"
     handle.textContent = "\u22ee\u22ee"
@@ -963,8 +975,8 @@ function memberRow(task, member, groupKey) {
   S.stateNodes.push({ el: state, member })
 
   row.append(info, state)
-  // 成员行「⋯」：非负责人成员且负责人/看板管家可管理时给重命名/编辑/移出入口（负责人是任务锚点，只能由任务状态/记录改，不能移出）。
-  if (!isLeadMember && canManageTask(task)) {
+  // 成员行「⋯」：非负责人成员给重命名/编辑/移出入口（负责人是任务锚点，只能由任务状态/记录改，不能移出）。
+  if (!isLeadMember) {
     const more = button("\u22ef", "tiny", () => toggleWorkerMenu(task, member), t("workerMenu"))
     more.setAttribute("aria-label", t("workerMenu"))
     more.disabled = S.workerBusy
@@ -991,10 +1003,6 @@ function resetWorkerMenu() {
 
 function toggleWorkerMenu(task, member) {
   if (S.workerBusy) return
-  if (!canManageTask(task)) {
-    toast(t("workerLeadOnly"), "error")
-    return
-  }
   // 同一时刻只开一个成员菜单；再点同一个则关闭。
   if (S.workerMenuFor === member.sessionId) {
     resetWorkerMenu()
@@ -1095,10 +1103,6 @@ function workerMenu(task, member) {
 
 async function submitWorkerUpdate(task, member, patch) {
   if (S.workerBusy) return
-  if (!canManageTask(task)) {
-    toast(t("workerLeadOnly"), "error")
-    return
-  }
   const body = {}
   if (patch.label !== undefined) {
     const label = String(patch.label || "").trim()
@@ -1162,10 +1166,6 @@ async function submitWorkerUpdate(task, member, patch) {
 
 async function submitWorkerRemove(task, member) {
   if (S.workerBusy) return
-  if (!canManageTask(task)) {
-    toast(t("workerLeadOnly"), "error")
-    return
-  }
   if (!S.workerRemoveConfirm) {
     S.workerRemoveConfirm = true
     S.workerError = ""
@@ -1222,16 +1222,47 @@ async function postWorkerAction(path, payload) {
   return { code, detail }
 }
 
+/**
+ * 成员按「项目 → worktree/分支」两级分组：先解析目录归属项目，组键用归一化完整目录路径，
+ * 避免不同项目下同名 worktree 目录共用展开/新建/拖动状态。
+ */
 function groupMembers(members) {
   const groups = new Map()
   for (const member of members) {
     const live = liveOf(member)
-    const dir = (live && live.directory) || member.directory || ""
-    const key = dir ? dir.split(/[\\/]/).filter(Boolean).pop() : t("noFolder")
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key).push(member)
+    // 宿主对 worktree 常给短名：优先用绝对目录（与 groupDirectory 同规则），避免归到假项目、键退化成短名。
+    const dir = pickMemberDir(live && live.directory, member.directory)
+    const project = resolveProject(dir, S.projects)
+    const { key, label } = groupKeyFor(dir, project.key)
+    if (!groups.has(key)) groups.set(key, { key, label: label || t("noFolder"), project, list: [] })
+    groups.get(key).list.push(member)
   }
   return groups
+}
+
+/** 项目标题行：显示项目名与会话数，点击折叠该项目下所有 worktree/分支组（状态按项目 key 记）。 */
+function projectHeader(bucket) {
+  const row = document.createElement("button")
+  row.type = "button"
+  row.className = "project-group"
+  const collapsed = S.collapsedProjects.has(bucket.key)
+  row.setAttribute("aria-expanded", collapsed ? "false" : "true")
+  const caret = document.createElement("span")
+  caret.className = "project-caret"
+  caret.textContent = collapsed ? "\u25b8" : "\u25be"
+  const name = document.createElement("span")
+  name.className = "project-name"
+  name.textContent = bucket.label
+  const count = document.createElement("span")
+  count.className = "project-count"
+  count.textContent = String(bucket.entries.reduce((sum, entry) => sum + entry.list.length, 0))
+  row.append(caret, name, count)
+  row.onclick = () => {
+    if (S.collapsedProjects.has(bucket.key)) S.collapsedProjects.delete(bucket.key)
+    else S.collapsedProjects.add(bucket.key)
+    renderDetail()
+  }
+  return row
 }
 
 function groupState(list) {
@@ -1381,10 +1412,6 @@ async function submitNewSession(task, key, list, dir) {
     toast(t("noDirectory"), "error")
     return
   }
-  if (!S.me || !canManageTask(task)) {
-    toast(t("leadOnly"), "error")
-    return
-  }
   const title = String(S.newTitle || "").trim() || `${task.id} · ${t("newSession")}`
   const label = String(S.newLabel || "").trim()
   const agent = S.newAgent || "分档开发主代理"
@@ -1462,7 +1489,8 @@ async function submitNewSession(task, key, list, dir) {
   renderDetail()
 }
 
-function groupHeader(task, key, list, hasCoord) {
+function groupHeader(task, group, hasCoord) {
+  const key = group.key
   const row = document.createElement("div")
   row.className = "group" + (hasCoord ? " coord" : "")
   const open = S.expanded.has(key)
@@ -1471,7 +1499,7 @@ function groupHeader(task, key, list, hasCoord) {
   caret.textContent = open ? "\u25be" : "\u25b8"
   const name = document.createElement("span")
   name.className = "group-name"
-  name.textContent = key
+  name.textContent = group.label
   if (hasCoord) {
     const tag = document.createElement("span")
     tag.className = "tag coord"
@@ -1480,8 +1508,8 @@ function groupHeader(task, key, list, hasCoord) {
   }
   const state = document.createElement("span")
   state.className = "state"
-  paintGroupState(state, list)
-  S.groupNodes.push({ el: state, list })
+  paintGroupState(state, group.list)
+  S.groupNodes.push({ el: state, list: group.list })
   const toggle = document.createElement("button")
   toggle.type = "button"
   toggle.className = "group-toggle"
@@ -1493,14 +1521,13 @@ function groupHeader(task, key, list, hasCoord) {
     renderDetail()
   }
 
-  const dir = groupDirectory(list)
-  const canManage = canManageTask(task)
-  const canCreate = Boolean(dir) && canManage
+  const dir = groupDirectory(group.list)
+  const canCreate = Boolean(dir)
   const add = document.createElement("button")
   add.type = "button"
   add.className = "btn accent group-add"
   add.textContent = "+"
-  add.title = !dir ? t("noDirectory") : !canManage ? t("leadOnly") : t("newSession")
+  add.title = !dir ? t("noDirectory") : t("newSession")
   add.setAttribute("aria-label", add.title)
   add.disabled = !canCreate
   add.onclick = (event) => {
@@ -1579,15 +1606,6 @@ function infoBlock(label, text, key, task = currentTask()) {
   return box
 }
 
-function isLeadOf(task) {
-  return Boolean(S.me) && S.me === task.coordinator
-}
-
-/** 当前会话是否在看板管家白名单（来自 /board runtime.operators）。 */
-function isOperator() {
-  return Boolean(S.me) && S.operators instanceof Set && S.operators.has(S.me)
-}
-
 /** 面板头部固定入口：取 runtime.operators 第一个会话；没有看板管家时隐藏按钮。 */
 function operatorSessionId() {
   if (!(S.operators instanceof Set)) return ""
@@ -1615,21 +1633,12 @@ function updateOperatorEntry() {
   }
 }
 
-/** 可管理任务（新会话/链接）：本任务负责人或看板管家。 */
-function canManageTask(task) {
-  return isLeadOf(task) || isOperator()
-}
-
 function validLinkHref(href) {
   const value = String(href || "")
   return /^https?:\/\//i.test(value) || (value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\"))
 }
 
 function startLinksEdit(task) {
-  if (!canManageTask(task)) {
-    toast(t("leadOnlyLinks"), "error")
-    return
-  }
   if (S.linksBusy) return
   // 不同任务的旧草稿直接丢弃，草稿只服务当前 task.id。
   if (S.linksEditFor && S.linksEditFor !== task.id) {
@@ -1711,10 +1720,6 @@ function linksEditor(task) {
 
 async function submitLinks(task) {
   if (S.linksBusy) return
-  if (!canManageTask(task)) {
-    toast(t("leadOnlyLinks"), "error")
-    return
-  }
   const cleaned = []
   for (const item of S.linksDraft) {
     const label = String((item && item.label) || "").trim()
@@ -1789,10 +1794,6 @@ function statusLabel(status) {
 
 async function submitStatus(task, status) {
   if (S.statusBusy) return
-  if (!canManageTask(task)) {
-    toast(t("leadOnlyStatus"), "error")
-    return
-  }
   if (task.status === status) return
   S.statusBusy = true
   renderDetail()
@@ -1842,18 +1843,7 @@ async function submitStatus(task, status) {
 
 /* ---------------- drag reorder（任务列表 / 成员行，POST /task-order、/task-workers-order） ---------------- */
 
-/** 任务列表整项拖动权限：本会话是看板管家，或是任一任务的负责人。 */
-function canReorderBoard() {
-  if (isOperator()) return true
-  if (!S.tasks || typeof S.tasks.values !== "function") return false
-  for (const task of S.tasks.values()) {
-    if (isLeadOf(task)) return true
-  }
-  return false
-}
-
 async function reorderTasks(fromId, toId) {
-  if (!canReorderBoard()) return
   const from = S.ids.indexOf(fromId)
   const to = S.ids.indexOf(toId)
   if (from < 0 || to < 0 || from === to) return
@@ -1897,7 +1887,6 @@ async function reorderTasks(fromId, toId) {
 }
 
 async function reorderWorkers(task, fromId, toId) {
-  if (!canManageTask(task)) return
   if (!fromId || !toId || fromId === toId) return
   const workerIds = (task.members || [])
     .filter((m) => m && m.sessionId && m.sessionId !== task.coordinator && !m.isLead)
@@ -2333,18 +2322,13 @@ function renderDetail() {
   phaseTag.className = "tag"
   phaseTag.textContent = task.status === "blocked" ? t("statusBlocked") : t("phase_" + taskPhase(task))
   head.appendChild(phaseTag)
-  // 手动切状态：负责人或看板管家可用（四态按钮，当前状态高亮）；其他会话禁用 + tooltip。
-  const canManage = canManageTask(task)
+  // 手动切状态：任何会话可用（四态按钮，当前状态高亮），S.statusBusy 防连点。
   const statusBar = document.createElement("span")
   statusBar.className = "status-bar"
   for (const choice of STATUS_OPTIONS) {
     const statusBtn = button(statusLabel(choice), "tiny" + (task.status === choice ? " active" : ""), () => void submitStatus(task, choice))
     statusBtn.dataset.status = choice
-    statusBtn.disabled = !canManage || S.statusBusy
-    if (!canManage) {
-      statusBtn.title = t("leadOnlyStatus")
-      statusBtn.setAttribute("aria-disabled", "true")
-    }
+    statusBtn.disabled = S.statusBusy
     statusBar.appendChild(statusBtn)
   }
   head.appendChild(statusBar)
@@ -2406,86 +2390,89 @@ function renderDetail() {
     box.appendChild(warn)
   } else {
     const groups = groupMembers(members)
-    const entries = [...groups.entries()].map(([key, list]) => {
-      const hasCoord = Boolean(task.coordinator) && list.some((m) => m.sessionId === task.coordinator)
-      const st = groupState(list)
+    const entries = [...groups.values()].map((group) => {
+      const hasCoord = Boolean(task.coordinator) && group.list.some((m) => m.sessionId === task.coordinator)
+      const st = groupState(group.list)
       const rank = hasCoord ? 0 : st === "running" || st === "running-child" ? 1 : st === "waiting" ? 2 : st === "failed" ? 3 : st === "done" ? 4 : 5
-      return { key, list, hasCoord, rank }
+      return { ...group, hasCoord, rank }
     })
     entries.sort((a, b) => a.rank - b.rank)
+    // 先按项目分桶（桶顺序沿用组排序：有负责人的项目在前），再逐项目渲染标题行 + worktree/分支组。
+    const buckets = new Map()
     for (const entry of entries) {
-      const ordered = [...entry.list].sort((a, b) => (b.sessionId === task.coordinator ? 1 : 0) - (a.sessionId === task.coordinator ? 1 : 0))
-      box.appendChild(groupHeader(task, entry.key, entry.list, entry.hasCoord))
-      if (S.newFor === newSessionKey(task, entry.key)) {
-        box.appendChild(newSessionEditor(task, entry.key, entry.list, groupDirectory(entry.list)))
+      const projectKey = entry.project.key || ""
+      if (!buckets.has(projectKey)) buckets.set(projectKey, { key: projectKey, label: entry.project.label || t("noFolder"), entries: [] })
+      buckets.get(projectKey).entries.push(entry)
+    }
+    for (const bucket of buckets.values()) {
+      box.appendChild(projectHeader(bucket))
+      if (S.collapsedProjects.has(bucket.key)) continue
+      for (const entry of bucket.entries) {
+        const ordered = [...entry.list].sort((a, b) => (b.sessionId === task.coordinator ? 1 : 0) - (a.sessionId === task.coordinator ? 1 : 0))
+        box.appendChild(groupHeader(task, entry, entry.hasCoord))
+        if (S.newFor === newSessionKey(task, entry.key)) {
+          box.appendChild(newSessionEditor(task, entry.key, entry.list, groupDirectory(entry.list)))
+        }
+        if (!S.expanded.has(entry.key)) continue
+        const grid = document.createElement("div")
+        grid.className = "members"
+        for (const member of ordered) grid.appendChild(memberRow(task, member, entry.key))
+        box.appendChild(grid)
       }
-      if (!S.expanded.has(entry.key)) continue
-      const grid = document.createElement("div")
-      grid.className = "members"
-      for (const member of ordered) grid.appendChild(memberRow(task, member, entry.key))
-      box.appendChild(grid)
     }
   }
 
-  if (task.links.length || canManage) {
-    const section = document.createElement("section")
-    section.className = "task-links"
-    const head = document.createElement("div")
-    head.className = "task-links-head"
-    const heading = document.createElement("div")
-    heading.className = "task-links-title"
-    heading.textContent = t("links")
-    head.appendChild(heading)
-    if (S.linksEditFor !== task.id) {
-      // 负责人或看板管家可用；其他人显示禁用占位按钮 + 提示。
-      const manage = button(t("manageLinks"), "accent", () => startLinksEdit(task))
-      manage.disabled = !canManage
-      if (!canManage) {
-        manage.title = t("leadOnlyLinks")
-        manage.setAttribute("aria-disabled", "true")
-      }
-      head.appendChild(manage)
-    }
-    section.appendChild(head)
-    if (S.linksEditFor === task.id) {
-      section.appendChild(linksEditor(task))
-    } else if (task.links.length) {
-      const list = document.createElement("div")
-      list.className = "task-links-list"
-      for (const link of task.links) {
-        const href = String((link && link.href) || "")
-        if (!validLinkHref(href)) continue
-        const a = document.createElement("a")
-        a.className = "task-link"
-        a.href = href
-        a.target = "_blank"
-        a.rel = "noopener noreferrer"
-        a.title = href
-        const icon = document.createElement("span")
-        icon.className = "task-link-icon"
-        icon.setAttribute("aria-hidden", "true")
-        icon.textContent = "↗"
-        const text = document.createElement("span")
-        text.className = "task-link-label"
-        text.textContent = link.label || href
-        a.append(icon, text)
-        a.onclick = (event) => {
-          if (typeof host.openUrl === "function") {
-            event.preventDefault()
-            void Promise.resolve(host.openUrl(href)).catch(() => {})
-          }
-        }
-        list.appendChild(a)
-      }
-      section.appendChild(list)
-    } else {
-      const empty = document.createElement("div")
-      empty.className = "task-links-empty"
-      empty.textContent = t("linkEmpty")
-      section.appendChild(empty)
-    }
-    box.appendChild(section)
+  // 链接区常显：任何会话都可管理（session 仅作审计）。
+  const section = document.createElement("section")
+  section.className = "task-links"
+  const linksHead = document.createElement("div")
+  linksHead.className = "task-links-head"
+  const heading = document.createElement("div")
+  heading.className = "task-links-title"
+  heading.textContent = t("links")
+  linksHead.appendChild(heading)
+  if (S.linksEditFor !== task.id) {
+    linksHead.appendChild(button(t("manageLinks"), "accent", () => startLinksEdit(task)))
   }
+  section.appendChild(linksHead)
+  if (S.linksEditFor === task.id) {
+    section.appendChild(linksEditor(task))
+  } else if (task.links.length) {
+    const list = document.createElement("div")
+    list.className = "task-links-list"
+    for (const link of task.links) {
+      const href = String((link && link.href) || "")
+      if (!validLinkHref(href)) continue
+      const a = document.createElement("a")
+      a.className = "task-link"
+      a.href = href
+      a.target = "_blank"
+      a.rel = "noopener noreferrer"
+      a.title = href
+      const icon = document.createElement("span")
+      icon.className = "task-link-icon"
+      icon.setAttribute("aria-hidden", "true")
+      icon.textContent = "↗"
+      const text = document.createElement("span")
+      text.className = "task-link-label"
+      text.textContent = link.label || href
+      a.append(icon, text)
+      a.onclick = (event) => {
+        if (typeof host.openUrl === "function") {
+          event.preventDefault()
+          void Promise.resolve(host.openUrl(href)).catch(() => {})
+        }
+      }
+      list.appendChild(a)
+    }
+    section.appendChild(list)
+  } else {
+    const empty = document.createElement("div")
+    empty.className = "task-links-empty"
+    empty.textContent = t("linkEmpty")
+    section.appendChild(empty)
+  }
+  box.appendChild(section)
   box.scrollTop = scroll
 }
 
@@ -2498,7 +2485,7 @@ function render() {
 
 /**
  * 当前会话切换（宿主 onSession）：S.me 只来自 onReady 的话切会话后会过期，
- * 导致「本会话」标签与负责人/operator 权限判定误判。空/相同 id 直接忽略，不同则更新并重绘。
+ * 导致「本会话」标签与当前会话标记误判。空/相同 id 直接忽略，不同则更新并重绘。
  */
 function syncCurrentSession(session) {
   const id = session && typeof session.id === "string" ? session.id : ""

@@ -292,9 +292,9 @@ test("CLI record-set guards: --create needs --session; --json cannot change iden
   assert.equal(only.json.error, "missing-fields")
   assert.equal(fs.existsSync(path.join(tasksDir, "task-c2.json")), false)
 
-  // create 的 --json.leadSessionId 与 --session 不一致 → lead-mismatch
+  // create 的 --json.leadSessionId 与 --session 不一致 → lead-session-mismatch
   const mismatch = runCli(home, ["record-set", "--task", "task-c3", "--session", "ses_mine", "--create", "--json", leadOnly])
-  assert.equal(mismatch.json.error, "lead-mismatch")
+  assert.equal(mismatch.json.error, "lead-session-mismatch")
 
   // create 一致则成功
   const same = path.join(home, "lead-same.json")
@@ -305,7 +305,7 @@ test("CLI record-set guards: --create needs --session; --json cannot change iden
 
   // 更新路径 --json 试图改 lead/rev/createdAt/updatedAt/id/未知字段 → 全部拒绝且原文件不变
   for (const [name, patch, expectError] of [
-    ["lead", { leadSessionId: "ses_hijack" }, "lead-mismatch"],
+    ["lead", { leadSessionId: "ses_hijack" }, "lead-immutable"],
     ["rev", { rev: 99 }, "managed-field"],
     ["createdAt", { createdAt: 123 }, "managed-field"],
     ["updatedAt", { updatedAt: 123 }, "managed-field"],
@@ -341,32 +341,20 @@ test("CLI record-*: set/show/list on temp HOME", (t) => {
   assert.equal(show.json.record.rev, 1)
   assert.notEqual(runCli(home, ["record-show", "--task", "task-missing"]).status, 0)
 
-  // 非 lead 更新被拒
-  const wrongLead = runCli(home, [
+  // 任意会话可更新（--session 仅作审计）：rev+1 + 备份
+  const okSet = runCli(home, [
     "record-set",
     "--task",
     "task-act1",
     "--session",
     "ses_other",
     "--line",
-    "偷改"
-  ])
-  assert.notEqual(wrongLead.status, 0)
-  assert.equal(wrongLead.json.error, "not-lead")
-
-  // 正确 lead 更新：rev+1 + 备份
-  const okSet = runCli(home, [
-    "record-set",
-    "--task",
-    "task-act1",
-    "--session",
-    "ses_lead1",
-    "--line",
     "新进展",
     "--expect-rev",
     "1"
   ])
-  assert.equal(okSet.status, 0)
+  assert.equal(okSet.status, 0, okSet.stdout + okSet.stderr)
+  assert.equal(okSet.json.by, "ses_other")
   assert.equal(okSet.json.rev, 2)
   assert.equal(okSet.json.record.statusLine, "新进展")
   assert.ok(fs.existsSync(path.join(taskHub, "board", "backup", "task-act1.bak")))
@@ -441,7 +429,7 @@ test("CLI record-*: set/show/list on temp HOME", (t) => {
     leadJson
   ])
   assert.notEqual(leadMismatch.status, 0)
-  assert.equal(leadMismatch.json.error, "lead-mismatch")
+  assert.equal(leadMismatch.json.error, "lead-session-mismatch")
   const leadJsonOnly = runCli(home, ["record-set", "--task", "task-leadonly", "--create", "--json", leadJson])
   assert.notEqual(leadJsonOnly.status, 0)
   assert.equal(leadJsonOnly.json.error, "missing-fields")
@@ -449,7 +437,7 @@ test("CLI record-*: set/show/list on temp HOME", (t) => {
 
   // 更新路径 --json 试图改 leadSessionId / rev / createdAt / updatedAt / id / 未知顶层字段均被拒，记录不变
   for (const [name, patch, expectError] of [
-    ["lead", { leadSessionId: "ses_hijack" }, "lead-mismatch"],
+    ["lead", { leadSessionId: "ses_hijack" }, "lead-immutable"],
     ["rev", { rev: 99 }, "managed-field"],
     ["createdAt", { createdAt: 123 }, "managed-field"],
     ["updatedAt", { updatedAt: 123 }, "managed-field"],

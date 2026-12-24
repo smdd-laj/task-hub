@@ -158,7 +158,7 @@ test("panel no longer renders the legacy history task list (2026-12-23)", () => 
   assert.equal(LEGACY_DOC_RE.test(main), false)
 })
 
-test("panel restores lead-only new session UI via POST /task-worker without role/prompt/legacy UI", () => {
+test("panel restores new session UI via POST /task-worker for any session without role/prompt/legacy UI", () => {
   const src = read("panel/src.js")
   const main = read("panel/main.js")
   for (const marker of [
@@ -171,7 +171,6 @@ test("panel restores lead-only new session UI via POST /task-worker without role
     "newSessionTitle",
     "newSessionLabel",
     "newSessionAgent",
-    "leadOnly",
     "orphanSession",
     "noDirectory"
   ]) {
@@ -180,7 +179,7 @@ test("panel restores lead-only new session UI via POST /task-worker without role
   for (const marker of ["/task-worker", "newSessionEditor", "submitNewSession", "service-request", "isGuestRequestPath"]) {
     assert.ok(main.includes(marker), "main.js should contain new-session marker " + marker)
   }
-  for (const text of ["新会话", "仅负责人或看板管家可新建", "会话已建但记录未写", "创建中", "取消"]) {
+  for (const text of ["新会话", "会话已建但记录未写", "创建中", "取消"]) {
     assert.ok(src.includes(text), "src.js should contain new-session wording " + text)
   }
   assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false, "src.js must not restore role/initial-message UI")
@@ -189,8 +188,9 @@ test("panel restores lead-only new session UI via POST /task-worker without role
   assert.equal(ROLE_UI_RE.test(main), false)
   assert.equal(LEGACY_DOC_RE.test(src), false)
   assert.equal(LEGACY_DOC_RE.test(main), false)
-  // 仅能解析绝对目录且当前会话是任务 lead 时可用；提交带当前 record.rev
-  assert.ok(/S\.me === task\.coordinator/.test(src), "new-session button must check leadSessionId")
+  // 写入口不再按负责人/看板管家拦人；仍要求能解析唯一绝对目录、提交带当前 record.rev
+  assert.equal(src.includes("canManageTask"), false, "new-session must not be gated by lead/operator")
+  assert.equal(src.includes("仅负责人" + "或看板管家"), false, "no lead-only hint copy left")
   assert.ok(/expectRev:\s*task\.rev/.test(src), "submit should send expectRev from record.rev")
   // duplicate-session 不显示“会话已建但记录未写”，按普通错误提示
   assert.ok(/code !== "duplicate-session"/.test(src), "duplicate-session must not use orphan created hint")
@@ -233,18 +233,16 @@ test("panel shows waiting for pending lead questions and counts lead as active",
   assert.equal(LEGACY_DOC_RE.test(main), false)
 })
 
-test("panel adds lead-only link management via POST /task-links", () => {
+test("panel adds link management via POST /task-links for any session", () => {
   const src = read("panel/src.js")
   const main = read("panel/main.js")
   const html = read("panel/index.html")
   for (const marker of [
     "/task-links",
-    "function isLeadOf",
     "function startLinksEdit",
     "function linksEditor",
     "async function submitLinks",
     "linksEditFor",
-    "S.me === task.coordinator",
     "manageLinks",
     "addLink",
     "removeLink",
@@ -252,22 +250,18 @@ test("panel adds lead-only link management via POST /task-links", () => {
     "linksSaved",
     "expectRev: task.rev",
     "task-links-editor",
-    "manage.disabled = !canManage",
-    "manage.title = t(\"leadOnlyLinks\")",
     "S.linksEditFor !== task.id",
-    "canManageTask(task)",
-    "function isOperator",
-    "function canManageTask",
     "runtime.operators",
     "S.operators",
-    "仅负责人或看板管家可管理链接",
-    "仅负责人或看板管家可新建"
   ]) {
     assert.ok(src.includes(marker), "src.js should contain link management marker " + marker)
   }
-  for (const text of ["管理链接", "添加链接", "保存", "保存中", "链接已保存", "仅负责人或看板管家可管理链接"]) {
+  for (const text of ["管理链接", "添加链接", "保存", "保存中", "链接已保存"]) {
     assert.ok(src.includes(text), "src.js should contain link management wording " + text)
   }
+  // 链接区常显、「管理链接」按钮不再按权限禁用
+  assert.ok(src.includes('linksHead.appendChild(button(t("manageLinks"), "accent", () => startLinksEdit(task)))'), "manage button always rendered")
+  assert.equal(src.includes("manage.disabled"), false, "manage button must not be disabled by permission")
   assert.ok(main.includes("/task-links"), "main.js should call /task-links")
   assert.ok(main.includes("linksEditor") && main.includes("submitLinks"), "main.js should include link editor helpers")
   for (const marker of [".task-links-head", ".task-links-editor", ".task-link-row", ".task-links-actions", ".task-links-empty", ".btn:disabled"]) {
@@ -280,7 +274,7 @@ test("panel adds lead-only link management via POST /task-links", () => {
   assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
 })
 
-test("panel adds four-state status switch via POST /task-status (lead/operator only)", () => {
+test("panel adds four-state status switch via POST /task-status for any session", () => {
   const src = read("panel/src.js")
   const main = read("panel/main.js")
   for (const marker of [
@@ -291,25 +285,23 @@ test("panel adds four-state status switch via POST /task-status (lead/operator o
     "statusBusy",
     "statusBar",
     "statusBar.className = \"status-bar\"",
-    "leadOnlyStatus",
     "statusSaved",
     "expectRev: task.rev",
     "taskId: task.id",
     "session: S.me",
-    "statusBtn.disabled = !canManage || S.statusBusy",
+    "statusBtn.disabled = S.statusBusy",
     "statusBtn.dataset.status = choice",
     "task.status === choice ? \" active\" : \"\"",
-    "statusBtn.title = t(\"leadOnlyStatus\")",
     "await loadBoard(false)",
     "if (code === \"rev-conflict\" || code === \"record-not-found\") await loadBoard(false)"
   ]) {
     assert.ok(src.includes(marker), "src.js should contain status switch marker " + marker)
   }
-  for (const text of ["仅负责人或看板管家可改状态", "状态已更新", "进行中", "阻塞", "已完成", "已废弃"]) {
+  for (const text of ["状态已更新", "进行中", "阻塞", "已完成", "已废弃"]) {
     assert.ok(src.includes(text), "src.js should contain status switch wording " + text)
   }
   assert.ok(/rev: Number\(record\.rev\) \|\| 0/.test(src), "taskOfRecord must expose rev for expectRev")
-  for (const marker of ["/task-status", "function submitStatus", "statusBar", "leadOnlyStatus", "STATUS_OPTIONS"]) {
+  for (const marker of ["/task-status", "function submitStatus", "statusBar", "STATUS_OPTIONS"]) {
     assert.ok(main.includes(marker), "main.js should contain status switch marker " + marker)
   }
   assert.equal(ROLE_UI_RE.test(src), false)
@@ -372,10 +364,10 @@ test("panel syncs the current session (S.me) when the host switches sessions", (
   for (const marker of ["function syncCurrentSession", "host.onSession(syncCurrentSession)", "S.me = id"]) {
     assert.ok(main.includes(marker), "main.js should contain session sync marker " + marker)
   }
-  // 权限仍从 S.me 派生（切会话后随新 S.me 生效）
-  assert.ok(src.includes("return Boolean(S.me) && S.me === task.coordinator"), "isLeadOf must follow S.me")
-  assert.ok(src.includes("return Boolean(S.me) && S.operators instanceof Set && S.operators.has(S.me)"), "isOperator must follow S.me")
-  assert.ok(src.includes("return isLeadOf(task) || isOperator()"), "canManageTask must stay derived from S.me")
+  // 写入口不再按负责人/看板管家拦人；S.me 只用于「本会话」标记与审计 session
+  assert.equal(src.includes("canManageTask"), false, "panel must not gate writes on lead/operator")
+  assert.equal(src.includes("isLeadOf"), false, "panel must not gate writes on task lead")
+  assert.ok(src.includes("return Boolean(S.me) && (task.members || []).some((member) => member.sessionId === S.me)"), "isMine must follow S.me")
   // 同一 id 不得重复渲染（只在不同 id 更新分支里 render）
   const fn = src.slice(src.indexOf("function syncCurrentSession"), src.indexOf("host.onReady("))
   assert.ok(fn.indexOf("if (!id || id === S.me) return") < fn.indexOf("S.me = id"), "same/empty id must return before updating S.me")
@@ -405,10 +397,6 @@ test("panel restores drag reorder for task list (/task-order) and member rows (/
   const src = read("panel/src.js")
   const main = read("panel/main.js")
   for (const marker of [
-    "function canReorderBoard()",
-    "if (isOperator()) return true",
-    "for (const task of S.tasks.values())",
-    "if (isLeadOf(task)) return true",
     "dragTaskId: null, dragId: null, dragGroupKey: null",
     "function reorderTasks(fromId, toId)",
     'path: "/task-order"',
@@ -417,7 +405,7 @@ test("panel restores drag reorder for task list (/task-order) and member rows (/
     "function reorderWorkers(task, fromId, toId)",
     'path: "/task-workers-order"',
     "JSON.stringify({ taskId: task.id, session: S.me, expectRev: task.rev, workerIds })",
-    'if (canReorderBoard() && S.sort === "manual") {',
+    'if (S.sort === "manual") {',
     "item.draggable = true",
     "S.dragTaskId = task.id",
     "event.dataTransfer.effectAllowed = \"move\"",
@@ -434,7 +422,7 @@ test("panel restores drag reorder for task list (/task-order) and member rows (/
     "void reorderWorkers(task, from, member.sessionId)",
     "memberRow(task, member, entry.key)",
     "const isLeadMember = Boolean(member.isLead) || task.coordinator === member.sessionId",
-    "if (!isLeadMember && canManageTask(task)) {",
+    "if (!isLeadMember) {",
     "S.dragTaskId = null",
     "S.dragId = null",
     "S.dragGroupKey = null",
@@ -457,7 +445,7 @@ test("panel restores drag reorder for task list (/task-order) and member rows (/
   for (const marker of ["S.dragTaskId = null", "S.dragId = null", "S.dragGroupKey = null"]) {
     assert.ok(sync.includes(marker), "session switch must clear " + marker)
   }
-  for (const marker of ["canReorderBoard", "reorderTasks", "reorderWorkers", '"/task-order"', '"/task-workers-order"', 'handle.className = "handle"', "dragGroupKey"]) {
+  for (const marker of ["reorderTasks", "reorderWorkers", '"/task-order"', '"/task-workers-order"', 'handle.className = "handle"', "dragGroupKey"]) {
     assert.ok(main.includes(marker), "main.js should contain drag reorder marker " + marker)
   }
   assert.equal(ROLE_UI_RE.test(src), false)
@@ -548,12 +536,11 @@ test("panel renders task graph tab with read-only /task-graph data and prototype
   assert.ok(src.includes("stateOf({ sessionId: node.sessionId })"), "graph status must reuse stateOf")
   assert.equal(src.includes("workerHistory"), false, "worker groups must not be hidden by 24h history rule")
   assert.ok(src.includes("hiddenCounts"), "collapsed groups must surface hidden active counts")
-  // 看板管家（operator）：解析 runtime.operators、canManageTask 守卫、按钮禁用提示
+  // 看板管家（operator）：/board runtime.operators 仍供面板头部固定入口使用；写按钮不再按权限禁用
   assert.ok(src.includes("runtime.operators"), "loadBoard should read runtime.operators")
-  assert.ok(src.includes("S.operators instanceof Set"), "isOperator should check S.operators")
-  assert.equal(src.includes("if (!isLeadOf(task))"), false, "links guards must use canManageTask")
-  assert.equal(src.includes("S.me !== task.coordinator"), false, "new-session guard must use canManageTask")
-  assert.ok((src.match(/canManageTask\(task\)/g) || []).length >= 5, "canManageTask used by buttons and guards")
+  assert.ok(src.includes("S.operators instanceof Set"), "operatorSessionId should check S.operators")
+  assert.equal(src.includes("canManageTask"), false, "panel must not gate writes on lead/operator")
+  assert.equal(src.includes("leadOnly"), false, "panel must not carry lead-only hint copy")
   assert.ok(main.includes("runtime.operators"), "main.js should parse runtime.operators")
 })
 
@@ -621,22 +608,22 @@ test("panel restores member row menu: rename / edit fields / remove via POST /ta
     "workerRemoveConfirm:",
     "workerRemoved:",
     "workerSaved:",
-    "workerLeadOnly:",
     'expectRev: task.rev',
     "workerId: member.sessionId",
-    "if (!isLeadMember && canManageTask(task)) {",
+    "if (!isLeadMember) {",
     'button("\\u22ef", "tiny"',
     'more.setAttribute("aria-label", t("workerMenu"))'
   ]) {
     assert.ok(src.includes(marker), "src.js should contain member menu marker " + marker)
   }
-  for (const text of ["编辑成员", "显示名", "移出任务", "确认移出", "已移出任务（会话保留）", "成员已更新", "仅负责人或看板管家可改成员"]) {
+  for (const text of ["编辑成员", "显示名", "移出任务", "确认移出", "已移出任务（会话保留）", "成员已更新"]) {
     assert.ok(src.includes(text), "src.js should contain member menu wording " + text)
   }
-  // 负责人行不给菜单（负责人是任务锚点，只能随任务状态/记录变）
-  const leadGuard = src.indexOf("if (!isLeadMember && canManageTask(task)) {")
-  assert.ok(leadGuard > 0, "member menu must be guarded by non-lead + canManageTask")
+  // 负责人行不给菜单（负责人是任务锚点，只能随任务状态/记录变）；其余成员不再受权限限制
+  const leadGuard = src.indexOf("if (!isLeadMember) {")
+  assert.ok(leadGuard > 0, "member menu must be guarded by non-lead only")
   assert.ok(src.includes("const isLeadMember = Boolean(member.isLead) || task.coordinator === member.sessionId"))
+  assert.equal(src.includes("canManageTask"), false, "member writes must not be gated by lead/operator")
   // 请求体只带白名单 patch 字段；客户端预校验上限与 record schema 一致；失败先刷新再提示；成功刷新 /board
   const updateSrc = src.slice(src.indexOf("async function submitWorkerUpdate"), src.indexOf("async function submitWorkerRemove"))
   assert.ok(updateSrc.includes('body.label = label'), "rename patch sends label")
@@ -684,7 +671,7 @@ test("panel collapses goal/acceptance/constraints into default-closed sections k
   const src = read("panel/src.js")
   const main = read("panel/main.js")
   const html = read("panel/index.html")
-  const fn = src.slice(src.indexOf("function infoBlock("), src.indexOf("function isLeadOf("))
+  const fn = src.slice(src.indexOf("function infoBlock("), src.indexOf("function operatorSessionId("))
   assert.ok(fn.includes("key"), "infoBlock must accept a stable key")
   assert.ok(fn.includes('task.id + "\\u0000" + key'), "open state key must include task.id")
   assert.ok(fn.includes("S.infoOpen.has(openKey)"), "default state must be read from S.infoOpen (closed when absent)")
@@ -717,4 +704,86 @@ test("panel collapses goal/acceptance/constraints into default-closed sections k
   assert.equal(LEGACY_DOC_RE.test(src), false)
   assert.equal(LEGACY_DOC_RE.test(main), false)
   assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
+})
+
+test("panel groups members by project then worktree/branch with collapsible project rows (2026-12-24)", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  const html = read("panel/index.html")
+  const logic = read("panel/logic.mjs")
+  for (const name of ["normalizeDir", "projectTitle", "resolveProject", "groupKeyFor"]) {
+    assert.ok(logic.includes("export function " + name), "logic.mjs should export " + name)
+  }
+  for (const marker of [
+    "import {",
+    "resolveProject",
+    "groupKeyFor",
+    "projects: [], collapsedProjects: new Set()",
+    "S.projects = projects",
+    "b.path.length - a.path.length",
+    "function groupMembers(members)",
+    "resolveProject(dir, S.projects)",
+    "groupKeyFor(dir, project.key)",
+    "function projectHeader(bucket)",
+    'row.className = "project-group"',
+    "S.collapsedProjects.has(bucket.key)",
+    "S.collapsedProjects.add(bucket.key)",
+    "S.collapsedProjects.delete(bucket.key)",
+    "project-caret",
+    "project-name",
+    "project-count",
+    "box.appendChild(projectHeader(bucket))",
+    "if (S.collapsedProjects.has(bucket.key)) continue",
+    "groupHeader(task, entry, entry.hasCoord)"
+  ]) {
+    assert.ok(src.includes(marker), "src.js should contain project grouping marker " + marker)
+  }
+  // 组键用归一化完整目录路径（不再用目录最后一段作 key），显示名与 key 分离
+  const gm = src.slice(src.indexOf("function groupMembers(members)"), src.indexOf("function projectHeader("))
+  assert.equal(gm.includes("dir.split("), false, "group key must not be the last path segment")
+  assert.ok(gm.includes('label: label || t("noFolder")'), "group object must carry key + label")
+  const gh = src.slice(src.indexOf("function groupHeader(task, group, hasCoord)"), src.indexOf("function infoBlock("))
+  assert.ok(gh.includes("const key = group.key"), "group header key must come from the group object")
+  assert.ok(gh.includes("name.textContent = group.label"), "group header must render the display label")
+  // 宿主短名 live 不得盖掉记录里的绝对目录（与 groupDirectory 同规则）
+  assert.ok(src.includes("pickMemberDir(live && live.directory, member.directory)"), "groupMembers must prefer absolute dirs via pickMemberDir")
+  // 项目折叠状态按当前成员项目键清理（同 infoOpen）
+  const lb = src.slice(src.indexOf("async function loadBoard"), src.indexOf("/* ---------------- sessions"))
+  assert.ok(lb.includes("liveProjectKeys"), "loadBoard must compute live project keys")
+  assert.ok(lb.includes("S.collapsedProjects.delete(key)"), "loadBoard must drop collapsed keys of vanished projects")
+  // 项目清单来自 listProjects（失败回落空表），项目标题行可折叠、右侧会话数
+  const refresh = src.slice(src.indexOf("async function refreshHost"), src.indexOf("function scheduleDebouncedReload"))
+  assert.ok(refresh.includes("host.listProjects()"))
+  assert.ok(refresh.includes("project.name"))
+  assert.ok(refresh.includes('id: String(project.id), path: String(project.directory)'))
+  // 既有守卫/交互保留
+  for (const marker of ["newSessionKey", "groupDirectory", "memberRow(task, member, entry.key)", "dragGroupKey", "S.expanded.has(entry.key)", "S.dragGroupKey !== groupKey"]) {
+    assert.ok(src.includes(marker), "kept marker " + marker)
+  }
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
+  for (const marker of ["project-group", "projectHeader", "resolveProject", "groupKeyFor", "collapsedProjects"]) {
+    assert.ok(main.includes(marker), "main.js should contain project grouping marker " + marker)
+  }
+  for (const marker of [".project-group", ".project-caret", ".project-name", ".project-count"]) {
+    assert.ok(html.includes(marker), "index.html should contain project grouping style " + marker)
+  }
+})
+
+test("panel no longer gates writes on task lead or board operator (2026-12-24)", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  for (const marker of ["canManageTask", "canReorderBoard", "isLeadOf", "isOperator()", "leadOnly", "leadOnlyLinks", "leadOnlyStatus", "workerLeadOnly", "lead-" + "mismatch"]) {
+    assert.equal(src.includes(marker), false, "src.js must not contain " + marker)
+  }
+  for (const marker of ["canManageTask", "canReorderBoard", "leadOnly", "leadOnlyStatus", "workerLeadOnly", "lead-" + "mismatch"]) {
+    assert.equal(main.includes(marker), false, "main.js must not contain " + marker)
+  }
+  // 保留项：唯一绝对目录、负责人行不给「⋯」/拖动、防连点、手动排序、看板管家头部入口、审计 session
+  for (const marker of ["groupDirectory", "S.statusBusy", "S.workerBusy", "S.linksBusy", 'S.sort === "manual"', "operatorSessionId", "updateOperatorEntry", "session: S.me", "expectRev: task.rev"]) {
+    assert.ok(src.includes(marker), "kept marker " + marker)
+  }
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
 })
