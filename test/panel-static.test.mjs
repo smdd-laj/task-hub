@@ -401,6 +401,72 @@ test("panel syncs the current session (S.me) when the host switches sessions", (
   assert.equal(LEGACY_DOC_RE.test(main), false)
 })
 
+test("panel restores drag reorder for task list (/task-order) and member rows (/task-workers-order)", () => {
+  const src = read("panel/src.js")
+  const main = read("panel/main.js")
+  for (const marker of [
+    "function canReorderBoard()",
+    "if (isOperator()) return true",
+    "for (const task of S.tasks.values())",
+    "if (isLeadOf(task)) return true",
+    "dragTaskId: null, dragId: null, dragGroupKey: null",
+    "function reorderTasks(fromId, toId)",
+    'path: "/task-order"',
+    "JSON.stringify({ session: S.me, ids: S.ids.slice() })",
+    "S.ids = beforeIds",
+    "function reorderWorkers(task, fromId, toId)",
+    'path: "/task-workers-order"',
+    "JSON.stringify({ taskId: task.id, session: S.me, expectRev: task.rev, workerIds })",
+    'if (canReorderBoard() && S.sort === "manual") {',
+    "item.draggable = true",
+    "S.dragTaskId = task.id",
+    "event.dataTransfer.effectAllowed = \"move\"",
+    "void reorderTasks(from, task.id)",
+    'const handle = document.createElement("span")',
+    'handle.className = "handle"',
+    'handle.textContent = "\\u22ee\\u22ee"',
+    "handle.draggable = true",
+    "S.dragId = member.sessionId",
+    "S.dragGroupKey = groupKey",
+    'row.classList.add("dragging")',
+    "if (S.dragGroupKey !== groupKey) return",
+    "if (fromGroup !== groupKey) return",
+    "void reorderWorkers(task, from, member.sessionId)",
+    "memberRow(task, member, entry.key)",
+    "const isLeadMember = Boolean(member.isLead) || task.coordinator === member.sessionId",
+    "if (!isLeadMember && canManageTask(task)) {",
+    "S.dragTaskId = null",
+    "S.dragId = null",
+    "S.dragGroupKey = null",
+    "dragWorker",
+    "拖动调整组内顺序",
+    "Drag to reorder within the group"
+  ]) {
+    assert.ok(src.includes(marker), "src.js should contain drag reorder marker " + marker)
+  }
+  // 拖动不得隐式切排序：仅在手动排序下 draggable，dragstart 不再改写 S.sort
+  assert.equal(src.includes('S.sort = "manual"'), false, "task drag must not switch sort mode on dragstart")
+  // 失败处理：task-order 恢复 beforeIds 并提示；workers-order rev 冲突/记录不存在先刷新
+  const rt = src.slice(src.indexOf("async function reorderTasks"), src.indexOf("async function reorderWorkers"))
+  assert.ok(rt.includes("S.ids = beforeIds"), "task reorder failure must restore previous order")
+  assert.ok(rt.includes('toast(code + (detail ? " · " + detail : ""), "error")'), "task reorder failure must toast error")
+  const rw = src.slice(src.indexOf("async function reorderWorkers"), src.indexOf("/* ---------------- task graph"))
+  assert.ok(rw.includes('if (code === "rev-conflict" || code === "record-not-found") await loadBoard(false)'))
+  // syncCurrentSession 清 drag 状态
+  const sync = src.slice(src.indexOf("function syncCurrentSession"), src.indexOf("host.onReady("))
+  for (const marker of ["S.dragTaskId = null", "S.dragId = null", "S.dragGroupKey = null"]) {
+    assert.ok(sync.includes(marker), "session switch must clear " + marker)
+  }
+  for (const marker of ["canReorderBoard", "reorderTasks", "reorderWorkers", '"/task-order"', '"/task-workers-order"', 'handle.className = "handle"', "dragGroupKey"]) {
+    assert.ok(main.includes(marker), "main.js should contain drag reorder marker " + marker)
+  }
+  assert.equal(ROLE_UI_RE.test(src), false)
+  assert.equal(ROLE_UI_RE.test(main), false)
+  assert.equal(LEGACY_DOC_RE.test(src), false)
+  assert.equal(LEGACY_DOC_RE.test(main), false)
+  assert.equal(NEW_SESSION_FORBIDDEN_RE.test(src), false)
+})
+
 test("panel renders task graph tab with read-only /task-graph data and prototype structure", () => {
   const src = read("panel/src.js")
   const main = read("panel/main.js")

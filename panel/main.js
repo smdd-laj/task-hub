@@ -2008,6 +2008,7 @@ ${GUEST_UI_LOOK_CSS}`;
       statusSaved: "Status updated",
       operatorEntry: "Board operator",
       operatorEntryTitle: "Open the board operator session",
+      dragWorker: "Drag to reorder within the group",
       tabDetail: "Details",
       tabGraph: "Exec graph",
       graphOnlyRunning: "Running only",
@@ -2105,6 +2106,7 @@ ${GUEST_UI_LOOK_CSS}`;
       statusSaved: "\u72B6\u6001\u5DF2\u66F4\u65B0",
       operatorEntry: "\u770B\u677F\u7BA1\u5BB6",
       operatorEntryTitle: "\u6253\u5F00\u770B\u677F\u7BA1\u5BB6\u4F1A\u8BDD",
+      dragWorker: "\u62D6\u52A8\u8C03\u6574\u7EC4\u5185\u987A\u5E8F",
       tabDetail: "\u8BE6\u60C5",
       tabGraph: "\u6267\u884C\u56FE",
       graphOnlyRunning: "\u4EC5\u6267\u884C\u4E2D",
@@ -2164,6 +2166,9 @@ ${GUEST_UI_LOOK_CSS}`;
     linksBusy: false,
     linksError: "",
     statusBusy: false,
+    dragTaskId: null,
+    dragId: null,
+    dragGroupKey: null,
     detailTab: "detail",
     graph: { taskId: "", loading: false, error: "", at: 0, data: null },
     graphClosed: /* @__PURE__ */ new Set(),
@@ -2734,13 +2739,82 @@ ${GUEST_UI_LOOK_CSS}`;
         S.selected = task.id;
         render();
       };
+      if (canReorderBoard() && S.sort === "manual") {
+        item.draggable = true;
+        item.addEventListener("dragstart", (event) => {
+          S.dragTaskId = task.id;
+          if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+        });
+        item.addEventListener("dragend", () => {
+          S.dragTaskId = null;
+          for (const node of box.querySelectorAll(".drop-target")) node.classList.remove("drop-target");
+        });
+        item.addEventListener("dragover", (event) => {
+          if (!S.dragTaskId || S.dragTaskId === task.id) return;
+          event.preventDefault();
+          item.classList.add("drop-target");
+        });
+        item.addEventListener("dragleave", () => item.classList.remove("drop-target"));
+        item.addEventListener("drop", (event) => {
+          event.preventDefault();
+          item.classList.remove("drop-target");
+          const from = S.dragTaskId;
+          S.dragTaskId = null;
+          if (S.sort !== "manual" || !from || from === task.id) return;
+          void reorderTasks(from, task.id);
+        });
+      }
       box.appendChild(item);
     }
     box.scrollTop = scroll;
   }
-  function memberRow(task, member) {
+  function memberRow(task, member, groupKey) {
     const row = document.createElement("div");
     row.className = "row";
+    const isLeadMember = Boolean(member.isLead) || task.coordinator === member.sessionId;
+    if (!isLeadMember && canManageTask(task)) {
+      const handle = document.createElement("span");
+      handle.className = "handle";
+      handle.textContent = "\u22EE\u22EE";
+      handle.draggable = true;
+      handle.title = t("dragWorker");
+      handle.addEventListener("dragstart", (event) => {
+        S.dragId = member.sessionId;
+        S.dragGroupKey = groupKey;
+        row.classList.add("dragging");
+        try {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", member.sessionId);
+        } catch {
+        }
+      });
+      handle.addEventListener("dragend", () => {
+        S.dragId = null;
+        S.dragGroupKey = null;
+        row.classList.remove("dragging");
+        const detail = el2("detail");
+        if (detail) for (const node of detail.querySelectorAll(".drop-target")) node.classList.remove("drop-target");
+      });
+      row.addEventListener("dragover", (event) => {
+        if (!S.dragId || S.dragId === member.sessionId) return;
+        if (S.dragGroupKey !== groupKey) return;
+        event.preventDefault();
+        row.classList.add("drop-target");
+      });
+      row.addEventListener("dragleave", () => row.classList.remove("drop-target"));
+      row.addEventListener("drop", (event) => {
+        event.preventDefault();
+        row.classList.remove("drop-target");
+        const from = S.dragId || event.dataTransfer && event.dataTransfer.getData("text/plain");
+        const fromGroup = S.dragGroupKey;
+        S.dragId = null;
+        S.dragGroupKey = null;
+        if (!from || from === member.sessionId) return;
+        if (fromGroup !== groupKey) return;
+        void reorderWorkers(task, from, member.sessionId);
+      });
+      row.appendChild(handle);
+    }
     const info = document.createElement("span");
     info.className = "row-info";
     const title = document.createElement("span");
@@ -3364,6 +3438,95 @@ ${GUEST_UI_LOOK_CSS}`;
     toast(t("statusSaved") + " \xB7 " + statusLabel(status), "success");
     await loadBoard(false);
   }
+  function canReorderBoard() {
+    if (isOperator()) return true;
+    if (!S.tasks || typeof S.tasks.values !== "function") return false;
+    for (const task of S.tasks.values()) {
+      if (isLeadOf(task)) return true;
+    }
+    return false;
+  }
+  async function reorderTasks(fromId, toId) {
+    if (!canReorderBoard()) return;
+    const from = S.ids.indexOf(fromId);
+    const to = S.ids.indexOf(toId);
+    if (from < 0 || to < 0 || from === to) return;
+    const beforeIds = S.ids.slice();
+    S.ids.splice(from, 1);
+    S.ids.splice(to, 0, fromId);
+    render();
+    let res = null;
+    let data = null;
+    let code = "";
+    let detail = "";
+    try {
+      res = await host.serviceRequest({
+        method: "POST",
+        path: "/task-order",
+        body: JSON.stringify({ session: S.me, ids: S.ids.slice() })
+      });
+      const text = typeof res?.body === "string" ? res.body : "";
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+        const err = data && data.error;
+        code = typeof err === "string" ? err : err && (err.code || err.error) || "ERR";
+        detail = data && data.detail ? String(data.detail) : "";
+      }
+    } catch (error) {
+      code = String(error && error.code || error && error.message || "ERR");
+    }
+    if (code) {
+      S.ids = beforeIds;
+      toast(code + (detail ? " \xB7 " + detail : ""), "error");
+      render();
+      return;
+    }
+    await loadBoard(false);
+  }
+  async function reorderWorkers(task, fromId, toId) {
+    if (!canManageTask(task)) return;
+    if (!fromId || !toId || fromId === toId) return;
+    const workerIds = (task.members || []).filter((m) => m && m.sessionId && m.sessionId !== task.coordinator && !m.isLead).map((m) => m.sessionId);
+    const from = workerIds.indexOf(fromId);
+    const to = workerIds.indexOf(toId);
+    if (from < 0 || to < 0 || from === to) return;
+    workerIds.splice(from, 1);
+    workerIds.splice(to, 0, fromId);
+    let res = null;
+    let data = null;
+    let code = "";
+    let detail = "";
+    try {
+      res = await host.serviceRequest({
+        method: "POST",
+        path: "/task-workers-order",
+        body: JSON.stringify({ taskId: task.id, session: S.me, expectRev: task.rev, workerIds })
+      });
+      const text = typeof res?.body === "string" ? res.body : "";
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+        const err = data && data.error;
+        code = typeof err === "string" ? err : err && (err.code || err.error) || "ERR";
+        detail = data && data.detail ? String(data.detail) : "";
+      }
+    } catch (error) {
+      code = String(error && error.code || error && error.message || "ERR");
+    }
+    if (code) {
+      if (code === "rev-conflict" || code === "record-not-found") await loadBoard(false);
+      toast(code + (detail ? " \xB7 " + detail : ""), "error");
+      return;
+    }
+    await loadBoard(false);
+  }
   function graphOpenSession(sessionId) {
     void gotoSession(sessionId).catch(
       (error) => toast(String(error && error.code || error && error.message || "ERR"), "error")
@@ -3803,7 +3966,7 @@ ${GUEST_UI_LOOK_CSS}`;
         if (!S.expanded.has(entry.key)) continue;
         const grid = document.createElement("div");
         grid.className = "members";
-        for (const member of ordered) grid.appendChild(memberRow(task, member));
+        for (const member of ordered) grid.appendChild(memberRow(task, member, entry.key));
         box.appendChild(grid);
       }
     }
@@ -3886,6 +4049,9 @@ ${GUEST_UI_LOOK_CSS}`;
     S.linksEditFor = "";
     S.linksDraft = [];
     S.linksError = "";
+    S.dragTaskId = null;
+    S.dragId = null;
+    S.dragGroupKey = null;
     if (S.mounted) render();
   }
   host.onReady((ctx) => {

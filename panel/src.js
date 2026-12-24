@@ -60,6 +60,7 @@ const DICT = {
     statusSaved: "Status updated",
     operatorEntry: "Board operator",
     operatorEntryTitle: "Open the board operator session",
+    dragWorker: "Drag to reorder within the group",
     tabDetail: "Details", tabGraph: "Exec graph",
     graphOnlyRunning: "Running only", graphShowHistory: "Show history sessions",
     graphCount: (running, waiting) => `${running} running \u00b7 ${waiting} waiting`,
@@ -110,6 +111,7 @@ const DICT = {
     statusSaved: "状态已更新",
     operatorEntry: "看板管家",
     operatorEntryTitle: "打开看板管家会话",
+    dragWorker: "拖动调整组内顺序",
     tabDetail: "详情", tabGraph: "执行图",
     graphOnlyRunning: "仅执行中", graphShowHistory: "显示历史会话",
     graphCount: (running, waiting) => `${running} 执行中 \u00b7 ${waiting} 等待`,
@@ -136,6 +138,7 @@ const S = {
   newBusy: false, newError: "", newCreated: null,
   linksEditFor: "", linksDraft: [], linksBusy: false, linksError: "",
   statusBusy: false,
+  dragTaskId: null, dragId: null, dragGroupKey: null,
   detailTab: "detail",
   graph: { taskId: "", loading: false, error: "", at: 0, data: null },
   graphClosed: new Set(), graphOnlyRunning: false, graphShowHistory: false, graphSelected: "", graphSeq: 0,
@@ -769,14 +772,84 @@ function renderList() {
       S.selected = task.id
       render()
     }
+    // 任务列表整项拖动排序：仅负责人或看板管家、且当前为手动排序（S.sort === "manual"）时可拖；名称/成员排序下不提供拖动，避免顺序被隐式改写。
+    if (canReorderBoard() && S.sort === "manual") {
+      item.draggable = true
+      item.addEventListener("dragstart", (event) => {
+        S.dragTaskId = task.id
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = "move"
+      })
+      item.addEventListener("dragend", () => {
+        S.dragTaskId = null
+        for (const node of box.querySelectorAll(".drop-target")) node.classList.remove("drop-target")
+      })
+      item.addEventListener("dragover", (event) => {
+        if (!S.dragTaskId || S.dragTaskId === task.id) return
+        event.preventDefault()
+        item.classList.add("drop-target")
+      })
+      item.addEventListener("dragleave", () => item.classList.remove("drop-target"))
+      item.addEventListener("drop", (event) => {
+        event.preventDefault()
+        item.classList.remove("drop-target")
+        const from = S.dragTaskId
+        S.dragTaskId = null
+        if (S.sort !== "manual" || !from || from === task.id) return
+        void reorderTasks(from, task.id)
+      })
+    }
     box.appendChild(item)
   }
   box.scrollTop = scroll
 }
 
-function memberRow(task, member) {
+function memberRow(task, member, groupKey) {
   const row = document.createElement("div")
   row.className = "row"
+  // 成员行拖动排序：非负责人成员且本会话可管理任务时加 ⋮⋮ 手柄；只在同一分组内生效。
+  const isLeadMember = Boolean(member.isLead) || task.coordinator === member.sessionId
+  if (!isLeadMember && canManageTask(task)) {
+    const handle = document.createElement("span")
+    handle.className = "handle"
+    handle.textContent = "\u22ee\u22ee"
+    handle.draggable = true
+    handle.title = t("dragWorker")
+    handle.addEventListener("dragstart", (event) => {
+      S.dragId = member.sessionId
+      S.dragGroupKey = groupKey
+      row.classList.add("dragging")
+      try {
+        event.dataTransfer.effectAllowed = "move"
+        event.dataTransfer.setData("text/plain", member.sessionId)
+      } catch {}
+    })
+    handle.addEventListener("dragend", () => {
+      S.dragId = null
+      S.dragGroupKey = null
+      row.classList.remove("dragging")
+      const detail = el("detail")
+      if (detail) for (const node of detail.querySelectorAll(".drop-target")) node.classList.remove("drop-target")
+    })
+    row.addEventListener("dragover", (event) => {
+      if (!S.dragId || S.dragId === member.sessionId) return
+      if (S.dragGroupKey !== groupKey) return
+      event.preventDefault()
+      row.classList.add("drop-target")
+    })
+    row.addEventListener("dragleave", () => row.classList.remove("drop-target"))
+    row.addEventListener("drop", (event) => {
+      event.preventDefault()
+      row.classList.remove("drop-target")
+      const from = S.dragId || (event.dataTransfer && event.dataTransfer.getData("text/plain"))
+      const fromGroup = S.dragGroupKey
+      S.dragId = null
+      S.dragGroupKey = null
+      if (!from || from === member.sessionId) return
+      if (fromGroup !== groupKey) return
+      void reorderWorkers(task, from, member.sessionId)
+    })
+    row.appendChild(handle)
+  }
   const info = document.createElement("span")
   info.className = "row-info"
   const title = document.createElement("span")
@@ -1447,6 +1520,108 @@ async function submitStatus(task, status) {
   await loadBoard(false)
 }
 
+/* ---------------- drag reorder（任务列表 / 成员行，POST /task-order、/task-workers-order） ---------------- */
+
+/** 任务列表整项拖动权限：本会话是看板管家，或是任一任务的负责人。 */
+function canReorderBoard() {
+  if (isOperator()) return true
+  if (!S.tasks || typeof S.tasks.values !== "function") return false
+  for (const task of S.tasks.values()) {
+    if (isLeadOf(task)) return true
+  }
+  return false
+}
+
+async function reorderTasks(fromId, toId) {
+  if (!canReorderBoard()) return
+  const from = S.ids.indexOf(fromId)
+  const to = S.ids.indexOf(toId)
+  if (from < 0 || to < 0 || from === to) return
+  const beforeIds = S.ids.slice()
+  S.ids.splice(from, 1)
+  S.ids.splice(to, 0, fromId)
+  render()
+
+  let res = null
+  let data = null
+  let code = ""
+  let detail = ""
+  try {
+    res = await host.serviceRequest({
+      method: "POST",
+      path: "/task-order",
+      body: JSON.stringify({ session: S.me, ids: S.ids.slice() })
+    })
+    const text = typeof res?.body === "string" ? res.body : ""
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+      const err = data && data.error
+      code = typeof err === "string" ? err : (err && (err.code || err.error)) || "ERR"
+      detail = data && data.detail ? String(data.detail) : ""
+    }
+  } catch (error) {
+    code = String((error && error.code) || (error && error.message) || "ERR")
+  }
+
+  if (code) {
+    S.ids = beforeIds
+    toast(code + (detail ? " · " + detail : ""), "error")
+    render()
+    return
+  }
+  await loadBoard(false)
+}
+
+async function reorderWorkers(task, fromId, toId) {
+  if (!canManageTask(task)) return
+  if (!fromId || !toId || fromId === toId) return
+  const workerIds = (task.members || [])
+    .filter((m) => m && m.sessionId && m.sessionId !== task.coordinator && !m.isLead)
+    .map((m) => m.sessionId)
+  const from = workerIds.indexOf(fromId)
+  const to = workerIds.indexOf(toId)
+  if (from < 0 || to < 0 || from === to) return
+  workerIds.splice(from, 1)
+  workerIds.splice(to, 0, fromId)
+
+  let res = null
+  let data = null
+  let code = ""
+  let detail = ""
+  try {
+    res = await host.serviceRequest({
+      method: "POST",
+      path: "/task-workers-order",
+      body: JSON.stringify({ taskId: task.id, session: S.me, expectRev: task.rev, workerIds })
+    })
+    const text = typeof res?.body === "string" ? res.body : ""
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+      const err = data && data.error
+      code = typeof err === "string" ? err : (err && (err.code || err.error)) || "ERR"
+      detail = data && data.detail ? String(data.detail) : ""
+    }
+  } catch (error) {
+    code = String((error && error.code) || (error && error.message) || "ERR")
+  }
+
+  if (code) {
+    // 修复(2026-12-23)：rev 冲突/记录已不存在时先刷新 /board 让 task.rev 与成员列表更新，再提示。
+    if (code === "rev-conflict" || code === "record-not-found") await loadBoard(false)
+    toast(code + (detail ? " · " + detail : ""), "error")
+    return
+  }
+  await loadBoard(false)
+}
+
 /* ---------------- task graph（执行图 tab） ---------------- */
 
 function graphOpenSession(sessionId) {
@@ -1925,7 +2100,7 @@ function renderDetail() {
       if (!S.expanded.has(entry.key)) continue
       const grid = document.createElement("div")
       grid.className = "members"
-      for (const member of ordered) grid.appendChild(memberRow(task, member))
+      for (const member of ordered) grid.appendChild(memberRow(task, member, entry.key))
       box.appendChild(grid)
     }
   }
@@ -2016,6 +2191,9 @@ function syncCurrentSession(session) {
   S.linksEditFor = ""
   S.linksDraft = []
   S.linksError = ""
+  S.dragTaskId = null
+  S.dragId = null
+  S.dragGroupKey = null
   // 未 mounted 时由 onReady 流程稍后渲染；仅 S.me 变化，/board 数据无需重取（不会引起循环）。
   if (S.mounted) render()
 }
