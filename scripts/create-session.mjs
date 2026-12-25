@@ -9,7 +9,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 
-export const AGENTS = new Set(["信箱调度", "分档开发主代理", "值班调度"])
+export const AGENTS = new Set(["信箱调度", "分档开发主代理", "值班调度", "看板管家"])
 
 export function homeDir() {
   return process.env.USERPROFILE || os.homedir()

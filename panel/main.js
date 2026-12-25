@@ -1951,6 +1951,21 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     return { running, waiting };
   }
+  function firstNonEmptyId(list) {
+    if (!(Array.isArray(list) || list instanceof Set)) return "";
+    for (const id of list) {
+      if (typeof id === "string" && id) return id;
+    }
+    return "";
+  }
+  function operatorEntryMode(operators, health) {
+    const first = firstNonEmptyId(operators);
+    if (health && health.checked === true) {
+      const live = firstNonEmptyId(health.live);
+      return live ? { mode: "jump", sessionId: live } : { mode: "create" };
+    }
+    return first ? { mode: "jump", sessionId: first } : { mode: "create" };
+  }
   function agentBadge(agent) {
     const raw = String(agent || "").trim();
     if (!raw) return "agent";
@@ -2046,6 +2061,12 @@ ${GUEST_UI_LOOK_CSS}`;
       statusSaved: "Status updated",
       operatorEntry: "Board operator",
       operatorEntryTitle: "Open the board operator session",
+      operatorCreate: "New board operator",
+      operatorCreateTitle: "Create and register a board operator session",
+      operatorCreating: "Creating board operator",
+      operatorCreated: "Board operator session created",
+      operatorOrphan: "Session created but not registered \u2014 run taskhub operator-add --session",
+      operatorProbeHint: "Host session probe unavailable \u2014 refresh later to retry",
       dragWorker: "Drag to reorder within the group",
       workerMenu: "Edit member",
       workerRename: "Display name",
@@ -2152,6 +2173,12 @@ ${GUEST_UI_LOOK_CSS}`;
       statusSaved: "\u72B6\u6001\u5DF2\u66F4\u65B0",
       operatorEntry: "\u770B\u677F\u7BA1\u5BB6",
       operatorEntryTitle: "\u6253\u5F00\u770B\u677F\u7BA1\u5BB6\u4F1A\u8BDD",
+      operatorCreate: "\u65B0\u5EFA\u770B\u677F\u7BA1\u5BB6",
+      operatorCreateTitle: "\u65B0\u5EFA\u5E76\u767B\u8BB0\u770B\u677F\u7BA1\u5BB6\u4F1A\u8BDD",
+      operatorCreating: "\u6B63\u5728\u65B0\u5EFA\u770B\u677F\u7BA1\u5BB6",
+      operatorCreated: "\u5DF2\u65B0\u5EFA\u770B\u677F\u7BA1\u5BB6\u4F1A\u8BDD",
+      operatorOrphan: "\u4F1A\u8BDD\u5DF2\u5EFA\u4F46\u672A\u767B\u8BB0\u767D\u540D\u5355\uFF0C\u8BF7\u624B\u52A8 taskhub operator-add --session",
+      operatorProbeHint: "\u5BBF\u4E3B\u4F1A\u8BDD\u63A2\u6D4B\u4E0D\u53EF\u7528\uFF0C\u7A0D\u540E\u5237\u65B0\u91CD\u8BD5",
       dragWorker: "\u62D6\u52A8\u8C03\u6574\u7EC4\u5185\u987A\u5E8F",
       workerMenu: "\u7F16\u8F91\u6210\u5458",
       workerRename: "\u663E\u793A\u540D",
@@ -2201,6 +2228,8 @@ ${GUEST_UI_LOOK_CSS}`;
     since: /* @__PURE__ */ new Map(),
     pending: /* @__PURE__ */ new Map(),
     operators: /* @__PURE__ */ new Set(),
+    operatorHealth: { checked: false, live: [], stale: [] },
+    operatorBusy: false,
     stateNodes: [],
     groupNodes: [],
     expanded: /* @__PURE__ */ new Set(),
@@ -2361,6 +2390,16 @@ ${GUEST_UI_LOOK_CSS}`;
       S.operators = new Set(
         Array.isArray(runtime.operators) ? runtime.operators.filter((id) => typeof id === "string") : []
       );
+      const liveInfo = runtime.operatorsLive && typeof runtime.operatorsLive === "object" ? runtime.operatorsLive : null;
+      if (liveInfo && liveInfo.checked === true) {
+        S.operatorHealth = {
+          checked: true,
+          live: Array.isArray(liveInfo.live) ? liveInfo.live.filter((id) => typeof id === "string") : [],
+          stale: Array.isArray(liveInfo.stale) ? liveInfo.stale.filter((id) => typeof id === "string") : []
+        };
+      } else {
+        S.operatorHealth = { checked: false, live: [], stale: [] };
+      }
       S.loadError = "";
     } catch (error) {
       S.loadError = String(error && error.message || error || "ERR");
@@ -3555,29 +3594,89 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     return box;
   }
-  function operatorSessionId() {
-    if (!(S.operators instanceof Set)) return "";
-    for (const id of S.operators) {
-      if (typeof id === "string" && id) return id;
-    }
-    return "";
-  }
   function updateOperatorEntry() {
     const btn = el2("operator-entry");
     if (!btn) return;
-    const ses = operatorSessionId();
-    btn.textContent = t("operatorEntry");
-    btn.title = t("operatorEntryTitle");
-    btn.setAttribute("aria-label", t("operatorEntryTitle"));
-    btn.hidden = !ses;
-    btn.disabled = !ses;
-    if (!ses) {
-      btn.onclick = null;
+    const mode = operatorEntryMode(S.operators, S.operatorHealth);
+    const checked = Boolean(S.operatorHealth && S.operatorHealth.checked === true);
+    const hint = " \xB7 " + t("operatorProbeHint");
+    btn.hidden = false;
+    if (mode.mode === "jump") {
+      const openSession = () => {
+        void gotoSession(mode.sessionId).catch((error) => toast(String(error && error.code || "ERR"), "error"));
+      };
+      btn.textContent = t("operatorEntry");
+      if (checked) {
+        btn.title = t("operatorEntryTitle");
+        btn.setAttribute("aria-label", t("operatorEntryTitle"));
+      } else {
+        btn.title = t("operatorEntryTitle") + hint;
+        btn.setAttribute("aria-label", t("operatorEntryTitle") + hint);
+      }
+      btn.disabled = false;
+      btn.onclick = openSession;
       return;
     }
-    btn.onclick = () => {
-      void gotoSession(ses).catch((error) => toast(String(error && error.code || "ERR"), "error"));
-    };
+    btn.textContent = t("operatorCreate");
+    if (checked) {
+      btn.title = t("operatorCreateTitle");
+      btn.setAttribute("aria-label", t("operatorCreateTitle"));
+    } else {
+      btn.title = t("operatorCreateTitle") + hint;
+      btn.setAttribute("aria-label", t("operatorCreateTitle") + hint);
+    }
+    btn.disabled = S.operatorBusy;
+    btn.onclick = () => void submitOperatorBootstrap();
+  }
+  async function submitOperatorBootstrap() {
+    if (S.operatorBusy) return;
+    S.operatorBusy = true;
+    updateOperatorEntry();
+    let res = null;
+    let data = null;
+    let code = "";
+    let detail = "";
+    try {
+      res = await host.serviceRequest({
+        method: "POST",
+        path: "/operator-bootstrap",
+        body: JSON.stringify({ session: S.me })
+      });
+      const text = typeof res?.body === "string" ? res.body : "";
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+        const err = data && data.error;
+        code = typeof err === "string" ? err : err && (err.code || err.error) || "ERR";
+        detail = data && data.detail ? String(data.detail) : "";
+      }
+    } catch (error) {
+      code = String(error && error.code || error && error.message || "ERR");
+    }
+    try {
+      if (!code) {
+        const sessionId = String(data.sessionId || "");
+        toast(t("operatorCreated"), "success");
+        void gotoSession(sessionId).catch((error) => toast(String(error && error.code || error && error.message || "ERR"), "error"));
+        await loadBoard(false);
+        return;
+      }
+      if (code === "operator-exists" && data && data.sessionId) {
+        const sessionId = String(data.sessionId);
+        await loadBoard(false);
+        void gotoSession(sessionId).catch((error) => toast(String(error && error.code || error && error.message || "ERR"), "error"));
+        return;
+      }
+      let message = code + (detail ? " \xB7 " + detail : "");
+      if (data && data.sessionId) message += " \xB7 " + t("operatorOrphan") + " " + String(data.sessionId);
+      toast(message, "error");
+    } finally {
+      S.operatorBusy = false;
+      updateOperatorEntry();
+    }
   }
   function validLinkHref(href) {
     const value = String(href || "");

@@ -2,7 +2,7 @@
  * 看板管家（operator）白名单：~/.task-hub/operators.json。
  *
  * 文件形状：{ "version": 1, "operators": [{ "sessionId": "ses_...", "label": "看板管家", "addedAt": 179... }] }
- * 仅用户手动通过 `taskhub operator-add/remove` 维护（agent 不得自行登记）；坏文件一律不放行。
+ * `operator-add/remove` 仅用户手动通过 CLI 维护（agent 不得自行登记）；面板看板管家入口自愈新建走 `/operator-bootstrap`（用户点击触发，只清已确认失效条目再登记新会话）；坏文件一律不放行。
  */
 import fs from "node:fs"
 import os from "node:os"
@@ -135,6 +135,54 @@ export function addOperator(sessionId, label) {
   const written = writeOperators(operators)
   if (!written.ok) return { ok: false, error: "write-failed", detail: written.error, operators: current.operators }
   return { ok: true, added, operator, operators }
+}
+
+/**
+ * 清 stale + 登记看板管家一次原子写：只删 staleIds 内且当前存在的条目（并发 operator-add 的其它条目保留），
+ * 清完再判上限 20；同 sid 只更新 label 并保留 addedAt；坏文件不覆盖。
+ * 返回 { ok, added?, operator?, operators?, dropped, error?, detail? }。
+ */
+export function pruneAndAddOperator(sessionId, staleIds, label) {
+  const sid = typeof sessionId === "string" ? sessionId.trim() : ""
+  if (!sid || !OPERATOR_SESSION_ID_RE.test(sid)) {
+    return { ok: false, error: "bad-session", detail: String(sessionId === undefined ? "" : sessionId).slice(0, 80), operators: [], dropped: [] }
+  }
+  let name = label === undefined || label === null ? "" : String(label).trim()
+  if (!name) name = DEFAULT_LABEL
+  if (name.length > 80) {
+    return { ok: false, error: "bad-label", detail: "label must be 1..80 characters", operators: [], dropped: [] }
+  }
+  const current = readOperators()
+  if (!current.ok) {
+    return { ok: false, error: "operators-unreadable", detail: current.error, operators: [], dropped: [] }
+  }
+  const stale = staleIds instanceof Set ? staleIds : new Set(Array.isArray(staleIds) ? staleIds : [])
+  const dropped = []
+  const operators = []
+  for (const item of current.operators) {
+    if (stale.has(item.sessionId)) {
+      dropped.push(item.sessionId)
+      continue
+    }
+    operators.push({ ...item })
+  }
+  const index = operators.findIndex((item) => item.sessionId === sid)
+  let added = false
+  let operator = null
+  if (index >= 0) {
+    operators[index] = { ...operators[index], label: name }
+    operator = operators[index]
+  } else {
+    if (operators.length >= OPERATORS_MAX) {
+      return { ok: false, error: "too-many-operators", detail: `at most ${OPERATORS_MAX} operators`, operators, dropped }
+    }
+    operator = { sessionId: sid, label: name, addedAt: Date.now() }
+    operators.push(operator)
+    added = true
+  }
+  const written = writeOperators(operators)
+  if (!written.ok) return { ok: false, error: "write-failed", detail: written.error, operators: current.operators, dropped }
+  return { ok: true, added, operator, operators, dropped }
 }
 
 /** 移除看板管家；不存在返回 removed:false（CLI 映射 operator-not-found）。 */

@@ -321,21 +321,35 @@ test("panel header shows a fixed board-operator entry jumping to the first opera
     "operatorSessionId()",
     "S.operators instanceof Set",
     'const btn = el("operator-entry")',
+    "operatorEntryMode(",
+    "S.operatorHealth",
+    "const mode = operatorEntryMode(S.operators, S.operatorHealth)",
     "btn.textContent = t(\"operatorEntry\")",
     "btn.title = t(\"operatorEntryTitle\")",
     "btn.setAttribute(\"aria-label\", t(\"operatorEntryTitle\"))",
-    "btn.hidden = !ses",
-    "btn.disabled = !ses",
-    "btn.onclick = () => {",
-    "void gotoSession(ses).catch((error) => toast(String((error && error.code) || \"ERR\"), \"error\"))",
+    "btn.hidden = false",
+    "btn.disabled = S.operatorBusy",
+    "btn.textContent = t(\"operatorCreate\")",
+    "function submitOperatorBootstrap",
+    'path: "/operator-bootstrap"',
+    "JSON.stringify({ session: S.me })",
+    "void gotoSession(sessionId)",
     "updateOperatorEntry()"
   ]) {
     assert.ok(src.includes(marker), "src.js should contain operator entry marker " + marker)
   }
+  for (const gone of [
+    "btn.hidden = !ses",
+    "btn.disabled = !ses",
+    "btn.onclick = () => {",
+    "void gotoSession(ses).catch((error) => toast(String((error && error.code) || \"ERR\"), \"error\"))"
+  ]) {
+    assert.equal(src.includes(gone), false, "old operator entry marker must be gone: " + gone)
+  }
   for (const text of ["看板管家", "打开看板管家会话", "Board operator", "Open the board operator session"]) {
     assert.ok(src.includes(text), "src.js should contain operator entry wording " + text)
   }
-  for (const marker of ["operator-entry", "operatorEntry", "operatorEntryTitle", "operatorSessionId", "updateOperatorEntry", "gotoSession(ses)"]) {
+  for (const marker of ["operator-entry", "operatorEntry", "operatorEntryTitle", "operatorEntryMode", "updateOperatorEntry", "gotoSession(sessionId)"]) {
     assert.ok(main.includes(marker), "main.js should contain operator entry marker " + marker)
   }
   assert.ok(html.includes('id="operator-entry"'), "index.html should render the operator entry button in the header")

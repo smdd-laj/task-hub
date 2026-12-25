@@ -17,7 +17,7 @@ import { execFile } from "node:child_process"
 import { makeBoardView, listRecords, readRecord, writeRecordAtomic, validateRecord, readBoardOrder, writeBoardOrder, RECORD_ID_RE, SESSION_ID_RE, RECORD_STATUSES, BOARD_ORDER_MAX } from "../scripts/board-store.mjs"
 import { AGENTS, createSession } from "../scripts/create-session.mjs"
 import { pendingWorkerCandidate, appendWorkerCandidate, isDuplicateWorker } from "../scripts/worker-append.mjs"
-import { readOperators } from "../scripts/operators.mjs"
+import { readOperators, pruneAndAddOperator } from "../scripts/operators.mjs"
 
 const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT || 0)
 const TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN || ""
@@ -715,6 +715,129 @@ async function handleTaskStatus(req, res) {
   })
 }
 
+/* ---------------- operator-bootstrap（面板看板管家入口一键新建并登记） ---------------- */
+
+const OPERATOR_BOOTSTRAP_FIELDS = new Set(["session"])
+let operatorBootstrapInflight = null
+
+/** 业务段：清已确认失效条目 → 新建看板管家会话 → 原子写回白名单；只返回结果，日志由每个调用方按自己的 session 记。 */
+async function runOperatorBootstrap() {
+  const opRes = readOperators()
+  if (!opRes || !opRes.ok) {
+    return { status: 409, code: "operators-unreadable", detail: (opRes && opRes.error) || "operators-unreadable", sid: "-" }
+  }
+  const ids = opRes.operators.map((item) => item.sessionId)
+  const probe = await probeOperators(ids, true)
+  if (probe.live.length) {
+    return { status: 409, code: "operator-exists", detail: probe.live[0], extra: { sessionId: probe.live[0] }, sid: probe.live[0] }
+  }
+  if (probe.unknown.length) {
+    const firstUnknown = probe.unknown[0]
+    return { status: 503, code: "host-unavailable", detail: (probe.errors && probe.errors[firstUnknown]) || "host-unavailable", sid: "-" }
+  }
+  const staleIds = probe.stale.slice()
+  try {
+    mkdirSync(TASKS_ROOT, { recursive: true })
+  } catch (error) {
+    return { status: 502, code: "session-create-failed", detail: `directory=${TASKS_ROOT}; ${String((error && error.message) || error)}`.slice(0, 400), sid: "-" }
+  }
+  let sess = null
+  try {
+    sess = await createSession(TASKS_ROOT, "看板管家", "看板管家", {
+      opencode: "opencode",
+      runCli: serviceRunCli,
+      getEndpoint: hostEndpoint
+    })
+  } catch (error) {
+    sess = { error: "create-failed", detail: String((error && error.message) || error) }
+  }
+  if (!sess || !sess.sessionId || sess.error) {
+    const reason = sess ? `${sess.error || "create-failed"}: ${sess.detail || "session creation failed"}` : "create-failed: session creation failed"
+    return { status: 502, code: "session-create-failed", detail: `directory=${TASKS_ROOT}; ${reason}`.slice(0, 400), sid: "-" }
+  }
+  const sid = String(sess.sessionId)
+  if (!SESSION_ID_RE.test(sid)) {
+    return { status: 502, code: "session-create-failed", detail: `directory=${TASKS_ROOT}; invalid session id: ${sid.slice(0, 80)}`, sid: "-" }
+  }
+  const written = pruneAndAddOperator(sid, staleIds, "看板管家")
+  if (!written || !written.ok) {
+    const err = written && written.error
+    const code = err === "operators-unreadable" ? "operators-unreadable" : err === "too-many-operators" ? "too-many-operators" : "write-failed"
+    if (code === "write-failed") {
+      return { status: 500, code, detail: (written && written.detail) || "write-failed", extra: { sessionId: sid }, sid }
+    }
+    return { status: 409, code, detail: (written && written.detail) || code, sid }
+  }
+  pinOperatorLive(sid, OPERATOR_PIN_MS)
+  return {
+    status: 201,
+    body: { ok: true, sessionId: sid, operator: written.operator, dropped: Array.isArray(written.dropped) ? written.dropped : [] },
+    sid
+  }
+}
+
+async function handleOperatorBootstrap(req, res) {
+  let raw = ""
+  let by = "-"
+  const fail = (status, code, detail = "", extra = {}, sid = "-") => {
+    log(`operator-bootstrap fail code=${code} session=${sid} by=${by}`)
+    sendError(res, status, code, detail, extra)
+  }
+  // 先完成 body 校验再进 in-flight：畸形 body 直接 400，不会搭上别人的 201。
+  try {
+    raw = await readJsonBody(req, TASK_WORKER_BODY_MAX)
+  } catch (error) {
+    if (error && error.code === "body-too-large") {
+      fail(413, "body-too-large", `body exceeds ${TASK_WORKER_BODY_MAX} bytes`)
+      return
+    }
+    fail(400, "bad-body", String((error && error.message) || error))
+    return
+  }
+  let body = null
+  try {
+    body = raw ? JSON.parse(raw) : null
+  } catch {
+    fail(400, "bad-json", "request body must be valid JSON")
+    return
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    fail(400, "bad-body", "request body must be a JSON object")
+    return
+  }
+  const session = typeof body.session === "string" ? body.session.trim() : ""
+  if (session && SESSION_ID_RE.test(session)) by = session
+  for (const key of Object.keys(body)) {
+    if (!OPERATOR_BOOTSTRAP_FIELDS.has(key)) {
+      fail(400, "unknown-field", key)
+      return
+    }
+  }
+  if (!session || !SESSION_ID_RE.test(session)) {
+    fail(400, "bad-session", session.slice(0, 80))
+    return
+  }
+  if (!operatorBootstrapInflight) {
+    operatorBootstrapInflight = runOperatorBootstrap().finally(() => {
+      operatorBootstrapInflight = null
+    })
+  }
+  let outcome = null
+  try {
+    outcome = await operatorBootstrapInflight
+  } catch (error) {
+    outcome = { status: 500, code: "write-failed", detail: String((error && error.message) || error).slice(0, 300), sid: "-" }
+  }
+  if (outcome.status === 201) {
+    const dropped = Array.isArray(outcome.body && outcome.body.dropped) ? outcome.body.dropped.length : 0
+    log(`operator-bootstrap ok session=${outcome.body.sessionId} dropped=${dropped} by=${session}`)
+    sendJson(res, 201, outcome.body)
+    return
+  }
+  log(`operator-bootstrap fail code=${outcome.code} session=${outcome.sid || "-"} by=${session}`)
+  sendError(res, outcome.status, outcome.code, outcome.detail || "", outcome.extra || {})
+}
+
 /* ---------------- task-order (board order) ---------------- */
 
 const TASK_ORDER_FIELDS = new Set(["session", "ids"])
@@ -1154,9 +1277,10 @@ async function handleTaskWorkerRemove(req, res) {
 
 /* ---------------- deprecated write endpoints ---------------- */
 // Phase 2：旧写入口（名册保存、巡检日程、建会话、发文件、归档任务、注册项目）全部停用。
-// 现役受控写入口（7 个）：POST /task-worker（面板新会话）、POST /task-links（面板链接管理）、POST /task-status（面板状态切换）、
+// 现役受控写入口（8 个）：POST /task-worker（面板新会话）、POST /task-links（面板链接管理）、POST /task-status（面板状态切换）、
 // POST /task-order（任务列表拖动排序）、POST /task-workers-order（成员拖动排序）、
-// POST /task-worker-update（成员重命名/项目/目录）、POST /task-worker-remove（成员移出任务），写入口不校验负责人（session 仅作审计）并写薄记录；
+// POST /task-worker-update（成员重命名/项目/目录）、POST /task-worker-remove（成员移出任务）、
+// POST /operator-bootstrap（面板看板管家入口一键新建并登记），写入口不校验负责人（session 仅作审计）并写薄记录；
 // 其余读路径 /board、/states、/health；以下旧路径即使收到写请求也返回 410，不落盘。
 const DEPRECATED_ENDPOINTS = {
   "/tasks/save": "taskhub record-set（薄记录写入）",
@@ -1232,6 +1356,148 @@ const HOST_SESSIONS_FAIL_TTL_MS = 6500
 const HOST_SESSIONS_TIMEOUT_MS = 2000
 /** 最近一次成功拉到的宿主会话列表；失败时保留旧 rows 但 ok=false（调用方按需降级）。 */
 const hostSessions = { rows: [], at: 0, ok: false, error: "", inflight: null }
+
+/* ---------------- operator liveness probe（/board 与 /operator-bootstrap 共用逐会话探测） ---------------- */
+
+const OPERATOR_PROBE_TTL_MS = 1500
+const OPERATOR_PROBE_FAIL_TTL_MS = 6500
+const OPERATOR_PROBE_TIMEOUT_MS = 2000
+const OPERATOR_PROBE_RETRY_MS = 150
+const OPERATOR_PIN_MS = 30000
+/** sessionId -> { state:"live"|"stale"|"unknown", at, error, pinnedUntil, inflight } */
+const operatorProbe = new Map()
+
+function probeDelay(ms) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
+}
+
+/** 单会话探测：200→live；仅 SessionNotFoundError 式 404（150ms 重试一次仍如此）→stale；其它 404/状态/超时→unknown。 */
+async function probeOneSession(id) {
+  const { port, token } = hostEndpoint()
+  if (!port) return { state: "unknown", error: "no-host-port" }
+  const headers = { Accept: "application/json" }
+  if (token) headers.Authorization = `Bearer ${token}`
+  const url = `http://127.0.0.1:${port}/api/session/${encodeURIComponent(id)}`
+  const once = async () => {
+    let res = null
+    try {
+      res = await fetch(url, { headers, signal: AbortSignal.timeout(OPERATOR_PROBE_TIMEOUT_MS) })
+    } catch (error) {
+      return { state: "unknown", error: String((error && error.name) || (error && error.message) || error).slice(0, 80) }
+    }
+    let text = ""
+    try {
+      text = await res.text()
+    } catch {}
+    if (res.status === 200) return { state: "live", error: "" }
+    if (res.status === 404) {
+      let data = null
+      try {
+        data = text ? JSON.parse(text) : null
+      } catch {}
+      const tag = data && typeof data === "object" ? data._tag : ""
+      const message = data && typeof data === "object" && typeof data.message === "string" ? data.message : ""
+      if (tag === "SessionNotFoundError" || message.startsWith("Session not found")) {
+        return { state: "not-found", error: "session-not-found" }
+      }
+      return { state: "unknown", error: "host-http-404" }
+    }
+    return { state: "unknown", error: `host-http-${res.status}` }
+  }
+  const first = await once()
+  if (first.state !== "not-found") return first
+  await probeDelay(OPERATOR_PROBE_RETRY_MS)
+  const second = await once()
+  if (second.state === "not-found") return { state: "stale", error: "session-not-found" }
+  return second
+}
+
+/**
+ * 并行探测一批会话（≤20）：命中未过期 pin（含 force=true）直接按 live；成功 TTL 1500ms、unknown 退避 6500ms、
+ * in-flight 去重；bootstrap 用 force=true 强制刷新。返回 { ok, live, stale, unknown, errors }，顺序同入参。
+ */
+async function probeOperators(ids, force = false) {
+  const list = []
+  const seen = new Set()
+  for (const raw of Array.isArray(ids) ? ids : []) {
+    const id = typeof raw === "string" ? raw.trim() : ""
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    list.push(id)
+  }
+  const now = Date.now()
+  const results = await Promise.all(
+    list.map(async (id) => {
+      const entry = operatorProbe.get(id)
+      if (entry && Number(entry.pinnedUntil) > now) return { id, state: "live", error: "" }
+      if (entry && !force && entry.at) {
+        const ttl = entry.state === "unknown" ? OPERATOR_PROBE_FAIL_TTL_MS : OPERATOR_PROBE_TTL_MS
+        if (now - entry.at < ttl) return { id, state: entry.state, error: entry.error || "" }
+      }
+      if (entry && entry.inflight) {
+        const res = await entry.inflight
+        return { id, state: res.state, error: res.error || "" }
+      }
+      const prev = entry || {}
+      const inflight = probeOneSession(id)
+        .then((res) => {
+          const cached = operatorProbe.get(id) || {}
+          const pinned = Number(cached.pinnedUntil) > Date.now()
+          operatorProbe.set(id, {
+            state: pinned ? "live" : res.state,
+            at: Date.now(),
+            error: pinned ? "" : res.error || "",
+            pinnedUntil: pinned ? cached.pinnedUntil : 0,
+            inflight: null
+          })
+          return pinned ? { state: "live", error: "" } : res
+        })
+        .catch((error) => {
+          const res = { state: "unknown", error: String((error && error.message) || error).slice(0, 80) }
+          operatorProbe.set(id, { state: res.state, at: Date.now(), error: res.error, pinnedUntil: 0, inflight: null })
+          return res
+        })
+      operatorProbe.set(id, {
+        state: prev.state || "unknown",
+        at: prev.at || 0,
+        error: prev.error || "",
+        pinnedUntil: prev.pinnedUntil || 0,
+        inflight
+      })
+      const res = await inflight
+      return { id, state: res.state, error: res.error || "" }
+    })
+  )
+  const live = []
+  const stale = []
+  const unknown = []
+  const errors = {}
+  for (const item of results) {
+    if (item.state === "live") live.push(item.id)
+    else if (item.state === "stale") stale.push(item.id)
+    else {
+      unknown.push(item.id)
+      errors[item.id] = item.error || "host-unavailable"
+    }
+  }
+  return { ok: unknown.length === 0, live, stale, unknown, errors }
+}
+
+/** 新建会话后钉住为 live（默认 30s）：期间 /board 与 force 探测都直接按 live，不被 TTL 覆盖。 */
+function pinOperatorLive(sessionId, ms = OPERATOR_PIN_MS) {
+  const sid = typeof sessionId === "string" ? sessionId.trim() : ""
+  if (!sid) return
+  const now = Date.now()
+  const prev = operatorProbe.get(sid) || {}
+  const duration = Number.isFinite(Number(ms)) && Number(ms) > 0 ? Number(ms) : OPERATOR_PIN_MS
+  operatorProbe.set(sid, {
+    state: "live",
+    at: now,
+    error: "",
+    pinnedUntil: now + duration,
+    inflight: prev.inflight || null
+  })
+}
 
 /**
  * 只读拉宿主会话列表（127.0.0.1 + Bearer token）：TTL 1500ms、失败退避 6500ms、in-flight 去重、
@@ -1625,10 +1891,19 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const runtime = { at: now, stream: streamAlive(), source, states: runtimeStates }
-      // 负责人/成员未回答的 lead.digest 问题卡（宿主 metadata）；失败保留旧值，不影响 /board。
+      // 看板管家白名单（只读，供面板头部看板管家入口）；文件缺失/损坏当 []，不影响 /board 200。
+      let runtimeOperators = []
+      let opRes = null
       try {
-        await refreshPending(false, referenced)
+        opRes = readOperators()
+        if (opRes && opRes.ok) runtimeOperators = opRes.operators.map((item) => item.sessionId)
       } catch {}
+      const operatorIds = opRes && opRes.ok ? opRes.operators.map((item) => item.sessionId) : []
+      // 负责人/成员未回答的 lead.digest 问题卡（宿主 metadata）与看板管家存活探测并行，避免宿主失联时两次 2s 超时串行。
+      const [, probeRes] = await Promise.all([
+        refreshPending(false, referenced).catch(() => {}),
+        probeOperators(operatorIds, false).catch(() => ({ ok: false, live: [], stale: [], unknown: operatorIds, errors: {} }))
+      ])
       const runtimePending = {}
       for (const id of referenced) {
         const pending = pendingQuestions.get(id)
@@ -1637,13 +1912,12 @@ const server = http.createServer(async (req, res) => {
         }
       }
       runtime.pending = runtimePending
-      // 看板管家白名单（只读，供面板判断写权限）；文件缺失/损坏当 []，不影响 /board 200。
-      let runtimeOperators = []
-      try {
-        const opRes = readOperators()
-        if (opRes && opRes.ok) runtimeOperators = opRes.operators.map((item) => item.sessionId)
-      } catch {}
       runtime.operators = runtimeOperators
+      // 存活判定：仅当白名单可读且每个条目都探测成功（无 unknown）才算 checked；未 checked 时保守不判失效。
+      const operatorsChecked = Boolean(opRes && opRes.ok && probeRes && probeRes.ok)
+      runtime.operatorsLive = operatorsChecked
+        ? { checked: true, live: Array.isArray(probeRes.live) ? probeRes.live : [], stale: Array.isArray(probeRes.stale) ? probeRes.stale : [] }
+        : { checked: false, live: [], stale: [] }
       // ?refresh=1 语义同 /states?force=1：先返回当前 runtime，再异步触发 cliSeed 校准，不等待刷新完成。
       res.writeHead(200, { "content-type": "application/json" })
       res.end(JSON.stringify({ ...view, runtime }))
@@ -1704,6 +1978,22 @@ const server = http.createServer(async (req, res) => {
     } catch (error) {
       log(`task-status failed ${String((error && error.stack) || error).slice(0, 800)}`)
       if (!res.headersSent) sendError(res, 500, "task-status-failed", String((error && error.message) || error))
+    }
+    return
+  }
+
+  // 受控写入入口：面板看板管家入口一键新建并登记（任何会话可写，session 仅作审计；只清已确认失效条目再登记新会话）。
+  if (url.pathname === "/operator-bootstrap") {
+    if (req.method !== "POST") {
+      log("operator-bootstrap fail code=method-not-allowed session=- by=-")
+      sendError(res, 405, "method-not-allowed", "POST /operator-bootstrap required")
+      return
+    }
+    try {
+      await handleOperatorBootstrap(req, res)
+    } catch (error) {
+      log(`operator-bootstrap fail code=operator-bootstrap-failed session=- by=- detail=${String((error && error.message) || error).slice(0, 200)}`)
+      if (!res.headersSent) sendError(res, 500, "operator-bootstrap-failed", String((error && error.message) || error))
     }
     return
   }
@@ -1779,7 +2069,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // Phase 2：以下旧写入口全部停用（返回 410，不落盘）；现役读投影为 /board、/states、/health、/task-graph，写仅受控 POST /task-worker、POST /task-links、POST /task-status、POST /task-order、POST /task-workers-order、POST /task-worker-update、POST /task-worker-remove。
+  // Phase 2：以下旧写入口全部停用（返回 410，不落盘）；现役读投影为 /board、/states、/health、/task-graph，写仅受控 POST /task-worker、POST /task-links、POST /task-status、POST /task-order、POST /task-workers-order、POST /task-worker-update、POST /task-worker-remove、POST /operator-bootstrap。
   if (Object.prototype.hasOwnProperty.call(DEPRECATED_ENDPOINTS, url.pathname)) {
     deprecatedResponse(res, url.pathname)
     return

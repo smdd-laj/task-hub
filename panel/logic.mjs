@@ -278,6 +278,29 @@ export function graphStatusCounts(items) {
   return { running, waiting }
 }
 
+/**
+ * 看板管家入口二态：
+ * - operators 兼容 Set/Array，取首个非空 string 为 first（未 checked 时的回落目标，等价旧 operatorSessionId）；
+ * - health.checked===true：live 首个非空 string → jump，无则 create（跳过排前的 stale）；
+ * - 未 checked：first 有值 → jump(first)，否则 create。
+ */
+function firstNonEmptyId(list) {
+  if (!(Array.isArray(list) || list instanceof Set)) return ""
+  for (const id of list) {
+    if (typeof id === "string" && id) return id
+  }
+  return ""
+}
+
+export function operatorEntryMode(operators, health) {
+  const first = firstNonEmptyId(operators)
+  if (health && health.checked === true) {
+    const live = firstNonEmptyId(health.live)
+    return live ? { mode: "jump", sessionId: live } : { mode: "create" }
+  }
+  return first ? { mode: "jump", sessionId: first } : { mode: "create" }
+}
+
 /** 子会话角色短徽标：scout/designer/reviewer/implementer… 未知回退 agent 原值。 */
 export function agentBadge(agent) {
   const raw = String(agent || "").trim()

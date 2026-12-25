@@ -13,7 +13,8 @@ import {
   agentBadge,
   resolveProject,
   groupKeyFor,
-  pickMemberDir
+  pickMemberDir,
+  operatorEntryMode
 } from "./logic.mjs"
 
 const host = connectHost()
@@ -60,6 +61,12 @@ const DICT = {
     statusSaved: "Status updated",
     operatorEntry: "Board operator",
     operatorEntryTitle: "Open the board operator session",
+    operatorCreate: "New board operator",
+    operatorCreateTitle: "Create and register a board operator session",
+    operatorCreating: "Creating board operator",
+    operatorCreated: "Board operator session created",
+    operatorOrphan: "Session created but not registered — run taskhub operator-add --session",
+    operatorProbeHint: "Host session probe unavailable — refresh later to retry",
     dragWorker: "Drag to reorder within the group",
     workerMenu: "Edit member",
     workerRename: "Display name",
@@ -119,6 +126,12 @@ const DICT = {
     statusSaved: "状态已更新",
     operatorEntry: "看板管家",
     operatorEntryTitle: "打开看板管家会话",
+    operatorCreate: "新建看板管家",
+    operatorCreateTitle: "新建并登记看板管家会话",
+    operatorCreating: "正在新建看板管家",
+    operatorCreated: "已新建看板管家会话",
+    operatorOrphan: "会话已建但未登记白名单，请手动 taskhub operator-add --session",
+    operatorProbeHint: "宿主会话探测不可用，稍后刷新重试",
     dragWorker: "拖动调整组内顺序",
     workerMenu: "编辑成员",
     workerRename: "显示名",
@@ -149,6 +162,7 @@ const S = {
   me: "", loc: "en",
   live: new Map(), busy: new Set(), service: new Map(), since: new Map(),
   pending: new Map(), operators: new Set(),
+  operatorHealth: { checked: false, live: [], stale: [] }, operatorBusy: false,
   stateNodes: [], groupNodes: [],
   expanded: new Set(),
   projects: [], collapsedProjects: new Set(),
@@ -291,6 +305,16 @@ async function loadBoard(refresh) {
     S.operators = new Set(
       Array.isArray(runtime.operators) ? runtime.operators.filter((id) => typeof id === "string") : []
     )
+    const liveInfo = runtime.operatorsLive && typeof runtime.operatorsLive === "object" ? runtime.operatorsLive : null
+    if (liveInfo && liveInfo.checked === true) {
+      S.operatorHealth = {
+        checked: true,
+        live: Array.isArray(liveInfo.live) ? liveInfo.live.filter((id) => typeof id === "string") : [],
+        stale: Array.isArray(liveInfo.stale) ? liveInfo.stale.filter((id) => typeof id === "string") : []
+      }
+    } else {
+      S.operatorHealth = { checked: false, live: [], stale: [] }
+    }
     S.loadError = ""
   } catch (error) {
     S.loadError = String((error && error.message) || error || "ERR")
@@ -1606,7 +1630,8 @@ function infoBlock(label, text, key, task = currentTask()) {
   return box
 }
 
-/** 面板头部固定入口：取 runtime.operators 第一个会话；没有看板管家时隐藏按钮。 */
+/** 保留：panel-static 切片锚点与旧调用点；入口判定已改用 operatorEntryMode。 */
+/** 面板头部固定入口（二态）：有存活看板管家时跳转；没有时「新建看板管家」；探测不可用时回落白名单首项并附提示。 */
 function operatorSessionId() {
   if (!(S.operators instanceof Set)) return ""
   for (const id of S.operators) {
@@ -1618,18 +1643,87 @@ function operatorSessionId() {
 function updateOperatorEntry() {
   const btn = el("operator-entry")
   if (!btn) return
-  const ses = operatorSessionId()
-  btn.textContent = t("operatorEntry")
-  btn.title = t("operatorEntryTitle")
-  btn.setAttribute("aria-label", t("operatorEntryTitle"))
-  btn.hidden = !ses
-  btn.disabled = !ses
-  if (!ses) {
-    btn.onclick = null
+  const mode = operatorEntryMode(S.operators, S.operatorHealth)
+  const checked = Boolean(S.operatorHealth && S.operatorHealth.checked === true)
+  const hint = " · " + t("operatorProbeHint")
+  btn.hidden = false
+  if (mode.mode === "jump") {
+    const openSession = () => {
+      void gotoSession(mode.sessionId).catch((error) => toast(String((error && error.code) || "ERR"), "error"))
+    }
+    btn.textContent = t("operatorEntry")
+    if (checked) {
+      btn.title = t("operatorEntryTitle")
+      btn.setAttribute("aria-label", t("operatorEntryTitle"))
+    } else {
+      btn.title = t("operatorEntryTitle") + hint
+      btn.setAttribute("aria-label", t("operatorEntryTitle") + hint)
+    }
+    btn.disabled = false
+    btn.onclick = openSession
     return
   }
-  btn.onclick = () => {
-    void gotoSession(ses).catch((error) => toast(String((error && error.code) || "ERR"), "error"))
+  btn.textContent = t("operatorCreate")
+  if (checked) {
+    btn.title = t("operatorCreateTitle")
+    btn.setAttribute("aria-label", t("operatorCreateTitle"))
+  } else {
+    btn.title = t("operatorCreateTitle") + hint
+    btn.setAttribute("aria-label", t("operatorCreateTitle") + hint)
+  }
+  btn.disabled = S.operatorBusy
+  btn.onclick = () => void submitOperatorBootstrap()
+}
+
+async function submitOperatorBootstrap() {
+  if (S.operatorBusy) return
+  S.operatorBusy = true
+  updateOperatorEntry()
+  let res = null
+  let data = null
+  let code = ""
+  let detail = ""
+  try {
+    res = await host.serviceRequest({
+      method: "POST",
+      path: "/operator-bootstrap",
+      body: JSON.stringify({ session: S.me })
+    })
+    const text = typeof res?.body === "string" ? res.body : ""
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    if (!res || res.status < 200 || res.status >= 300 || !data || data.ok !== true) {
+      const err = data && data.error
+      code = typeof err === "string" ? err : (err && (err.code || err.error)) || "ERR"
+      detail = data && data.detail ? String(data.detail) : ""
+    }
+  } catch (error) {
+    code = String((error && error.code) || (error && error.message) || "ERR")
+  }
+  try {
+    if (!code) {
+      const sessionId = String(data.sessionId || "")
+      toast(t("operatorCreated"), "success")
+      // 先跳新会话再刷新 /board：避免滞后的 /board 立刻把入口改回「新建」。
+      void gotoSession(sessionId).catch((error) => toast(String((error && error.code) || (error && error.message) || "ERR"), "error"))
+      await loadBoard(false)
+      return
+    }
+    if (code === "operator-exists" && data && data.sessionId) {
+      const sessionId = String(data.sessionId)
+      await loadBoard(false)
+      void gotoSession(sessionId).catch((error) => toast(String((error && error.code) || (error && error.message) || "ERR"), "error"))
+      return
+    }
+    let message = code + (detail ? " · " + detail : "")
+    if (data && data.sessionId) message += " · " + t("operatorOrphan") + " " + String(data.sessionId)
+    toast(message, "error")
+  } finally {
+    S.operatorBusy = false
+    updateOperatorEntry()
   }
 }
 

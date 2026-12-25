@@ -10,7 +10,8 @@ import {
   projectTitle,
   resolveProject,
   groupKeyFor,
-  pickMemberDir
+  pickMemberDir,
+  operatorEntryMode
 } from "../panel/logic.mjs"
 
 test("ensureLivePlaceholders adds unknown placeholder for missing members only", () => {
@@ -149,6 +150,21 @@ test("resolveProject maps worktree dirs to their repo, matches longest prefix, f
   assert.deepEqual(resolveProject("E:\\elsewhere\\Thing", projects), { key: "e:\\elsewhere\\thing", label: "Thing" })
   assert.deepEqual(resolveProject("", projects), { key: "", label: "" })
   assert.deepEqual(resolveProject("D:\\work\\x", []), { key: "d:\\work\\x", label: "x" })
+})
+
+test("operatorEntryMode picks live[0] when checked, falls back to first when unchecked, else create (Set/Array)", () => {
+  // checked + live（stale 排前也跳过）
+  assert.deepEqual(operatorEntryMode(["ses_stale", "ses_live", "ses_live2"], { checked: true, live: ["ses_live", "ses_live2"], stale: ["ses_stale"] }), { mode: "jump", sessionId: "ses_live" })
+  // checked + 空 → create（即使白名单有 stale 条目）
+  assert.deepEqual(operatorEntryMode(["ses_stale"], { checked: true, live: [], stale: ["ses_stale"] }), { mode: "create" })
+  // 未 checked + 有白名单 → 回落首个（等价旧 operatorSessionId）
+  assert.deepEqual(operatorEntryMode(["ses_first", "ses_second"], { checked: false, live: [], stale: [] }), { mode: "jump", sessionId: "ses_first" })
+  // 未 checked + 空白名单 → create
+  assert.deepEqual(operatorEntryMode([], { checked: false, live: [], stale: [] }), { mode: "create" })
+  // Set 入参与空值容错
+  assert.deepEqual(operatorEntryMode(new Set(["", null, "ses_set"]), { checked: false, live: [], stale: [] }), { mode: "jump", sessionId: "ses_set" })
+  assert.deepEqual(operatorEntryMode(new Set(["ses_set"]), { checked: true, live: new Set(["ses_ok"]), stale: [] }), { mode: "jump", sessionId: "ses_ok" })
+  assert.deepEqual(operatorEntryMode(new Set(), null), { mode: "create" })
 })
 
 test("groupKeyFor keys groups by full normalized path and scopes non-absolute dirs by project", () => {

@@ -165,6 +165,8 @@ test("service exposes board operators on /board and allows any session to write"
   const board = await fx.request("/board")
   assert.equal(board.status, 200, board.text)
   assert.deepEqual(board.json.runtime.operators, ["ses_opSvc"])
+  // 旧夹具对单查只回通用 404 {"error":"not-found"}（非 SessionNotFoundError）→ unknown 非 stale，保守不判失效
+  assert.deepEqual(board.json.runtime.operatorsLive, { checked: false, live: [], stale: [] })
 
   // 看板管家会话调 /task-worker（session 仅作审计）
   const worker = await fx.request("/task-worker", {
