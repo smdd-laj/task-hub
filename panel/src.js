@@ -69,8 +69,13 @@ const DICT = {
     operatorProbeHint: "Host session probe unavailable — refresh later to retry",
     dragWorker: "Drag to reorder within the group",
     workerMenu: "Edit member",
+    workerModalTitle: "Edit member",
     workerRename: "Display name",
     workerEdit: "Project / folder",
+    workerProjectLabel: "Project",
+    workerDirLabel: "Folder",
+    workerSetLead: "Set as lead",
+    workerLeadSaved: "Member set as lead",
     workerRemove: "Remove from task",
     workerRemoveConfirm: "Confirm remove",
     workerRemoved: "Removed from task (session kept)",
@@ -134,8 +139,13 @@ const DICT = {
     operatorProbeHint: "宿主会话探测不可用，稍后刷新重试",
     dragWorker: "拖动调整组内顺序",
     workerMenu: "编辑成员",
+    workerModalTitle: "编辑成员",
     workerRename: "显示名",
     workerEdit: "项目 / 目录",
+    workerProjectLabel: "项目",
+    workerDirLabel: "目录",
+    workerSetLead: "设为负责人",
+    workerLeadSaved: "已设为负责人",
     workerRemove: "移出任务",
     workerRemoveConfirm: "确认移出",
     workerRemoved: "已移出任务（会话保留）",
@@ -1009,11 +1019,11 @@ function memberRow(task, member, groupKey) {
   const wrap = document.createElement("div")
   wrap.className = "member"
   wrap.appendChild(row)
-  if (S.workerMenuFor === member.sessionId && !isLeadMember) wrap.appendChild(workerMenu(task, member))
+  if (S.workerMenuFor === member.sessionId && !isLeadMember) wrap.appendChild(workerModal(task, member))
   return wrap
 }
 
-/* ---------------- member menu（重命名/编辑/移出，POST /task-worker-update、/task-worker-remove） ---------------- */
+/* ---------------- member modal（显示名/项目/目录 + 保存/取消 + 设为负责人 + 移出，POST /task-worker-update、/task-lead、/task-worker-remove） ---------------- */
 
 function resetWorkerMenu() {
   S.workerMenuFor = ""
@@ -1027,7 +1037,7 @@ function resetWorkerMenu() {
 
 function toggleWorkerMenu(task, member) {
   if (S.workerBusy) return
-  // 同一时刻只开一个成员菜单；再点同一个则关闭。
+  // 同一时刻只开一个成员弹窗；再点同一个则关闭。
   if (S.workerMenuFor === member.sessionId) {
     resetWorkerMenu()
     renderDetail()
@@ -1042,69 +1052,91 @@ function toggleWorkerMenu(task, member) {
   renderDetail()
 }
 
-function workerMenu(task, member) {
-  const box = document.createElement("div")
-  box.className = "menu worker-menu"
+function closeWorkerModal() {
+  if (S.workerBusy) return
+  resetWorkerMenu()
+  renderDetail()
+}
 
-  const inputRow = (value, placeholder, onInput) => {
+function workerModal(task, member) {
+  const backdrop = document.createElement("div")
+  backdrop.className = "modal-backdrop"
+  backdrop.addEventListener("click", (event) => {
+    if (event.target !== backdrop || S.workerBusy) return
+    resetWorkerMenu()
+    renderDetail()
+  })
+  const modal = document.createElement("div")
+  modal.className = "modal worker-modal"
+  modal.setAttribute("role", "dialog")
+  modal.setAttribute("aria-modal", "true")
+
+  const title = document.createElement("div")
+  title.className = "modal-title"
+  title.textContent = t("workerModalTitle")
+  const sub = document.createElement("div")
+  sub.className = "modal-sub"
+  const displayName = String(member.alias || member.title || member.sessionId || "")
+  sub.textContent = displayName + " \u00b7 " + String(member.sessionId || "").slice(-6)
+  modal.append(title, sub)
+
+  const field = (label, value, placeholder, onInput) => {
+    const row = document.createElement("label")
+    row.className = "modal-field"
+    const cap = document.createElement("span")
+    cap.textContent = label
     const input = document.createElement("input")
     input.type = "text"
     input.className = "rename"
     input.placeholder = placeholder
-    input.title = placeholder
     input.value = value
     input.disabled = S.workerBusy
     input.oninput = () => onInput(input.value)
-    return input
+    row.append(cap, input)
+    return row
   }
 
-  // 重命名显示名（空串没有意义：清空显示名会让成员行退化成会话 id 尾号）。
-  const renameRow = document.createElement("div")
-  renameRow.className = "worker-row"
-  const renameInput = inputRow(S.workerLabel, t("workerRename"), (value) => {
+  const labelField = field(t("workerRename"), S.workerLabel, t("workerRename"), (value) => {
     S.workerLabel = value
   })
-  const renameSave = button(S.workerBusy ? t("saving") : t("save"), "primary", () =>
-    void submitWorkerUpdate(task, member, { label: S.workerLabel })
-  )
-  renameSave.disabled = S.workerBusy
-  const renameCancel = button(t("cancel"), "", () => {
-    if (S.workerBusy) return
-    resetWorkerMenu()
-    renderDetail()
-  })
-  renameCancel.disabled = S.workerBusy
-  renameRow.append(renameInput, renameSave, renameCancel)
-
-  // 编辑项目与目录：两个都可清空（目录不做路径存在性检查，绝对路径约束由服务端 validateRecord 兜底）。
-  const editRow = document.createElement("div")
-  editRow.className = "worker-row"
-  const projectInput = inputRow(S.workerProject, t("workerEdit") + " \u00b7 project", (value) => {
+  const projectField = field(t("workerProjectLabel"), S.workerProject, t("workerProjectLabel"), (value) => {
     S.workerProject = value
   })
-  const directoryInput = inputRow(S.workerDirectory, t("workerEdit") + " \u00b7 directory", (value) => {
+  const dirField = field(t("workerDirLabel"), S.workerDirectory, t("workerDirLabel"), (value) => {
     S.workerDirectory = value
   })
-  const editSave = button(S.workerBusy ? t("saving") : t("save"), "primary", () =>
-    void submitWorkerUpdate(task, member, { project: S.workerProject, directory: S.workerDirectory })
-  )
-  editSave.disabled = S.workerBusy
-  const editCancel = button(t("cancel"), "", () => {
-    if (S.workerBusy) return
-    resetWorkerMenu()
-    renderDetail()
-  })
-  editCancel.disabled = S.workerBusy
-  editRow.append(projectInput, directoryInput, editSave, editCancel)
+  modal.append(labelField, projectField, dirField)
 
-  // 移出任务：两步确认，只摘掉薄记录登记，不删宿主会话。
-  const removeRow = document.createElement("div")
-  removeRow.className = "worker-row"
+  if (S.workerError) {
+    const err = document.createElement("div")
+    err.className = "orphan modal-error"
+    err.textContent = S.workerError
+    modal.appendChild(err)
+  }
+
+  // 保存：三个字段一次提交（label 必填；project/directory 可清空，校验沿用 submitWorkerUpdate）。
+  const actions = document.createElement("div")
+  actions.className = "modal-actions"
+  const save = button(S.workerBusy ? t("saving") : t("save"), "primary", () =>
+    void submitWorkerUpdate(task, member, { label: S.workerLabel, project: S.workerProject, directory: S.workerDirectory })
+  )
+  save.disabled = S.workerBusy
+  const cancel = button(t("cancel"), "", closeWorkerModal)
+  cancel.disabled = S.workerBusy
+  actions.append(save, cancel)
+
+  // 次级操作：设为负责人（POST /task-lead，把成员升为负责人并从 workers 移除）+ 移出任务（两步确认）。
+  const dangerRow = document.createElement("div")
+  dangerRow.className = "modal-danger"
+  const setLead = button(S.workerBusy ? t("saving") : t("workerSetLead"), "accent", () => void submitWorkerSetLead(task, member))
+  setLead.disabled = S.workerBusy
   const remove = button(S.workerRemoveConfirm ? t("workerRemoveConfirm") : t("workerRemove"), "danger", () =>
     void submitWorkerRemove(task, member)
   )
   remove.disabled = S.workerBusy
-  removeRow.appendChild(remove)
+  const spacer = document.createElement("span")
+  spacer.className = "modal-spacer"
+  dangerRow.append(setLead, spacer, remove)
   if (S.workerRemoveConfirm) {
     const keep = button(t("cancel"), "", () => {
       if (S.workerBusy) return
@@ -1112,17 +1144,11 @@ function workerMenu(task, member) {
       renderDetail()
     })
     keep.disabled = S.workerBusy
-    removeRow.appendChild(keep)
+    dangerRow.appendChild(keep)
   }
-
-  box.append(renameRow, editRow, removeRow)
-  if (S.workerError) {
-    const err = document.createElement("div")
-    err.className = "orphan"
-    err.textContent = S.workerError
-    box.appendChild(err)
-  }
-  return box
+  modal.append(actions, dangerRow)
+  backdrop.appendChild(modal)
+  return backdrop
 }
 
 async function submitWorkerUpdate(task, member, patch) {
@@ -1221,7 +1247,35 @@ async function submitWorkerRemove(task, member) {
   await loadBoard(false)
 }
 
-/** 两个成员写入口共用：POST 服务、解析 {ok,error,detail}，网络异常折算成 code。 */
+/** 成员弹窗「设为负责人」：POST /task-lead 把该成员升为负责人（服务端同步从 workers[] 移除）；成功关闭弹窗并刷新 /board。 */
+async function submitWorkerSetLead(task, member) {
+  if (S.workerBusy) return
+  S.workerBusy = true
+  S.workerError = ""
+  renderDetail()
+  const result = await postWorkerAction("/task-lead", {
+    taskId: task.id,
+    session: S.me,
+    expectRev: task.rev,
+    leadSessionId: member.sessionId
+  })
+  S.workerBusy = false
+  if (result.code) {
+    // rev-conflict/记录或成员已变：先刷新 /board 回到真值再提示并保留弹窗；already-lead/operator-cannot-be-lead 直接提示。
+    if (result.code === "rev-conflict" || result.code === "record-not-found" || result.code === "worker-not-found") {
+      await loadBoard(false)
+    }
+    S.workerError = result.code + (result.detail ? " \u00b7 " + result.detail : "")
+    toast(S.workerError, "error")
+    renderDetail()
+    return
+  }
+  resetWorkerMenu()
+  toast(t("workerLeadSaved"), "success")
+  await loadBoard(false)
+}
+
+/** 三个成员写入口共用：POST 服务、解析 {ok,error,detail}，网络异常折算成 code。 */
 async function postWorkerAction(path, payload) {
   let res = null
   let data = null
@@ -2633,6 +2687,13 @@ host.onReady((ctx) => {
 
   if (S.mounted) return
   S.mounted = true
+
+  // 成员弹窗 Esc 关闭：workerBusy 进行中不生效（与取消/遮罩同口径）。
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !S.workerMenuFor || S.workerBusy) return
+    resetWorkerMenu()
+    renderDetail()
+  })
 
   if (!S.ticker) S.ticker = setInterval(tickStates, 1000)
 

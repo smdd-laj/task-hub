@@ -2069,8 +2069,13 @@ ${GUEST_UI_LOOK_CSS}`;
       operatorProbeHint: "Host session probe unavailable \u2014 refresh later to retry",
       dragWorker: "Drag to reorder within the group",
       workerMenu: "Edit member",
+      workerModalTitle: "Edit member",
       workerRename: "Display name",
       workerEdit: "Project / folder",
+      workerProjectLabel: "Project",
+      workerDirLabel: "Folder",
+      workerSetLead: "Set as lead",
+      workerLeadSaved: "Member set as lead",
       workerRemove: "Remove from task",
       workerRemoveConfirm: "Confirm remove",
       workerRemoved: "Removed from task (session kept)",
@@ -2181,8 +2186,13 @@ ${GUEST_UI_LOOK_CSS}`;
       operatorProbeHint: "\u5BBF\u4E3B\u4F1A\u8BDD\u63A2\u6D4B\u4E0D\u53EF\u7528\uFF0C\u7A0D\u540E\u5237\u65B0\u91CD\u8BD5",
       dragWorker: "\u62D6\u52A8\u8C03\u6574\u7EC4\u5185\u987A\u5E8F",
       workerMenu: "\u7F16\u8F91\u6210\u5458",
+      workerModalTitle: "\u7F16\u8F91\u6210\u5458",
       workerRename: "\u663E\u793A\u540D",
       workerEdit: "\u9879\u76EE / \u76EE\u5F55",
+      workerProjectLabel: "\u9879\u76EE",
+      workerDirLabel: "\u76EE\u5F55",
+      workerSetLead: "\u8BBE\u4E3A\u8D1F\u8D23\u4EBA",
+      workerLeadSaved: "\u5DF2\u8BBE\u4E3A\u8D1F\u8D23\u4EBA",
       workerRemove: "\u79FB\u51FA\u4EFB\u52A1",
       workerRemoveConfirm: "\u786E\u8BA4\u79FB\u51FA",
       workerRemoved: "\u5DF2\u79FB\u51FA\u4EFB\u52A1\uFF08\u4F1A\u8BDD\u4FDD\u7559\uFF09",
@@ -3023,7 +3033,7 @@ ${GUEST_UI_LOOK_CSS}`;
     const wrap = document.createElement("div");
     wrap.className = "member";
     wrap.appendChild(row);
-    if (S.workerMenuFor === member.sessionId && !isLeadMember) wrap.appendChild(workerMenu(task, member));
+    if (S.workerMenuFor === member.sessionId && !isLeadMember) wrap.appendChild(workerModal(task, member));
     return wrap;
   }
   function resetWorkerMenu() {
@@ -3050,68 +3060,86 @@ ${GUEST_UI_LOOK_CSS}`;
     S.workerDirectory = String(member.directory || "");
     renderDetail();
   }
-  function workerMenu(task, member) {
-    const box = document.createElement("div");
-    box.className = "menu worker-menu";
-    const inputRow = (value, placeholder, onInput) => {
+  function closeWorkerModal() {
+    if (S.workerBusy) return;
+    resetWorkerMenu();
+    renderDetail();
+  }
+  function workerModal(task, member) {
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop";
+    backdrop.addEventListener("click", (event) => {
+      if (event.target !== backdrop || S.workerBusy) return;
+      resetWorkerMenu();
+      renderDetail();
+    });
+    const modal = document.createElement("div");
+    modal.className = "modal worker-modal";
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    const title = document.createElement("div");
+    title.className = "modal-title";
+    title.textContent = t("workerModalTitle");
+    const sub = document.createElement("div");
+    sub.className = "modal-sub";
+    const displayName = String(member.alias || member.title || member.sessionId || "");
+    sub.textContent = displayName + " \xB7 " + String(member.sessionId || "").slice(-6);
+    modal.append(title, sub);
+    const field2 = (label, value, placeholder, onInput) => {
+      const row = document.createElement("label");
+      row.className = "modal-field";
+      const cap = document.createElement("span");
+      cap.textContent = label;
       const input = document.createElement("input");
       input.type = "text";
       input.className = "rename";
       input.placeholder = placeholder;
-      input.title = placeholder;
       input.value = value;
       input.disabled = S.workerBusy;
       input.oninput = () => onInput(input.value);
-      return input;
+      row.append(cap, input);
+      return row;
     };
-    const renameRow = document.createElement("div");
-    renameRow.className = "worker-row";
-    const renameInput = inputRow(S.workerLabel, t("workerRename"), (value) => {
+    const labelField = field2(t("workerRename"), S.workerLabel, t("workerRename"), (value) => {
       S.workerLabel = value;
     });
-    const renameSave = button2(
-      S.workerBusy ? t("saving") : t("save"),
-      "primary",
-      () => void submitWorkerUpdate(task, member, { label: S.workerLabel })
-    );
-    renameSave.disabled = S.workerBusy;
-    const renameCancel = button2(t("cancel"), "", () => {
-      if (S.workerBusy) return;
-      resetWorkerMenu();
-      renderDetail();
-    });
-    renameCancel.disabled = S.workerBusy;
-    renameRow.append(renameInput, renameSave, renameCancel);
-    const editRow = document.createElement("div");
-    editRow.className = "worker-row";
-    const projectInput = inputRow(S.workerProject, t("workerEdit") + " \xB7 project", (value) => {
+    const projectField = field2(t("workerProjectLabel"), S.workerProject, t("workerProjectLabel"), (value) => {
       S.workerProject = value;
     });
-    const directoryInput = inputRow(S.workerDirectory, t("workerEdit") + " \xB7 directory", (value) => {
+    const dirField = field2(t("workerDirLabel"), S.workerDirectory, t("workerDirLabel"), (value) => {
       S.workerDirectory = value;
     });
-    const editSave = button2(
+    modal.append(labelField, projectField, dirField);
+    if (S.workerError) {
+      const err = document.createElement("div");
+      err.className = "orphan modal-error";
+      err.textContent = S.workerError;
+      modal.appendChild(err);
+    }
+    const actions = document.createElement("div");
+    actions.className = "modal-actions";
+    const save = button2(
       S.workerBusy ? t("saving") : t("save"),
       "primary",
-      () => void submitWorkerUpdate(task, member, { project: S.workerProject, directory: S.workerDirectory })
+      () => void submitWorkerUpdate(task, member, { label: S.workerLabel, project: S.workerProject, directory: S.workerDirectory })
     );
-    editSave.disabled = S.workerBusy;
-    const editCancel = button2(t("cancel"), "", () => {
-      if (S.workerBusy) return;
-      resetWorkerMenu();
-      renderDetail();
-    });
-    editCancel.disabled = S.workerBusy;
-    editRow.append(projectInput, directoryInput, editSave, editCancel);
-    const removeRow = document.createElement("div");
-    removeRow.className = "worker-row";
+    save.disabled = S.workerBusy;
+    const cancel = button2(t("cancel"), "", closeWorkerModal);
+    cancel.disabled = S.workerBusy;
+    actions.append(save, cancel);
+    const dangerRow = document.createElement("div");
+    dangerRow.className = "modal-danger";
+    const setLead = button2(S.workerBusy ? t("saving") : t("workerSetLead"), "accent", () => void submitWorkerSetLead(task, member));
+    setLead.disabled = S.workerBusy;
     const remove = button2(
       S.workerRemoveConfirm ? t("workerRemoveConfirm") : t("workerRemove"),
       "danger",
       () => void submitWorkerRemove(task, member)
     );
     remove.disabled = S.workerBusy;
-    removeRow.appendChild(remove);
+    const spacer = document.createElement("span");
+    spacer.className = "modal-spacer";
+    dangerRow.append(setLead, spacer, remove);
     if (S.workerRemoveConfirm) {
       const keep = button2(t("cancel"), "", () => {
         if (S.workerBusy) return;
@@ -3119,16 +3147,11 @@ ${GUEST_UI_LOOK_CSS}`;
         renderDetail();
       });
       keep.disabled = S.workerBusy;
-      removeRow.appendChild(keep);
+      dangerRow.appendChild(keep);
     }
-    box.append(renameRow, editRow, removeRow);
-    if (S.workerError) {
-      const err = document.createElement("div");
-      err.className = "orphan";
-      err.textContent = S.workerError;
-      box.appendChild(err);
-    }
-    return box;
+    modal.append(actions, dangerRow);
+    backdrop.appendChild(modal);
+    return backdrop;
   }
   async function submitWorkerUpdate(task, member, patch) {
     if (S.workerBusy) return;
@@ -3218,6 +3241,31 @@ ${GUEST_UI_LOOK_CSS}`;
     }
     resetWorkerMenu();
     toast(t("workerRemoved"), "success");
+    await loadBoard(false);
+  }
+  async function submitWorkerSetLead(task, member) {
+    if (S.workerBusy) return;
+    S.workerBusy = true;
+    S.workerError = "";
+    renderDetail();
+    const result = await postWorkerAction("/task-lead", {
+      taskId: task.id,
+      session: S.me,
+      expectRev: task.rev,
+      leadSessionId: member.sessionId
+    });
+    S.workerBusy = false;
+    if (result.code) {
+      if (result.code === "rev-conflict" || result.code === "record-not-found" || result.code === "worker-not-found") {
+        await loadBoard(false);
+      }
+      S.workerError = result.code + (result.detail ? " \xB7 " + result.detail : "");
+      toast(S.workerError, "error");
+      renderDetail();
+      return;
+    }
+    resetWorkerMenu();
+    toast(t("workerLeadSaved"), "success");
     await loadBoard(false);
   }
   async function postWorkerAction(path, payload) {
@@ -4504,6 +4552,11 @@ ${GUEST_UI_LOOK_CSS}`;
     if (searchEl) searchEl.placeholder = t("search");
     if (S.mounted) return;
     S.mounted = true;
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !S.workerMenuFor || S.workerBusy) return;
+      resetWorkerMenu();
+      renderDetail();
+    });
     if (!S.ticker) S.ticker = setInterval(tickStates, 1e3);
     const refreshEl = el2("refresh");
     if (refreshEl) {

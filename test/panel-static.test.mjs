@@ -598,16 +598,19 @@ test("panel renders task links as standalone rows with task-link classes", () =>
   assert.equal(LEGACY_DOC_RE.test(main), false)
 })
 
-test("panel restores member row menu: rename / edit fields / remove via POST /task-worker-update and /task-worker-remove", () => {
+test("panel member row menu is a modal form: rename/project/folder save, set lead via POST /task-lead, remove via POST /task-worker-remove", () => {
   const src = read("panel/src.js")
   const main = read("panel/main.js")
   const html = read("panel/index.html")
   for (const marker of [
     '"/task-worker-update"',
+    '"/task-lead"',
     '"/task-worker-remove"',
     "function toggleWorkerMenu",
-    "function workerMenu",
+    "function workerModal",
+    "function closeWorkerModal",
     "async function submitWorkerUpdate",
+    "async function submitWorkerSetLead",
     "async function submitWorkerRemove",
     "async function postWorkerAction",
     "function resetWorkerMenu",
@@ -616,22 +619,37 @@ test("panel restores member row menu: rename / edit fields / remove via POST /ta
     "S.workerBusy",
     "S.workerRemoveConfirm",
     "workerMenu:",
+    "workerModalTitle:",
     "workerRename:",
+    "workerProjectLabel:",
+    "workerDirLabel:",
+    "workerSetLead:",
+    "workerLeadSaved:",
     "workerEdit:",
     "workerRemove:",
     "workerRemoveConfirm:",
     "workerRemoved:",
     "workerSaved:",
     'expectRev: task.rev',
+    "leadSessionId: member.sessionId",
     "workerId: member.sessionId",
     "if (!isLeadMember) {",
     'button("\\u22ef", "tiny"',
-    'more.setAttribute("aria-label", t("workerMenu"))'
+    'more.setAttribute("aria-label", t("workerMenu"))',
+    'backdrop.className = "modal-backdrop"',
+    'modal.className = "modal worker-modal"',
+    "submitWorkerUpdate(task, member, { label: S.workerLabel, project: S.workerProject, directory: S.workerDirectory })",
+    "document.addEventListener(\"keydown\"",
+    "event.key !== \"Escape\" || !S.workerMenuFor || S.workerBusy"
   ]) {
-    assert.ok(src.includes(marker), "src.js should contain member menu marker " + marker)
+    assert.ok(src.includes(marker), "src.js should contain member modal marker " + marker)
   }
-  for (const text of ["编辑成员", "显示名", "移出任务", "确认移出", "已移出任务（会话保留）", "成员已更新"]) {
-    assert.ok(src.includes(text), "src.js should contain member menu wording " + text)
+  // 旧内联两套保存/取消菜单必须消失
+  assert.equal(src.includes("function workerMenu("), false, "old inline workerMenu must be replaced by workerModal")
+  assert.equal(src.includes("renameSave"), false, "old inline rename save button must be gone")
+  assert.equal(src.includes("editSave"), false, "old inline edit save button must be gone")
+  for (const text of ["编辑成员", "显示名", "项目", "目录", "设为负责人", "已设为负责人", "移出任务", "确认移出", "已移出任务（会话保留）", "成员已更新"]) {
+    assert.ok(src.includes(text), "src.js should contain member modal wording " + text)
   }
   // 负责人行不给菜单（负责人是任务锚点，只能随任务状态/记录变）；其余成员不再受权限限制
   const leadGuard = src.indexOf("if (!isLeadMember) {")
@@ -657,9 +675,15 @@ test("panel restores member row menu: rename / edit fields / remove via POST /ta
   assert.ok(updateSrc.includes("patch: body"), "update must send the whitelisted patch object")
   assert.ok(/if \(result\.code === "rev-conflict" \|\| result\.code === "record-not-found" \|\| result\.code === "worker-not-found"\)/.test(updateSrc))
   assert.ok(updateSrc.includes("await loadBoard(false)"))
-  const removeSrc = src.slice(src.indexOf("async function submitWorkerRemove"), src.indexOf("/** 两个成员写入口共用"))
+  const removeSrc = src.slice(src.indexOf("async function submitWorkerRemove"), src.indexOf("async function submitWorkerSetLead"))
   assert.ok(removeSrc.includes("S.workerRemoveConfirm = true"), "remove must require a second confirming click")
   assert.ok(/if \(result\.code === "rev-conflict" \|\| result\.code === "record-not-found" \|\| result\.code === "worker-not-found"\)/.test(removeSrc))
+  const setLeadSrc = src.slice(src.indexOf("async function submitWorkerSetLead"), src.indexOf("/** 三个成员写入口共用"))
+  assert.ok(setLeadSrc.includes('postWorkerAction("/task-lead"'), "set lead must POST /task-lead")
+  assert.ok(setLeadSrc.includes("leadSessionId: member.sessionId"), "set lead must send the target member session")
+  assert.ok(setLeadSrc.includes('toast(t("workerLeadSaved"), "success")'))
+  assert.ok(setLeadSrc.includes("await loadBoard(false)"))
+  assert.ok(/if \(result\.code === "rev-conflict" \|\| result\.code === "record-not-found" \|\| result\.code === "worker-not-found"\)/.test(setLeadSrc))
   // 切会话清掉菜单状态（不动 workerBusy 进行中状态）
   const sync = src.slice(src.indexOf("function syncCurrentSession"), src.indexOf("host.onReady("))
   for (const marker of ['S.workerMenuFor = ""', 'S.workerMenuTaskId = ""', "S.workerRemoveConfirm = false"]) {
@@ -668,12 +692,14 @@ test("panel restores member row menu: rename / edit fields / remove via POST /ta
   assert.equal(sync.includes("S.workerBusy"), false, "session switch must not touch in-flight worker request state")
   // 切任务时收起只属于别的任务的成员菜单
   assert.ok(src.includes("if (S.workerMenuFor && S.workerMenuTaskId !== task.id) resetWorkerMenu()"))
-  for (const marker of ["/task-worker-update", "/task-worker-remove", "toggleWorkerMenu", "workerMenu", "submitWorkerUpdate", "submitWorkerRemove"]) {
-    assert.ok(main.includes(marker), "main.js should contain member menu marker " + marker)
+  for (const marker of ["/task-worker-update", "/task-lead", "/task-worker-remove", "toggleWorkerMenu", "workerModal", "submitWorkerUpdate", "submitWorkerSetLead", "submitWorkerRemove"]) {
+    assert.ok(main.includes(marker), "main.js should contain member modal marker " + marker)
   }
-  for (const marker of [".member", ".worker-menu", ".worker-row"]) {
-    assert.ok(html.includes(marker), "index.html should contain member menu style " + marker)
+  for (const marker of [".member", ".modal-backdrop", ".modal", ".modal-field", ".modal-actions", ".modal-danger"]) {
+    assert.ok(html.includes(marker), "index.html should contain member modal style " + marker)
   }
+  assert.equal(html.includes(".worker-menu"), false, "old inline worker menu style must be gone")
+  assert.equal(html.includes(".worker-row"), false, "old inline worker row style must be gone")
   assert.equal(ROLE_UI_RE.test(src), false)
   assert.equal(ROLE_UI_RE.test(main), false)
   assert.equal(LEGACY_DOC_RE.test(src), false)

@@ -55,11 +55,18 @@
   .group-add { flex: 0 0 auto; padding: 1px 6px; }
   .group-add:disabled { opacity: .45; cursor: not-allowed; }
   .new-session { padding-inline-start: 8px; }
-  /* 成员行「⋯」菜单：行是网格单元，菜单作为同一格内的第二行展开，不挤别的成员。 */
+  /* 成员行「⋯」弹窗表单：遮罩 + 居中卡片，字段行 label+input，底部一排保存/取消，底部危险区放设为负责人/移出。 */
   .member { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .worker-menu { padding-inline-start: 8px; }
-  .worker-row { display: flex; align-items: center; gap: 4px; flex-basis: 100%; flex-wrap: wrap; }
-  .worker-row .rename { min-width: 6rem; }
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; padding: 12px; box-sizing: border-box; z-index: 70; }
+  .modal { width: min(420px, 94vw); max-height: 88vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px; box-sizing: border-box; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--surface-fg); box-shadow: 0 12px 30px rgba(0,0,0,.28); }
+  .modal-title { font-size: 13px; font-weight: 600; }
+  .modal-sub { font-size: 11px; color: var(--hint); font-family: var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+  .modal-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--hint); }
+  .modal-field .rename { width: 100%; box-sizing: border-box; min-width: 0; }
+  .modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+  .modal-danger { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--line); }
+  .modal-spacer { flex: 1; }
+  .modal-error { flex-basis: auto; }
   .btn.tiny { padding: 1px 6px; font-size: 11px; margin-inline-start: 4px; }
   .item .btn.tiny { padding: 3px 9px; font-size: 12px; }
   .field { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--hint); }

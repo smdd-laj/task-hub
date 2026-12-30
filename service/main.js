@@ -17,7 +17,7 @@ import { execFile } from "node:child_process"
 import { makeBoardView, listRecords, readRecord, writeRecordAtomic, validateRecord, readBoardOrder, writeBoardOrder, RECORD_ID_RE, SESSION_ID_RE, RECORD_STATUSES, BOARD_ORDER_MAX } from "../scripts/board-store.mjs"
 import { AGENTS, createSession } from "../scripts/create-session.mjs"
 import { pendingWorkerCandidate, appendWorkerCandidate, isDuplicateWorker } from "../scripts/worker-append.mjs"
-import { readOperators, pruneAndAddOperator } from "../scripts/operators.mjs"
+import { readOperators, isOperator, pruneAndAddOperator } from "../scripts/operators.mjs"
 
 const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT || 0)
 const TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN || ""
@@ -1127,8 +1127,8 @@ async function readWorkerActionRequest(req, res, allowedFields) {
 }
 
 /**
- * 成员行「⋯」→ 重命名显示名 / 编辑项目与目录：只改这一个 worker 的 label/project/directory，
- * 其它字段与其它 worker 原样保留；不碰宿主会话，也不改 leadSessionId。
+ * 成员行「⋯」弹窗表单保存显示名 / 项目与目录：只改这一个 worker 的 label/project/directory，
+ * 其它字段与其它 worker 原样保留；不碰宿主会话，也不改 leadSessionId（设为负责人走 /task-lead）。
  */
 async function handleTaskWorkerUpdate(req, res) {
   const ctx = await readWorkerActionRequest(req, res, TASK_WORKER_UPDATE_FIELDS)
@@ -1275,12 +1275,135 @@ async function handleTaskWorkerRemove(req, res) {
   })
 }
 
+/* ---------------- task-lead (promote a member to task lead) ---------------- */
+
+const TASK_LEAD_FIELDS = new Set(["taskId", "session", "expectRev", "leadSessionId"])
+
+/**
+ * 成员弹窗「设为负责人」：把目标会话设为 leadSessionId；若它已在 workers[] 里则同时从 workers 移除
+ * （保持 workers[].sessionId != leadSessionId 不变量）；其它字段原样，rev+1/备份/原子写。
+ */
+async function handleTaskLead(req, res) {
+  let raw = ""
+  try {
+    raw = await readJsonBody(req, TASK_WORKER_BODY_MAX)
+  } catch (error) {
+    if (error && error.code === "body-too-large") {
+      sendError(res, 413, "body-too-large", `body exceeds ${TASK_WORKER_BODY_MAX} bytes`)
+      return
+    }
+    sendError(res, 400, "bad-body", String((error && error.message) || error))
+    return
+  }
+  let body = null
+  try {
+    body = raw ? JSON.parse(raw) : null
+  } catch {
+    sendError(res, 400, "bad-json", "request body must be valid JSON")
+    return
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    sendError(res, 400, "bad-body", "request body must be a JSON object")
+    return
+  }
+  for (const key of Object.keys(body)) {
+    if (!TASK_LEAD_FIELDS.has(key)) {
+      sendError(res, 400, "unknown-field", key)
+      return
+    }
+  }
+
+  const taskId = typeof body.taskId === "string" ? body.taskId.trim() : ""
+  if (!taskId || !RECORD_ID_RE.test(taskId)) {
+    sendError(res, 400, "bad-task", String(body.taskId === undefined ? "" : body.taskId).slice(0, 120))
+    return
+  }
+  const recordRes = readRecord(BOARD_TASKS_DIR, taskId)
+  if (recordRes.error === "not-found") {
+    sendError(res, 404, "record-not-found", taskId)
+    return
+  }
+  if (recordRes.error === "bad-id") {
+    sendError(res, 400, "bad-task", taskId)
+    return
+  }
+  if (recordRes.error) {
+    sendError(res, 500, "record-unreadable", recordRes.error)
+    return
+  }
+  const existing = recordRes.record
+
+  const session = typeof body.session === "string" ? body.session.trim() : ""
+  if (!session || !SESSION_ID_RE.test(session)) {
+    sendError(res, 400, "bad-session", session.slice(0, 80))
+    return
+  }
+  if (body.expectRev === undefined || body.expectRev === null) {
+    sendError(res, 400, "missing-fields", "expectRev is required")
+    return
+  }
+  if (!Number.isInteger(body.expectRev)) {
+    sendError(res, 400, "bad-arg", "expectRev must be an integer")
+    return
+  }
+  if (body.expectRev !== existing.rev) {
+    sendError(res, 409, "rev-conflict", `expected ${body.expectRev}, found ${existing.rev}`)
+    return
+  }
+
+  const leadSessionId = typeof body.leadSessionId === "string" ? body.leadSessionId.trim() : ""
+  if (!leadSessionId || !SESSION_ID_RE.test(leadSessionId)) {
+    sendError(res, 400, "bad-session", leadSessionId.slice(0, 80) || "leadSessionId is required")
+    return
+  }
+  if (isOperator(leadSessionId)) {
+    sendError(res, 400, "operator-cannot-be-lead", "看板管家不能作为 lead，请改用普通会话")
+    return
+  }
+  if (leadSessionId === existing.leadSessionId) {
+    sendError(res, 409, "already-lead", leadSessionId)
+    return
+  }
+
+  const workers = Array.isArray(existing.workers) ? existing.workers : []
+  const promoted = workers.some((w) => w && w.sessionId === leadSessionId)
+  const candidate = {
+    ...existing,
+    leadSessionId,
+    ...(promoted ? { workers: workers.filter((w) => w.sessionId !== leadSessionId) } : {})
+  }
+  const errors = validateRecord(candidate)
+  if (errors.length) {
+    sendError(res, 400, "invalid-record", errors.map((e) => `${e.field}: ${e.message}`).join("; "))
+    return
+  }
+
+  let written = null
+  try {
+    written = writeRecordAtomic(BOARD_TASKS_DIR, BOARD_BACKUP_DIR, candidate, { expectRev: existing.rev })
+  } catch (error) {
+    const code = error && error.code ? String(error.code) : "write-failed"
+    const detail = (error && (error.detail || error.message)) || String(error)
+    sendError(res, code === "rev-conflict" ? 409 : 500, code, detail)
+    return
+  }
+
+  log(`task-lead ok task=${taskId} by=${session} promoted=${promoted}`)
+  sendJson(res, 200, {
+    ok: true,
+    taskId,
+    rev: written.record.rev,
+    leadSessionId: written.record.leadSessionId,
+    promoted
+  })
+}
+
 /* ---------------- deprecated write endpoints ---------------- */
 // Phase 2：旧写入口（名册保存、巡检日程、建会话、发文件、归档任务、注册项目）全部停用。
-// 现役受控写入口（8 个）：POST /task-worker（面板新会话）、POST /task-links（面板链接管理）、POST /task-status（面板状态切换）、
+// 现役受控写入口（9 个）：POST /task-worker（面板新会话）、POST /task-links（面板链接管理）、POST /task-status（面板状态切换）、
 // POST /task-order（任务列表拖动排序）、POST /task-workers-order（成员拖动排序）、
 // POST /task-worker-update（成员重命名/项目/目录）、POST /task-worker-remove（成员移出任务）、
-// POST /operator-bootstrap（面板看板管家入口一键新建并登记），写入口不校验负责人（session 仅作审计）并写薄记录；
+// POST /operator-bootstrap（面板看板管家入口一键新建并登记）、POST /task-lead（成员弹窗设为负责人），写入口不校验负责人（session 仅作审计）并写薄记录；
 // 其余读路径 /board、/states、/health；以下旧路径即使收到写请求也返回 410，不落盘。
 const DEPRECATED_ENDPOINTS = {
   "/tasks/save": "taskhub record-set（薄记录写入）",
@@ -2058,6 +2181,21 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
+  // 受控写入入口：成员弹窗「设为负责人」（任何会话可写，session 仅作审计，校验 expectRev，把该成员升为负责人并从 workers[] 移除）。
+  if (url.pathname === "/task-lead") {
+    if (req.method !== "POST") {
+      sendError(res, 405, "method-not-allowed", "POST /task-lead required")
+      return
+    }
+    try {
+      await handleTaskLead(req, res)
+    } catch (error) {
+      log(`task-lead failed ${String((error && error.stack) || error).slice(0, 800)}`)
+      if (!res.headersSent) sendError(res, 500, "task-lead-failed", String((error && error.message) || error))
+    }
+    return
+  }
+
   // 只读：任务执行图（薄记录骨架 + 宿主会话 parentID 后代；不改记录/不写文件/宿主失败降级 200）。
   if (url.pathname === "/task-graph") {
     try {
@@ -2069,7 +2207,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  // Phase 2：以下旧写入口全部停用（返回 410，不落盘）；现役读投影为 /board、/states、/health、/task-graph，写仅受控 POST /task-worker、POST /task-links、POST /task-status、POST /task-order、POST /task-workers-order、POST /task-worker-update、POST /task-worker-remove、POST /operator-bootstrap。
+  // Phase 2：以下旧写入口全部停用（返回 410，不落盘）；现役读投影为 /board、/states、/health、/task-graph，写仅受控 POST /task-worker、POST /task-links、POST /task-status、POST /task-order、POST /task-workers-order、POST /task-worker-update、POST /task-worker-remove、POST /operator-bootstrap、POST /task-lead。
   if (Object.prototype.hasOwnProperty.call(DEPRECATED_ENDPOINTS, url.pathname)) {
     deprecatedResponse(res, url.pathname)
     return
