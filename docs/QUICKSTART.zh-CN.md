@@ -28,7 +28,7 @@ npm link          # 或 npm install -g .
 taskhub help
 ```
 
-`taskhub` 是给任务协作会话用的受控命令（写入口不校验负责人/看板管家，`--session` 仅作审计）：`task-create`、`record-*`、`worker-add`（一条龙：建 worktree + 建 worker 会话 + 追加薄记录 `workers`）、`worktree-create`（只建 git worktree，不记账）、`session-create`、`repo-list`、`operator-list`/`operator-add`/`operator-remove`（看板管家白名单，提权命令仅用户手动执行；面板看板管家入口无存活会话时由用户点击 `POST /operator-bootstrap` 新建并登记，agent 不得自行调用），以及只读的 `record-list`/`record-show`/`list`/`doctor`。它只写 `~/.task-hub/`，不碰业务仓库。
+`taskhub` 是给任务协作会话用的受控命令（写入口不校验负责人/看板管家，`--session` 仅作审计）：`task-create`、`record-*`、`lead-set`（`taskhub lead-set --task <id> --session <新 ses> [--expect-rev N] [--dry-run]`：只换负责人 `leadSessionId`、不动 `workers[]`）、`worker-add`（一条龙：建 worktree + 建 worker 会话 + 追加薄记录 `workers`）、`worktree-create`（只建 git worktree，不记账）、`session-create`、`repo-list`、`operator-list`/`operator-add`/`operator-remove`（看板管家白名单，提权命令仅用户手动执行；面板看板管家入口无存活会话时由用户点击 `POST /operator-bootstrap` 新建并登记，agent 不得自行调用），以及只读的 `record-list`/`record-show`/`list`/`doctor`。它只写 `~/.task-hub/`，不碰业务仓库。
 
 旧写命令已停用（`deprecated` 非 0，不要调用）：`board-add`、`repo-record`、`member-add`、`coordinator`、旧 `task-create --repos` 写法、`board-gen`。已移除：`task-show`、`overview`、`check`、`record-migrate`、`record-export-legacy`（旧 `tasks.json` 与 legacy 任务目录已删除，代码不再有 legacy 读取/迁移/导出）。
 
@@ -85,7 +85,7 @@ taskhub task-create --title "示例：把 X 接进来" --goal "做完什么" --a
 taskhub task-create --title "示例：把 X 接进来" --goal "做完什么" --accept "怎样算完成" --lead-session ses_xxxxxxxx
 ```
 
-`--lead-session` 只校验 ses 格式（不探测会话是否存在），不调用建会话、不注册项目，仍建任务目录+首版薄记录（`leadSessionId` 直接用该值）；不能与 `--agent` 同给（`bad-arg`），`leadSessionId` 事后不可改。返回 JSON 含 `reusedLead: true`、`projectId: ""`、`via: ""`。
+`--lead-session` 只校验 ses 格式（不探测会话是否存在），不调用建会话、不注册项目，仍建任务目录+首版薄记录（`leadSessionId` 直接用该值）；不能与 `--agent` 同给（`bad-arg`）；`leadSessionId` 创建时定、事后只能用 `taskhub lead-set --task <id> --session <新 ses>` 更换（`record-set` 仍不可改；只换 lead、不动 `workers[]`）。返回 JSON 含 `reusedLead: true`、`projectId: ""`、`via: ""`。
 
 打开 Task Hub 面板，应看到该任务与它的负责人会话；之后用记录里的 `workers[]` 展示成员。读写与更新记录：
 
@@ -111,7 +111,7 @@ taskhub worker-add --task task-xxxxxx --session ses_xxx --repo cashier --branch 
 
 拖动排序：任务列表整项可拖动（手动排序时 `draggable`，拖动自动切手动排序），drop 提交 `POST /task-order`（`{session: S.me, ids}`），失败恢复原顺序并 toast，成功刷新 `/board`；任务详情成员行左侧 `⋮⋮` 手柄（非负责人成员；负责人行不显示）拖动，仅同一分组内可 drop，提交 `POST /task-workers-order`（`{taskId, session: S.me, expectRev: task.rev, workerIds}`），成功刷新 `/board`，`rev-conflict`/`record-not-found` 先刷新再提示。成员行尾「⋯」（负责人行不显示）打开内联菜单：重命名显示名（`POST /task-worker-update`，`patch:{label}`）、编辑项目与目录（`patch:{project,directory}`，空串清空，不做路径存在性检查）、移出任务（两步确认后 `POST /task-worker-remove`，只摘登记、**不删会话**）；请求中禁用按钮，成功刷新 `/board`，`rev-conflict`/`record-not-found`/`worker-not-found` 先刷新再提示并保留输入。详情区「目标/验收/约束」默认收起为折叠小节（标题行箭头 + 首行摘要，点击展开；展开状态按任务记，切会话不清；`statusLine` 常显不变）。
 
-看板管家（operator）：白名单 `~/.task-hub/operators.json`（`{version:1, operators:[{sessionId,label,addedAt}]}`，上限 20，坏文件不放行）；`taskhub operator-list` 只读，`taskhub operator-add --session <ses> [--label <s>]` / `taskhub operator-remove --session <ses>` 是**提权命令，仅用户手动执行；agent 不得自行登记/移除**。写入口不校验负责人/看板管家：任何会话都可对任意任务写（`record-set`/`worker-add`/面板 `/task-worker`/`/task-links`，仍带 `expectRev`/原子写/备份，`leadSessionId` 不可改）；`/board` 的 `runtime.operators` 列出白名单、`runtime.operatorsLive={checked,live,stale}` 给存活判定（逐会话探测：200→live；仅 `SessionNotFoundError` 式 404 判 stale；其它失败→unknown，`checked=false` 不判失效），面板头部看板管家入口据此二态：有存活→跳转；探测成功且无存活→「新建看板管家」（用户点击 `POST /operator-bootstrap`：新建 `看板管家` 会话到 `~/.task-hub/tasks` 并一次原子写回白名单、只清已确认失效条目、成功 30 秒钉 live；agent 不得自行调用）；未 checked→回落白名单首个会话（空则「新建」）并附宿主探测不可用提示；写按钮不再按权限禁用。看板管家不读不改业务代码、不设计方案/评审、不代替负责人报进展；与 lead 分工见 task-collab「看板管家（operator）」节。
+看板管家（operator）：白名单 `~/.task-hub/operators.json`（`{version:1, operators:[{sessionId,label,addedAt}]}`，上限 20，坏文件不放行）；`taskhub operator-list` 只读，`taskhub operator-add --session <ses> [--label <s>]` / `taskhub operator-remove --session <ses>` 是**提权命令，仅用户手动执行；agent 不得自行登记/移除**。写入口不校验负责人/看板管家：任何会话都可对任意任务写（`record-set`/`worker-add`/面板 `/task-worker`/`/task-links`，仍带 `expectRev`/原子写/备份，`record-set` 不能改 `leadSessionId`、换负责人只用 `taskhub lead-set`（只换 lead、不动 `workers[]`））；`/board` 的 `runtime.operators` 列出白名单、`runtime.operatorsLive={checked,live,stale}` 给存活判定（逐会话探测：200→live；仅 `SessionNotFoundError` 式 404 判 stale；其它失败→unknown，`checked=false` 不判失效），面板头部看板管家入口据此二态：有存活→跳转；探测成功且无存活→「新建看板管家」（用户点击 `POST /operator-bootstrap`：新建 `看板管家` 会话到 `~/.task-hub/tasks` 并一次原子写回白名单、只清已确认失效条目、成功 30 秒钉 live；agent 不得自行调用）；未 checked→回落白名单首个会话（空则「新建」）并附宿主探测不可用提示；写按钮不再按权限禁用。看板管家不读不改业务代码、不设计方案/评审、不代替负责人报进展；与 lead 分工见 task-collab「看板管家（operator）」节。
 
 任务详情头部另有「详情 | 执行图」tab：执行图只读调用 `GET /task-graph?task=<id>`（薄记录 lead/workers 骨架 + 宿主会话按 `parentID` 找到的多级后代，跨目录不限，受宿主最近 500 条限制；宿主不可用时仍 200 + `degraded:true` 仅骨架），展示负责人卡、可折叠编排分组与子代理行，支持「仅执行中」「显示历史会话」（24h 规则），双击负责人/分组头/子行跳会话；不显示步数、不改记录。
 

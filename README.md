@@ -64,7 +64,9 @@ existing orchestrator session as the lead: pass
 `--lead-session <existing ses>` — no session is created and no empty task
 project is registered (the task folder + thin record are still written), only
 the ses format is checked (existence is not probed), and `--agent` cannot be
-combined with it; `leadSessionId` is immutable afterwards.
+combined with it. `leadSessionId` is set at creation and can be changed
+later only with `taskhub lead-set --task <id> --session <new ses>` (record-set
+still cannot change it); changing the lead does not touch `workers[]`.
 
 Restart OpenChamber, open the Task Hub panel, and you should see the task, its
 lead session, and its workers (from `workers[]`). Full steps:
@@ -82,6 +84,7 @@ taskhub record-set --task <id> --session <ses> \
   [--status active|blocked|done|dropped] [--line "<status line>"] \
   [--title ...] [--goal ...] [--accept ...] [--constraints-json JSON] \
   [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]
+taskhub lead-set --task <id> --session <new ses> [--expect-rev N] [--dry-run]
 
 # Board operator whitelist (privileged; user runs these manually; agents must not self-register;
 # the panel's New board operator button calls POST /operator-bootstrap on user click)
@@ -111,8 +114,10 @@ taskhub doctor
   (tmp + rename), bump `rev`, back up the previous version to
   `~/.task-hub/board/backup/<id>.bak`, and support `--expect-rev` to avoid
   overwriting a newer revision. Unknown record fields are rejected;
-  `leadSessionId` is immutable (operators cannot change it via `--create`
-  either). Successful output includes `by: <session>` (audit session id).
+  `leadSessionId` is set at creation by `--create --session` and can be changed
+  later only with `taskhub lead-set --task <id> --session <new ses>`
+  (record-set still cannot change it; only the lead changes, `workers[]` is
+  untouched). Successful output includes `by: <session>` (audit session id).
 - `record-list` / `record-show` are read-only and report bad record files
   without deleting them.
 - `worktree-create` only creates a git worktree; it does not write a roster or
@@ -196,8 +201,8 @@ development pipeline agents.
   for the operator entry). `taskhub operator-list/operator-add/operator-remove` are
   privileged commands: **only the user runs them manually; agents must not
   self-register**. Whitelisted sessions have no write privilege any more: writes are open to any
-  session (`session` is audit-only; `expectRev`/atomic write/backup and
-  `leadSessionId` immutability stay); the operator keeps its role — creating and
+  session (`session` is audit-only; `expectRev`/atomic write/backup stay, and
+  `leadSessionId` changes only through `lead-set`); the operator keeps its role — creating and
   initializing tasks, read-only listing, and maintaining board metadata like
   any other session; `status` = `done`/`dropped` changes only on the user's
   explicit request and reconciliation checks status without changing it.

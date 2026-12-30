@@ -14,7 +14,7 @@
 
 | 角色 | 谁 | 只做什么 |
 |---|---|---|
-| **负责人（lead）** | 记录 `leadSessionId` 指向的会话：独立协调会话（`信箱调度`）或编排会话（如 `分档开发主代理`）兼任；新建任务可 `task-create --lead-session <已有 ses>` 复用，`leadSessionId` 事后不可改 | 读薄记录、查状态、派单、用 `record-set` 收口（`status` 的 `done`/`dropped` 仅用户拍板）；不直接改业务代码（读代码/查库按该会话角色人设） |
+| **负责人（lead）** | 记录 `leadSessionId` 指向的会话：独立协调会话（`信箱调度`）或编排会话（如 `分档开发主代理`）兼任；新建任务可 `task-create --lead-session <已有 ses>` 复用，`leadSessionId` 创建时定、事后只能用 `taskhub lead-set --task <id> --session <新 ses>` 更换（`record-set` 仍不可改；只换 lead、不动 `workers[]`） | 读薄记录、查状态、派单、用 `record-set` 收口（`status` 的 `done`/`dropped` 仅用户拍板）；不直接改业务代码（读代码/查库按该会话角色人设） |
 | **看板管家（operator）** | `~/.task-hub/operators.json` 白名单里的会话（`operator-list/add/remove` 仅用户手动执行，agent 不得自行登记；面板入口「新建看板管家」由用户点击触发 `/operator-bootstrap` 建会话并登记，agent 不得自行调用） | 统一看板入口/接单建任务（`task-create`）、只读查所有任务；不再有写权限特权（写入口不校验负责人/看板管家，任何会话可用、`session` 仅作审计），仍可维护任意任务 `links`/`workers`/`statusLine` 等看板元数据（`record-set`/`worker-add`/面板，仍带 `expectRev`/原子写/备份；`status` 的 `done`/`dropped` 仅用户明确要求时可改，对账只核对不改状态）；不读不改业务代码、不设计方案/评审、不代替负责人报进展 |
 | **worker（成员）** | `workers[]` 里的会话（`worker-add` 新建时不写 `role`；旧记录的 `role: main/helper` 仅兼容保留） | 推进任务或按派单范围协作；派单正文第一行可用 `【主线】`/`【辅助】` 标注用途 |
 

@@ -778,6 +778,65 @@ function cmdRecordSet() {
   }
 }
 
+function cmdLeadSet() {
+  const taskId = String(flags.task || "").trim()
+  if (!taskId) fail("missing-fields", "lead-set 需要 --task <id>")
+  if (!RECORD_ID_RE.test(taskId)) fail("bad-task", taskId)
+  const dryRun = Boolean(flags["dry-run"])
+
+  const existingRes = readRecord(BOARD_TASKS_DIR, taskId)
+  if (existingRes.error === "not-found") fail("record-not-found", taskId)
+  if (existingRes.error === "bad-id") fail("bad-task", taskId)
+  if (existingRes.error) fail("record-unreadable", existingRes.error)
+  const existing = existingRes.record
+
+  if (flags.session === undefined || flags.session === true) fail("missing-fields", "lead-set 必须给 --session <新负责人 ses>")
+  const session = String(flags.session).trim()
+  if (!session) fail("missing-fields", "lead-set 必须给 --session <新负责人 ses>")
+  if (!SESSION_ID_RE.test(session)) fail("bad-session", session)
+  if (isOperator(session)) fail("operator-cannot-be-lead", "看板管家不能作为 lead，请改用普通会话")
+
+  let expectRev
+  if (flags["expect-rev"] !== undefined) {
+    if (flags["expect-rev"] === true) fail("missing-fields", "--expect-rev 需要整数")
+    expectRev = Number(flags["expect-rev"])
+    if (!Number.isInteger(expectRev)) fail("bad-arg", "--expect-rev 必须是整数")
+  }
+
+  if (session === existing.leadSessionId) fail("already-lead", session)
+  const workers = Array.isArray(existing.workers) ? existing.workers : []
+  if (workers.some((w) => w && w.sessionId === session)) {
+    fail("lead-is-worker", `${session} 已在 workers[] 中；同一会话不能既是负责人又是成员`)
+  }
+  if (expectRev !== undefined && expectRev !== existing.rev) {
+    fail("rev-conflict", `expected ${expectRev}, found ${existing.rev}`)
+  }
+
+  const base = JSON.parse(JSON.stringify(existing))
+  base.leadSessionId = session
+  const errors = validateRecord(base)
+  if (errors.length) fail("invalid-record", errors.map((e) => `${e.field}: ${e.message}`).join("; "))
+
+  if (dryRun) {
+    const preview = { ...base, rev: existing.rev + 1, updatedAt: Date.now() }
+    return ok({ dryRun: true, task: taskId, rev: preview.rev, leadSessionId: session, record: preview, by: byOf(session) })
+  }
+
+  try {
+    const res = writeRecordAtomic(BOARD_TASKS_DIR, BOARD_BACKUP_DIR, base, { expectRev: existing.rev })
+    ok({
+      task: taskId,
+      rev: res.record.rev,
+      leadSessionId: res.record.leadSessionId,
+      backup: res.backup || "",
+      record: res.record,
+      by: byOf(session)
+    })
+  } catch (e) {
+    boardFail("write-failed", e)
+  }
+}
+
 function cmdOperatorList() {
   const res = readOperators()
   if (!res.ok) fail("operators-unreadable", res.error)
@@ -826,6 +885,7 @@ function help() {
     "  taskhub record-list [--status active|blocked|done|dropped]   # 只读：列出 board/tasks 薄记录（坏文件只报错不删）",
     "  taskhub record-show --task <id>   # 只读：看单条薄记录",
     "  taskhub record-set --task <id> --session <ses> [--json <file>] [--status X] [--line S] [--title S] [--goal S] [--accept S] [--constraints-json JSON] [--workers-json JSON] [--links-json JSON] [--expect-rev N] [--create] [--dry-run]   # 任何会话可写（--session 仅作审计；原子写/备份/rev+1；创建需 --create 且必须给 --session 当 leadSessionId）",
+    "  taskhub lead-set --task <id> --session <新负责人 ses> [--expect-rev N] [--dry-run]   # 更换任务负责人：--session 是新负责人会话 id（与 record-set --create --session 同义）；只改 leadSessionId、不动 workers[]；原子写/备份/rev+1",
     "  taskhub operator-list   # 只读：列出看板管家白名单（~/.task-hub/operators.json）",
     "  taskhub operator-add --session <ses> [--label <s>]   # 提权命令，仅用户手动执行；agent 不得自行登记",
     "  taskhub operator-remove --session <ses>   # 提权命令，仅用户手动执行；agent 不得自行登记",
@@ -854,6 +914,7 @@ const table = {
   "record-list": cmdRecordList,
   "record-show": cmdRecordShow,
   "record-set": cmdRecordSet,
+  "lead-set": cmdLeadSet,
   "operator-list": cmdOperatorList,
   "operator-add": cmdOperatorAdd,
   "operator-remove": cmdOperatorRemove,
