@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Task Hub 看板",
+    "description": "把 Task Hub 的本地薄记录（~/.task-hub/board）以看板接进 DSH：四列状态（进行中/阻塞/已完成/已丢弃）、任务详情、成员与链接，并支持切换状态与列内拖拽排序（两个受控写入口，带 expectRev 乐观锁）；并附带「看板管家」人设预设，用 taskhub CLI 走受控写入口。",
+    "detail": "docs/DETAIL.md"
+  }
+}

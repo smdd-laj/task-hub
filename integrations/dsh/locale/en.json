@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Task Hub Board",
+    "description": "Kanban for Task Hub's local thin records (~/.task-hub/board) inside DSH: four status columns, task details, workers and links, plus status switching and in-column drag reordering through two controlled write endpoints (expectRev optimistic lock); also ships a 'Task Hub butler' preset that drives the controlled taskhub CLI write entries.",
+    "detail": "docs/DETAIL.md"
+  }
+}
