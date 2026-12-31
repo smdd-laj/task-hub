@@ -1,8 +1,8 @@
 {
   "name": "dsh-taskhub",
-  "version": "0.2.0",
+  "version": "0.6.1",
   "private": true,
-  "description": "Task Hub 的 DSH 集成：看板面板插件（只读聚合 + 状态切换/拖拽排序两个受控写入口）+ 看板管家人设预设（理念对齐 opencode Task Hub，不照搬 OpenChamber 面板）。",
+  "description": "Task Hub 的 DSH 集成：右侧栏看板标签页 + 专属设置页（布局/列显示/折叠/元信息/刷新间隔/DSH 独立数据目录）+ 双击任务/成员/执行图节点跳转 DSH 会话 + 九个受控写入口（状态、任务排序、负责人、成员增改移除排序、链接、添加成员）+ 节点式执行图（画布拖拽平移、缩放、状态/类型/模型/预览/折叠/自动布局）；数据与 opencode 的 ~/.task-hub 隔离，配置落 DSH 专属 ~/.dsh/taskhub-kanban.json；并附带「看板管家」人设预设。",
   "type": "module",
   "license": "MIT",
   "exports": {

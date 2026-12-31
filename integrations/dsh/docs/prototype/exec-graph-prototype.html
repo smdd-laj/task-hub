@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>执行图 · 节点式连线图原型（dsh-taskhub）</title>
+<!--
+  执行图「节点式连线图」独立原型 —— 只用于视觉与交互评审，不是最终代码，也不会被插件加载。
+  自包含：不联网、不引 CDN / 外部字体 / 外部图片；CSS/JS 全部内联，连线用内联 SVG。
+  数据为示例值：模型路由、消息预览、工具活动、模式 chip 在当前宿主会话快照里没有，
+  真实接入时哪些字段已有、哪些要补，见同目录 exec-graph-prototype.md。
+-->
+<script>
+  // 先按系统偏好定主题，避免首屏闪白/闪黑；右上角按钮可再手动切换。
+  try {
+    document.documentElement.setAttribute(
+      'data-theme',
+      window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    )
+  } catch (error) {}
+</script>
+<style>
+:root{
+  color-scheme:light;
+  --node-w:300px;
+  --panel-bg:#ffffff;
+  --canvas-bg:#ffffff;
+  --dot:rgba(15,23,42,.15);
+  --border:#e3e8ef;
+  --border-strong:#cdd6e2;
+  --text:#0f172a;
+  --text-2:#3b4960;
+  --muted:#6b7a90;
+  --accent:#2f7bff;
+  --accent-soft:rgba(47,123,255,.12);
+  --edge:#5a98ff;
+  --tint-0:#e7f0ff;
+  --tint-1:#edf4ff;
+  --tint-2:#f2f7ff;
+  --tint-3:#f6f9ff;
+  --card-border:#a9c8ff;
+  --card-border-strong:#74a6ff;
+  --divider:rgba(47,123,255,.18);
+  --bar-bg:rgba(255,255,255,.62);
+  --badge-bg:#e3e8f0;
+  --badge-text:#4a5768;
+  --shadow:0 1px 2px rgba(15,23,42,.06),0 6px 16px rgba(47,123,255,.10);
+  --glow:0 0 0 3px rgba(47,123,255,.22);
+  --st-run:#3b82f6;
+  --st-wait:#f59e0b;
+  --st-idle:#94a3b8;
+  --st-done:#22c55e;
+  --st-failed:#ef4444;
+  --st-unknown:#cbd5e1;
+  --toast-bg:#0f172a;
+  --toast-text:#f8fafc;
+  --mono:ui-monospace,"SFMono-Regular","Cascadia Mono",Consolas,"Liberation Mono",Menlo,monospace;
+}
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --panel-bg:#0f1626;
+  --canvas-bg:#0c1220;
+  --dot:rgba(255,255,255,.14);
+  --border:#1f2b42;
+  --border-strong:#2c3b57;
+  --text:#e8eef8;
+  --text-2:#b9c6da;
+  --muted:#8ea0ba;
+  --accent:#5b9bff;
+  --accent-soft:rgba(91,155,255,.18);
+  --edge:#4a86e8;
+  --tint-0:#182b4d;
+  --tint-1:#15243f;
+  --tint-2:#122038;
+  --tint-3:#101d33;
+  --card-border:#2c5494;
+  --card-border-strong:#4a82d8;
+  --divider:rgba(91,155,255,.24);
+  --bar-bg:rgba(255,255,255,.035);
+  --badge-bg:rgba(255,255,255,.10);
+  --badge-text:#b9c6da;
+  --shadow:0 1px 2px rgba(0,0,0,.45),0 8px 20px rgba(0,0,0,.35);
+  --glow:0 0 0 3px rgba(91,155,255,.32);
+  --st-run:#5b9bff;
+  --st-wait:#f5a524;
+  --st-idle:#7c8ba3;
+  --st-done:#34c26b;
+  --st-failed:#f0616b;
+  --st-unknown:#4a5a75;
+  --toast-bg:#e8eef8;
+  --toast-text:#0f172a;
+}
+
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  display:flex;flex-direction:column;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  font-size:12px;color:var(--text);background:var(--panel-bg);
+  -webkit-font-smoothing:antialiased;
+}
+
+/* ── 顶栏 / 工具栏 ─────────────────────────────────────────────── */
+.topbar,.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel-bg)}
+.topbar{padding:8px 14px;border-bottom:1px solid var(--border)}
+.toolbar{padding:7px 14px;border-bottom:1px solid var(--border)}
+.topbar h1{margin:0;font-size:13px;font-weight:650}
+.crumb{font-size:11px;color:var(--muted)}
+.tag{font-size:10.5px;line-height:16px;padding:0 6px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.spacer{flex:1 1 auto}
+.btn{
+  height:24px;padding:0 9px;border-radius:6px;border:1px solid var(--border-strong);
+  background:transparent;color:var(--text-2);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;
+}
+.btn:hover{border-color:var(--accent);color:var(--text)}
+.btn:focus-visible,.seg button:focus-visible,.pick select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.check{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-2);cursor:pointer;user-select:none}
+.check input{margin:0;accent-color:var(--accent)}
+.meta{font-size:11px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.pick{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
+.pick select{
+  height:24px;padding:0 4px;border-radius:6px;border:1px solid var(--border-strong);
+  background:transparent;color:var(--text-2);font:inherit;font-size:11.5px;
+}
+.seg{display:inline-flex;align-items:center;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden}
+.seg-label{padding:0 7px;font-size:11px;color:var(--muted)}
+.seg button{height:22px;padding:0 8px;border:0;background:transparent;color:var(--muted);font:inherit;font-size:11px;cursor:pointer}
+.seg button.on{background:var(--accent-soft);color:var(--accent)}
+.zoom{display:inline-flex;align-items:center;gap:6px}
+.zoom .btn{padding:0 8px;min-width:26px}
+#zoomLevel{min-width:38px;text-align:center}
+
+/* ── 画布 ─────────────────────────────────────────────────────── */
+.stage{position:relative;flex:1 1 auto;min-height:0}
+.canvas{
+  position:absolute;inset:0;overflow:auto;cursor:grab;user-select:none;
+  background-color:var(--canvas-bg);
+  background-image:radial-gradient(circle,var(--dot) 1px,transparent 1.3px);
+  background-size:18px 18px;
+}
+.canvas.is-dragging{cursor:grabbing}
+.sizer{position:relative}
+.inner{position:absolute;left:0;top:0;transform-origin:0 0}
+.edges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.edge{fill:none;stroke:var(--edge);stroke-width:1.5;stroke-dasharray:4 4;stroke-linecap:round}
+.edge.is-dim{opacity:.38}
+.edge.is-active{stroke:var(--accent);stroke-width:2;opacity:1}
+.port{fill:var(--canvas-bg);stroke:var(--edge);stroke-width:1.5}
+.port.is-active{stroke:var(--accent);fill:var(--accent)}
+.empty{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  max-width:440px;padding:14px 18px;border:1px dashed var(--border-strong);border-radius:10px;
+  background:var(--panel-bg);color:var(--muted);font-size:12px;line-height:1.7;text-align:center;
+}
+.empty[hidden]{display:none}
+
+/* ── 节点卡片：上段身份 + 下段状态栏 ───────────────────────────── */
+.node{
+  position:absolute;left:0;top:0;width:var(--node-w);
+  display:flex;flex-direction:column;
+  border:1px solid var(--card-border);border-radius:10px;background:var(--tint-1);
+  box-shadow:var(--shadow);cursor:pointer;overflow:hidden;
+  transition:border-color .15s,box-shadow .15s,transform .15s,opacity .15s;
+  animation:card-in .28s cubic-bezier(.2,.9,.25,1.06) backwards;
+}
+.node.depth0{background:var(--tint-0)}
+.node.depth2{background:var(--tint-2)}
+.node.depth3{background:var(--tint-3)}
+.node.no-anim{animation:none}
+.node:hover{border-color:var(--card-border-strong);transform:translateY(-1px)}
+.node:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.node[data-running="true"]{border-color:var(--card-border-strong)}
+.node.is-selected{border-color:var(--accent);box-shadow:var(--glow),var(--shadow)}
+.node.is-missing{border-style:dashed;border-color:var(--border-strong);background:transparent;box-shadow:none}
+.node.is-dimmed{opacity:.5}
+.node.is-dimmed:hover{opacity:.74}
+@keyframes card-in{
+  0%{opacity:0;transform:translateY(10px) scale(.9)}
+  60%{opacity:1}
+  100%{opacity:1;transform:none}
+}
+
+.card-top{display:flex;flex-direction:column;gap:3px;min-width:0;padding:9px 11px 8px}
+.badges{display:flex;align-items:center;gap:6px;min-width:0}
+.badge{
+  flex:none;font-size:11px;line-height:16px;padding:0 6px;border-radius:4px;
+  background:var(--badge-bg);color:var(--badge-text);white-space:nowrap;
+}
+.chip{flex:none;font-size:11px;line-height:16px;color:var(--muted);white-space:nowrap}
+.name{
+  font-size:13px;line-height:18px;font-weight:650;color:var(--text);
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;
+}
+.model{
+  font-family:var(--mono);font-size:11px;line-height:16px;color:var(--text-2);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.preview{
+  font-size:11px;line-height:15px;color:var(--muted);
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;
+}
+.card-bar{
+  position:relative;display:flex;align-items:center;gap:6px;flex:none;
+  height:26px;padding:0 7px 0 11px;border-top:1px solid var(--divider);background:var(--bar-bg);
+  font-size:11px;color:var(--text-2);overflow:hidden;
+}
+.node[data-running="true"] .card-bar::after{
+  content:"";position:absolute;top:0;bottom:0;left:0;width:100%;pointer-events:none;
+  background-image:linear-gradient(90deg,transparent 0%,var(--accent-soft) 50%,transparent 100%);
+  transform:translateX(-100%);animation:bar-sweep 1.6s cubic-bezier(.33,0,.67,1) infinite;
+}
+@keyframes bar-sweep{0%{transform:translateX(-100%)}66.6667%,100%{transform:translateX(100%)}}
+.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--st-unknown)}
+.node[data-running="true"] .dot{animation:dot-pulse 1.6s ease-out infinite}
+@keyframes dot-pulse{0%{box-shadow:0 0 0 0 var(--accent-soft)}100%{box-shadow:0 0 0 6px transparent}}
+.bar-text{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fold{
+  flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;
+  border-radius:4px;color:var(--muted);cursor:pointer;transition:transform .15s,color .15s;
+}
+.fold:hover{color:var(--accent);background:var(--accent-soft)}
+.fold.is-collapsed{transform:rotate(-90deg)}
+.placeholder{
+  position:absolute;left:0;top:0;width:var(--node-w);min-height:56px;
+  display:flex;align-items:center;justify-content:center;padding:10px 14px;
+  border:1px dashed var(--border-strong);border-radius:10px;background:transparent;
+  color:var(--muted);font-size:11.5px;line-height:1.5;text-align:center;
+}
+
+/* ── 页脚说明 / 提示条 ─────────────────────────────────────────── */
+.note{padding:8px 14px 10px;border-top:1px solid var(--border);background:var(--panel-bg);color:var(--muted);font-size:11px;line-height:1.65}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin-bottom:3px;color:var(--text-2)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend .dash{display:inline-block;width:18px;height:0;border-top:1.5px dashed var(--edge)}
+.legend .missing{display:inline-block;width:14px;height:10px;border:1px dashed var(--border-strong);border-radius:3px}
+.last{margin-top:2px;color:var(--text-2)}
+.toast{
+  position:fixed;left:50%;bottom:84px;transform:translate(-50%,8px);z-index:20;
+  padding:7px 14px;border-radius:999px;background:var(--toast-bg);color:var(--toast-text);font-size:12px;
+  box-shadow:0 6px 20px rgba(0,0,0,.2);opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media (prefers-reduced-motion:reduce){
+  .node,.node[data-running="true"] .card-bar::after,.node[data-running="true"] .dot{animation:none}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <span class="crumb">DSH · dsh-taskhub</span>
+  <h1>执行图 · 节点式连线图</h1>
+  <span class="tag">原型评审</span>
+  <span class="spacer"></span>
+  <label class="pick">演示数据
+    <select id="demo">
+      <option value="full">完整示例</option>
+      <option value="no-subagents">无子代理</option>
+      <option value="no-members">无成员</option>
+      <option value="no-snapshot">快照为空</option>
+      <option value="no-lead">无负责人</option>
+    </select>
+  </label>
+  <button class="btn" id="theme" type="button">切换深色</button>
+</header>
+
+<section class="toolbar" aria-label="执行图工具栏">
+  <button class="btn" id="refresh" type="button" title="重新读取会话快照">↻ 刷新</button>
+  <label class="check"><input type="checkbox" id="onlyRunning"> 只看运行中</label>
+  <label class="check"><input type="checkbox" id="showHistory"> 显示历史</label>
+  <span class="meta" id="stats">节点 0 · 快照 0</span>
+  <span class="spacer"></span>
+  <span class="seg" id="edgeStyle" role="group" aria-label="连线样式">
+    <span class="seg-label">连线</span>
+    <button type="button" data-v="curve" class="on">平滑</button>
+    <button type="button" data-v="ortho">折线</button>
+  </span>
+  <span class="zoom" role="group" aria-label="缩放">
+    <button class="btn" id="zoomOut" type="button" title="缩小">−</button>
+    <span class="meta" id="zoomLevel">100%</span>
+    <button class="btn" id="zoomIn" type="button" title="放大">＋</button>
+    <button class="btn" id="zoomFit" type="button" title="缩放到刚好放下整张图">适应画布</button>
+  </span>
+</section>
+
+<main class="stage">
+  <div class="canvas" id="canvas" role="group" aria-label="执行图画布">
+    <div class="sizer" id="sizer"><div class="inner" id="inner"></div></div>
+  </div>
+  <div class="empty" id="empty" hidden></div>
+  <noscript><div class="empty">此原型需要启用 JavaScript 才能渲染节点与连线。</div></noscript>
+</main>
+
+<footer class="note">
+  <div class="legend">
+    <span><i class="dot" style="background:var(--st-run)"></i>运行中</span>
+    <span><i class="dot" style="background:var(--st-wait)"></i>等待中</span>
+    <span><i class="dot" style="background:var(--st-idle)"></i>空闲</span>
+    <span><i class="dot" style="background:var(--st-done)"></i>已结束</span>
+    <span><i class="dot" style="background:var(--st-failed)"></i>失败</span>
+    <span><i class="dot" style="background:var(--st-unknown)"></i>未知</span>
+    <span><i class="dash"></i>父子连线</span>
+    <span><i class="missing"></i>快照中未找到</span>
+  </div>
+  <div>状态为防御式推断（依次尝试 summary 的 status/state、running、错误字段、待提交队列、openState、blank，取不到显示「未知」）。负责人始终显示；勾选「只看运行中」后，自身未通过但子孙通过的祖先节点变淡保留；24 小时前已结束的历史子会话默认隐藏，勾选「显示历史」可看。单击节点高亮，双击显示「打开会话」提示（原型不跳转）；节点可 Tab 聚焦，Enter/空格选中。模型路由、消息预览、工具活动为演示值。</div>
+  <div class="last" id="lastAction">最近操作：—</div>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict'
+
+  /* ═════════════ 1. 常量与状态 ═════════════ */
+  const NODE_W = 300
+  const GAP_X = 40
+  const GAP_Y = 64
+  const PAD = 48
+  const EDGE_STUB = 14
+  const ZOOM_MIN = 0.4
+  const ZOOM_MAX = 1.6
+  const MIN = 60000
+  const HOUR = 60 * MIN
+  const DAY = 24 * HOUR
+  const SVG_NS = 'http://www.w3.org/2000/svg'
+
+  const STATUS_META = {
+    run: { label: '运行中', dot: 'var(--st-run)' },
+    wait: { label: '等待中', dot: 'var(--st-wait)' },
+    idle: { label: '空闲', dot: 'var(--st-idle)' },
+    done: { label: '已结束', dot: 'var(--st-done)' },
+    failed: { label: '失败', dot: 'var(--st-failed)' },
+    unknown: { label: '未知', dot: 'var(--st-unknown)' },
+  }
+  const KIND_LABEL = { lead: '主代理', member: '成员', sub: '子代理' }
+  const EMPTY_TEXT = {
+    'no-service': '当前宿主未提供会话服务（ctx.sessions），无法渲染执行图；可改用「详情」页签里的负责人与成员入口。',
+    'no-list': '当前宿主未提供会话快照（sessions.list.getSnapshot），无法渲染执行图。',
+    'no-snapshot': '会话快照为空（当前没有可见会话）。',
+    'no-lead': '该任务没有负责人会话 id。',
+  }
+  const PLACEHOLDER_TEXT = {
+    members: '暂无成员会话（task.workers 为空）',
+    subagents: '快照中没有 parentId 指向负责人或成员的子会话',
+  }
+
+  const state = {
+    demo: 'full',
+    onlyRunning: false,
+    showHistory: false,
+    selected: null,
+    collapsed: new Set(),
+    zoom: 1,
+    edgeStyle: 'curve',
+  }
+  const seen = new Set() // 已经出现过的节点：再次渲染时不再播入场动画
+  let layoutSize = { w: 0, h: 0 }
+
+  /* ═════════════ 2. 示例数据 ═════════════
+     snap.byId 里只放宿主 summary 真实有的字段；模型路由 / 预览 / 活动 / 模式
+     放在 demo 子对象里，名字对应「接入阶段要补的字段」，方便对照。 */
+  function buildDemo(kind) {
+    const now = Date.now()
+    const leadId = 'session-d0f6e887-9bfa-48ab-b5bc-d305432f5460'
+    const memberA = 'session-3f2a91c4-7d5e-4b08-9a31-6c2f8e0d41aa'
+    const memberB = 'session-9c41b7e2-1c60-4f3d-8b77-2a5d9c31f0be'
+    const memberM = 'session-0000dead-beef-4000-8000-000000000000' // 故意不在快照里
+    const subC = 'session-7b10c3a5-2e44-4c19-9f02-b8d1a6c75e33'
+    const subD = 'session-7b11d9f0-5a71-4e62-8c48-3f0b7d2e9a16'
+    const subE = 'session-7b12e4a1-9c08-4d35-a7b6-1e54c8f20d77'
+    const subF = 'session-5d90a2b8-6b3c-4a17-8e29-7d4f1b0c6a52'
+
+    const flash = { provider: 'opendesign', model: 'deepseek-v4.1-flash' }
+    const m4max = { provider: 'minimax-cn', model: 'MiniMax-M4', effort: 'max' }
+
+    let byId = {}
+    const add = (id, fields) => {
+      byId[id] = Object.assign(
+        { id: id, parentId: '', origin: 'dsh', running: false, blank: false, retainedBy: null, updatedAt: now - 5 * MIN },
+        fields
+      )
+    }
+
+    // —— 负责人 ——
+    add(leadId, {
+      title: '侧边栏原型与插件配置优化',
+      displayTitle: '侧边栏原型与插件配置优化',
+      cwd: 'D:/work/_tools/task-hub',
+      retainedBy: { mainView: true },
+      updatedAt: now - 2 * MIN,
+      demo: {
+        model: flash,
+        preview: 'v0.5.0 已完成：看板从『只读 + 两种写』补全为可日常操作的版本… ## 这轮做了什么 **Ho…',
+        activity: '已调用工具',
+      },
+    })
+    // —— 成员 ——
+    add(memberA, {
+      title: '看板前端交互补全（client.js）',
+      cwd: 'D:/work/_tools/task-hub',
+      blank: true,
+      updatedAt: now - 38 * MIN,
+      demo: { model: m4max, mode: 'continuable' },
+    })
+    add(memberB, {
+      title: '执行图节点式原型设计',
+      cwd: 'D:/work/_tools/task-hub',
+      running: true,
+      updatedAt: now - 20 * 1000,
+      demo: {
+        model: m4max,
+        preview: '正在设计节点式原型：点阵画布 + 卡片节点 + 虚线连线…',
+      },
+    })
+    // —— 子代理 ——
+    add(subC, {
+      title: '测试节点连线与空态',
+      parentId: memberA,
+      cwd: 'D:/work/_tools/task-hub',
+      updatedAt: now - 15 * MIN,
+      demo: { model: flash, preview: '已完成：连线、空态与过滤组合均通过自测。', activity: '已调用工具', mode: 'one-shot' },
+    })
+    add(subD, {
+      title: '校验看板筛选与排序',
+      parentId: memberA,
+      cwd: 'D:/work/_tools/task-hub',
+      openError: 'assertion failed: 筛选后节点数与预期不一致',
+      updatedAt: now - 6 * MIN,
+      demo: { model: flash, preview: '断言 3 未通过：筛选后节点数与预期不一致。', activity: '断言未通过', mode: 'one-shot' },
+    })
+    add(subE, {
+      title: '回归空态与过滤组合',
+      parentId: subC,
+      cwd: 'D:/work/_tools/task-hub',
+      running: true,
+      updatedAt: now - 1 * MIN,
+      demo: { model: m4max, preview: '正在跑 12 条断言…', activity: '正在运行断言', mode: 'one-shot' },
+    })
+    add(subF, {
+      title: '早期勘察：读取插件结构',
+      parentId: memberB,
+      cwd: 'D:/work/_tools/task-hub',
+      updatedAt: now - 3 * DAY, // 3 天前已结束：默认按历史隐藏
+      demo: { model: flash, preview: '勘察完成：ExecGraph 位于 client.js 1595–1782 行。', activity: '已读取文件', mode: 'one-shot' },
+    })
+    // —— 与本任务无关的会话：只进快照，不进图（让「快照 M」大于「节点 N」）——
+    add('session-aa11c0de-4b7f-4a52-9d3c-8e6f2b1a0c74', { title: '整理 DETAIL 文档', cwd: 'D:/work/_tools/task-hub', updatedAt: now - 2 * HOUR })
+    add('session-bb22d1ef-5c80-4b63-8e4d-9f7032c2b1d85', { title: '看板数据迁移核对', cwd: 'D:/work/_tools/task-hub', updatedAt: now - 9 * HOUR })
+    add('session-cc33e2f0-6d91-4c74-9f5e-a08143d3c2e96', { title: 'release 打包检查', cwd: 'D:/work/_tools/task-hub', updatedAt: now - 26 * HOUR })
+
+    let workers = [
+      { sessionId: memberA, label: '看板前端交互补全（client.js）' },
+      { sessionId: memberB, label: '执行图节点式原型设计' },
+      { sessionId: memberM, label: '历史成员会话（示例）' },
+    ]
+    let lead = leadId
+    if (kind === 'no-members') workers = []
+    if (kind === 'no-subagents') [subC, subD, subE, subF].forEach((id) => { delete byId[id] })
+    if (kind === 'no-snapshot') byId = {}
+    if (kind === 'no-lead') lead = ''
+
+    return {
+      task: { id: 'task-20261231-07', title: '侧边栏原型与插件配置优化', leadSessionId: lead, workers: workers },
+      snap: { ids: Object.keys(byId), byId: byId },
+    }
+  }
+
+  /* ═════════════ 3. 与插件一致的小工具 ═════════════ */
+  /** 状态防御式推断：与 client.js 的 inferSessionStatus 同序同规则。 */
+  function inferStatus(summary) {
+    if (!summary || typeof summary !== 'object') return 'unknown'
+    const raw = String(summary.status || summary.state || summary.runState || summary.activity || '').toLowerCase()
+    if (raw) {
+      if (/^(run|running|active|busy|streaming|in[_-]?progress|working|executing)$/.test(raw)) return 'run'
+      if (/^(wait|waiting|queued|pending|queue)$/.test(raw)) return 'wait'
+      if (/^(idle|blank|new|empty)$/.test(raw)) return 'idle'
+      if (/^(done|complete|completed|finished|success|succeeded|ended|closed)$/.test(raw)) return 'done'
+      if (/^(fail|failed|error|errored|crash|crashed|abort|aborted|cancel|cancelled|canceled)$/.test(raw)) return 'failed'
+    }
+    if (summary.running === true || summary.busy === true || summary.active === true) return 'run'
+    if (summary.openError || summary.lastAgentError || summary.openState === 'error') return 'failed'
+    if (summary.removed === true) return 'done'
+    if (Array.isArray(summary.pendingSubmissions) && summary.pendingSubmissions.length > 0) return 'wait'
+    if (summary.openState === 'loading') return 'wait'
+    if (summary.running === false) return summary.blank === true || summary.awaitingFirstTurn === true ? 'idle' : 'done'
+    if (summary.blank === true) return 'idle'
+    return 'unknown'
+  }
+
+  function shortSession(id) {
+    const text = typeof id === 'string' ? id : ''
+    return text.length > 14 ? text.slice(0, 10) + '…' + text.slice(-3) : text
+  }
+
+  function relativeTime(value) {
+    const ms = typeof value === 'number' ? value : Date.parse(String(value))
+    if (!Number.isFinite(ms) || !ms) return ''
+    const diff = Date.now() - ms
+    if (diff < 0) return '刚刚'
+    const sec = Math.floor(diff / 1000)
+    if (sec < 60) return '刚刚'
+    const min = Math.floor(sec / 60)
+    if (min < 60) return min + ' 分钟前'
+    const hour = Math.floor(min / 60)
+    if (hour < 24) return hour + ' 小时前'
+    const day = Math.floor(hour / 24)
+    if (day < 30) return day + ' 天前'
+    return new Date(ms).toLocaleDateString()
+  }
+
+  function clockTime() {
+    const d = new Date()
+    const pad = (n) => (n < 10 ? '0' + n : String(n))
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds())
+  }
+
+  /* ═════════════ 4. 建树与过滤 ═════════════ */
+  /** 负责人为根；成员是负责人的子节点；子代理按 parentId 递归挂到所属节点下（深度上限 4）。 */
+  function buildTree(data) {
+    const task = data.task
+    const snap = data.snap
+    const leadId = task.leadSessionId || ''
+    if (!leadId) return null
+    const workers = (task.workers || []).filter((w) => w && w.sessionId)
+    const workerIds = new Set(workers.map((w) => w.sessionId))
+
+    const childrenMap = new Map()
+    snap.ids.forEach((id) => {
+      const summary = snap.byId[id]
+      const parent = summary && typeof summary.parentId === 'string' ? summary.parentId : ''
+      if (!parent) return
+      if (!childrenMap.has(parent)) childrenMap.set(parent, [])
+      childrenMap.get(parent).push(id)
+    })
+
+    const visited = new Set()
+    const collect = (parentId, depth) => {
+      if (depth > 4) return []
+      return (childrenMap.get(parentId) || []).reduce((acc, id) => {
+        if (visited.has(id) || id === leadId || workerIds.has(id)) return acc
+        visited.add(id)
+        acc.push({ id: id, kind: 'sub', children: collect(id, depth + 1) })
+        return acc
+      }, [])
+    }
+    const memberNode = (worker) => {
+      if (visited.has(worker.sessionId)) return null
+      visited.add(worker.sessionId)
+      return { id: worker.sessionId, kind: 'member', fallback: worker.label || '', children: collect(worker.sessionId, 1) }
+    }
+
+    const kids = workers.map(memberNode).filter(Boolean).concat(collect(leadId, 1))
+    const hasSub = (nodes) => nodes.some((n) => n.kind === 'sub' || hasSub(n.children))
+    if (!workers.length) kids.push({ id: '__members__', kind: 'placeholder', placeholder: 'members', children: [] })
+    if (!hasSub(kids)) kids.push({ id: '__subagents__', kind: 'placeholder', placeholder: 'subagents', children: [] })
+    return { id: leadId, kind: 'lead', children: kids }
+  }
+
+  const statusOf = (data, id) => {
+    const summary = data.snap.byId[id]
+    return summary ? inferStatus(summary) : 'unknown'
+  }
+  /** 成员只按状态过滤；子代理还要按 24 小时历史过滤（与插件现状一致）。 */
+  function nodePasses(data, node) {
+    if (node.kind === 'placeholder') return true
+    const st = statusOf(data, node.id)
+    if (state.onlyRunning && st !== 'run') return false
+    if (node.kind === 'member' || state.showHistory || st === 'run' || st === 'wait') return true
+    const summary = data.snap.byId[node.id]
+    const ms = summary && typeof summary.updatedAt === 'number' ? summary.updatedAt : 0
+    return !ms || Date.now() - ms <= DAY
+  }
+  const subtreePasses = (data, node) => nodePasses(data, node) || node.children.some((c) => subtreePasses(data, c))
+
+  /** 剪出要画的树：负责人始终保留；自身不通过但子孙通过的祖先保留并标 dimmed。 */
+  function prune(data, node) {
+    const passes = nodePasses(data, node)
+    if (node.kind !== 'lead' && !passes && !subtreePasses(data, node)) return null
+    const hasChildren = node.children.length > 0
+    const children = state.collapsed.has(node.id)
+      ? []
+      : node.children.map((c) => prune(data, c)).filter(Boolean)
+    return {
+      id: node.id,
+      kind: node.kind,
+      fallback: node.fallback || '',
+      placeholder: node.placeholder || '',
+      dimmed: !passes,
+      hasChildren: hasChildren,
+      children: children,
+    }
+  }
+
+  /* ═════════════ 5. 布局：tidy tree，行对齐 ═════════════ */
+  function layout(tree, heights) {
+    const rowH = []
+    const widths = new Map()
+    const measure = (node, depth) => {
+      rowH[depth] = Math.max(rowH[depth] || 0, heights.get(node.id))
+      let width = NODE_W
+      if (node.children.length) {
+        let sum = GAP_X * (node.children.length - 1)
+        node.children.forEach((child) => {
+          measure(child, depth + 1)
+          sum += widths.get(child.id)
+        })
+        width = Math.max(width, sum)
+      }
+      widths.set(node.id, width)
+    }
+    measure(tree, 0)
+
+    const rowY = []
+    let y = PAD
+    for (let d = 0; d < rowH.length; d += 1) {
+      rowY[d] = y
+      y += rowH[d] + GAP_Y
+    }
+
+    const boxes = new Map()
+    const place = (node, depth, left) => {
+      const width = widths.get(node.id)
+      boxes.set(node.id, {
+        x: Math.round(left + (width - NODE_W) / 2),
+        y: rowY[depth],
+        w: NODE_W,
+        h: heights.get(node.id),
+        depth: depth,
+      })
+      let cursor = left
+      node.children.forEach((child) => {
+        place(child, depth + 1, cursor)
+        cursor += widths.get(child.id) + GAP_X
+      })
+    }
+    place(tree, 0, PAD)
+
+    const last = rowH.length - 1
+    return { boxes: boxes, width: PAD * 2 + widths.get(tree.id), height: rowY[last] + rowH[last] + PAD }
+  }
+
+  /** 父底中 → 子顶中：两端各留一小段竖直 stub，中间一条三次贝塞尔（单子节点时退化为竖直线）。 */
+  function edgePath(from, to, style) {
+    const x1 = from.x + from.w / 2
+    const y1 = from.y + from.h
+    const x2 = to.x + to.w / 2
+    const y2 = to.y
+    if (Math.abs(x1 - x2) < 1) return 'M ' + x1 + ' ' + y1 + ' L ' + x2 + ' ' + y2
+    if (style === 'ortho') {
+      const ym = Math.round((y1 + y2) / 2)
+      const dir = x2 > x1 ? 1 : -1
+      const r = Math.min(10, Math.abs(x2 - x1) / 2, (y2 - y1) / 2)
+      return (
+        'M ' + x1 + ' ' + y1 +
+        ' L ' + x1 + ' ' + (ym - r) +
+        ' Q ' + x1 + ' ' + ym + ' ' + (x1 + dir * r) + ' ' + ym +
+        ' L ' + (x2 - dir * r) + ' ' + ym +
+        ' Q ' + x2 + ' ' + ym + ' ' + x2 + ' ' + (ym + r) +
+        ' L ' + x2 + ' ' + y2
+      )
+    }
+    const span = Math.max(0, y2 - y1)
+    const stub = Math.min(EDGE_STUB, span / 3)
+    const dy = Math.max(16, (span - stub * 2) / 2)
+    return (
+      'M ' + x1 + ' ' + y1 +
+      ' L ' + x1 + ' ' + (y1 + stub) +
+      ' C ' + x1 + ' ' + (y1 + stub + dy) + ' ' + x2 + ' ' + (y2 - stub - dy) + ' ' + x2 + ' ' + (y2 - stub) +
+      ' L ' + x2 + ' ' + y2
+    )
+  }
+
+  /* ═════════════ 6. 渲染 ═════════════ */
+  const $ = (id) => document.getElementById(id)
+  const canvas = $('canvas')
+  const sizer = $('sizer')
+  const inner = $('inner')
+  const emptyEl = $('empty')
+  const statsEl = $('stats')
+  const toastEl = $('toast')
+  const lastActionEl = $('lastAction')
+  const zoomLevelEl = $('zoomLevel')
+
+  function h(tag, props, children) {
+    const el = document.createElement(tag)
+    Object.keys(props || {}).forEach((key) => {
+      const value = props[key]
+      if (key === 'class') el.className = value
+      else if (key === 'text') el.textContent = value
+      else if (key === 'style') el.style.cssText = value
+      else if (key.slice(0, 2) === 'on') el.addEventListener(key.slice(2), value)
+      else el.setAttribute(key, value)
+    })
+    ;(children || []).forEach((child) => {
+      if (child == null) return
+      el.appendChild(typeof child === 'string' ? document.createTextNode(child) : child)
+    })
+    return el
+  }
+
+  function svgEl(tag, attrs) {
+    const el = document.createElementNS(SVG_NS, tag)
+    Object.keys(attrs || {}).forEach((key) => el.setAttribute(key, attrs[key]))
+    return el
+  }
+
+  function chevron() {
+    const svg = svgEl('svg', { viewBox: '0 0 10 10', width: 10, height: 10, 'aria-hidden': 'true' })
+    svg.appendChild(svgEl('path', {
+      d: 'M2.2 3.6 L5 6.4 L7.8 3.6',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 1.4,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }))
+    return svg
+  }
+
+  function foldButton(id) {
+    const collapsed = state.collapsed.has(id)
+    const label = collapsed ? '展开子节点' : '折叠子节点'
+    const btn = h('span', { class: 'fold' + (collapsed ? ' is-collapsed' : ''), role: 'button', title: label, 'aria-label': label }, [chevron()])
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation()
+      if (collapsed) state.collapsed.delete(id)
+      else state.collapsed.add(id)
+      render()
+    })
+    btn.addEventListener('dblclick', (event) => event.stopPropagation())
+    return btn
+  }
+
+  function renderPlaceholder(node, depth) {
+    return h('div', { class: 'placeholder', 'data-id': node.id, style: 'animation-delay:' + Math.min(depth * 30, 240) + 'ms' }, [
+      PLACEHOLDER_TEXT[node.placeholder] || '',
+    ])
+  }
+
+  function renderNode(data, node, depth) {
+    if (node.kind === 'placeholder') return renderPlaceholder(node, depth)
+    const summary = data.snap.byId[node.id] || null
+    const missing = !summary
+    const st = missing ? 'unknown' : inferStatus(summary)
+    const meta = STATUS_META[st] || STATUS_META.unknown
+    const demo = (summary && summary.demo) || {}
+    const name = (summary && (summary.displayTitle || summary.title)) || node.fallback || shortSession(node.id) || node.id
+
+    const classes = ['node', 'depth' + Math.min(3, depth)]
+    if (missing) classes.push('is-missing')
+    if (node.dimmed) classes.push('is-dimmed')
+    if (state.selected === node.id) classes.push('is-selected')
+    if (seen.has(node.id)) classes.push('no-anim')
+    seen.add(node.id)
+
+    const badges = [h('span', { class: 'badge', text: KIND_LABEL[node.kind] || '会话' })]
+    if (summary && summary.retainedBy && summary.retainedBy.mainView) {
+      badges.push(h('span', { class: 'chip', title: 'retainedBy.mainView', text: '主视图' }))
+    }
+    if (demo.mode === 'continuable') badges.push(h('span', { class: 'chip', text: '可续接' }))
+    if (demo.mode === 'one-shot') badges.push(h('span', { class: 'chip', text: '一次性' }))
+
+    let modelEl = null
+    if (demo.model) {
+      const route = demo.model.provider + '/' + demo.model.model
+      const label = route + (demo.model.effort ? ' (' + demo.model.effort + ')' : '')
+      modelEl = h('div', { class: 'model', title: label, text: label })
+    }
+    const previewEl = missing
+      ? h('div', { class: 'preview', text: '会话快照中未找到 ' + shortSession(node.id) + '；双击仍可尝试打开。' })
+      : demo.preview
+        ? h('div', { class: 'preview', title: demo.preview, text: demo.preview })
+        : null
+
+    // 状态字让位给活动行：运行中/已结束/等待中只显示活动；空闲/失败/未知保留状态字。
+    let barText = meta.label
+    if (demo.activity) {
+      barText = st === 'failed' || st === 'idle' || st === 'unknown' ? meta.label + ' · ' + demo.activity : demo.activity
+    }
+
+    const tip = missing
+      ? '会话快照中未找到 ' + node.id + '；双击仍可尝试打开'
+      : '会话 ' + node.id + '\n工作目录 ' + (summary.cwd || '—') + '\n更新于 ' + (relativeTime(summary.updatedAt) || '—') + '\n单击高亮，双击打开会话'
+
+    const el = h('div', {
+      class: classes.join(' '),
+      tabindex: '0',
+      role: 'button',
+      title: tip,
+      'data-id': node.id,
+      'data-running': st === 'run' ? 'true' : 'false',
+    }, [
+      h('div', { class: 'card-top' }, [
+        h('div', { class: 'badges' }, badges),
+        h('div', { class: 'name', title: name, text: name }),
+        modelEl,
+        previewEl,
+      ]),
+      h('div', { class: 'card-bar' }, [
+        h('span', { class: 'dot', style: 'background:' + meta.dot }),
+        h('span', { class: 'bar-text', title: barText, text: barText }),
+        node.hasChildren ? foldButton(node.id) : null,
+      ]),
+    ])
+    el.addEventListener('click', (event) => {
+      event.stopPropagation()
+      select(node.id)
+    })
+    el.addEventListener('dblclick', (event) => {
+      event.stopPropagation()
+      select(node.id)
+      toast('打开会话 ' + node.id + '（原型演示，不实际跳转）')
+    })
+    el.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      if (event.key === 'Enter' && state.selected === node.id) toast('打开会话 ' + node.id + '（原型演示，不实际跳转）')
+      else select(node.id)
+    })
+    return el
+  }
+
+  function drawEdges(tree, lay) {
+    const svg = svgEl('svg', { class: 'edges', width: lay.width, height: lay.height, 'aria-hidden': 'true' })
+    const walk = (node) => {
+      const from = lay.boxes.get(node.id)
+      node.children.forEach((child) => {
+        const to = lay.boxes.get(child.id)
+        const active = state.selected === node.id || state.selected === child.id
+        const dim = node.dimmed && child.dimmed
+        const path = svgEl('path', { class: 'edge' + (dim ? ' is-dim' : '') + (active ? ' is-active' : '') })
+        path.setAttribute('d', edgePath(from, to, state.edgeStyle))
+        path.setAttribute('data-from', node.id)
+        path.setAttribute('data-to', child.id)
+        svg.appendChild(path)
+        svg.appendChild(svgEl('circle', {
+          class: 'port' + (active ? ' is-active' : ''),
+          cx: to.x + to.w / 2,
+          cy: to.y,
+          r: 2.6,
+        }))
+        walk(child)
+      })
+    }
+    walk(tree)
+    inner.insertBefore(svg, inner.firstChild)
+  }
+
+  function renderEmpty(kind) {
+    emptyEl.textContent = EMPTY_TEXT[kind] || ''
+    emptyEl.hidden = false
+    layoutSize = { w: 0, h: 0 }
+    applyZoom()
+  }
+
+  function render() {
+    const data = buildDemo(state.demo)
+    inner.textContent = ''
+    emptyEl.hidden = true
+    emptyEl.textContent = ''
+    statsEl.textContent = '节点 0 · 快照 ' + data.snap.ids.length
+
+    if (!data.snap.ids.length) return renderEmpty('no-snapshot')
+    const tree = buildTree(data)
+    if (!tree) return renderEmpty('no-lead')
+    const visible = prune(data, tree)
+
+    const order = []
+    const depthOf = new Map()
+    const walk = (node, depth) => {
+      order.push(node)
+      depthOf.set(node.id, depth)
+      node.children.forEach((child) => walk(child, depth + 1))
+    }
+    walk(visible, 0)
+
+    const els = new Map()
+    order.forEach((node) => {
+      const el = renderNode(data, node, depthOf.get(node.id))
+      inner.appendChild(el)
+      els.set(node.id, el)
+    })
+    // 先量真实高度再排：卡片行数不同（有无预览、标题是否两行）也不会互相压住。
+    const heights = new Map()
+    order.forEach((node) => heights.set(node.id, els.get(node.id).offsetHeight))
+    const lay = layout(visible, heights)
+    order.forEach((node, index) => {
+      const box = lay.boxes.get(node.id)
+      const el = els.get(node.id)
+      el.style.left = box.x + 'px'
+      el.style.top = box.y + 'px'
+      if (!el.classList.contains('no-anim')) el.style.animationDelay = Math.min(index * 30, 240) + 'ms'
+    })
+    drawEdges(visible, lay)
+
+    layoutSize = { w: lay.width, h: lay.height }
+    applyZoom()
+    statsEl.textContent = '节点 ' + order.length + ' · 快照 ' + data.snap.ids.length
+  }
+
+  function select(id) {
+    state.selected = id
+    inner.querySelectorAll('.node').forEach((el) => el.classList.toggle('is-selected', el.getAttribute('data-id') === id))
+    inner.querySelectorAll('.edge').forEach((el) => {
+      el.classList.toggle('is-active', el.getAttribute('data-from') === id || el.getAttribute('data-to') === id)
+    })
+    inner.querySelectorAll('.port').forEach((el) => {
+      const from = el.previousSibling && el.previousSibling.getAttribute('data-from')
+      const to = el.previousSibling && el.previousSibling.getAttribute('data-to')
+      el.classList.toggle('is-active', from === id || to === id)
+    })
+  }
+
+  /* ═════════════ 7. 视图：缩放 / 滚动 ═════════════ */
+  function applyZoom() {
+    const k = state.zoom
+    const cw = canvas.clientWidth
+    const ch = canvas.clientHeight
+    const w = layoutSize.w * k
+    const hgt = layoutSize.h * k
+    const offX = Math.max(0, Math.round((cw - w) / 2))
+    const offY = Math.max(0, Math.round((ch - hgt) / 2))
+    inner.style.transform = 'translate(' + offX + 'px,' + offY + 'px) scale(' + k + ')'
+    sizer.style.width = Math.max(cw, Math.ceil(w)) + 'px'
+    sizer.style.height = Math.max(ch, Math.ceil(hgt)) + 'px'
+    zoomLevelEl.textContent = Math.round(k * 100) + '%'
+  }
+
+  function zoomBy(step) {
+    state.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round((state.zoom + step) * 100) / 100))
+    applyZoom()
+  }
+
+  function zoomFit() {
+    if (!layoutSize.w || !layoutSize.h) return
+    const k = Math.min((canvas.clientWidth - 32) / layoutSize.w, (canvas.clientHeight - 32) / layoutSize.h, 1)
+    state.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(k * 100) / 100))
+    applyZoom()
+    canvas.scrollLeft = 0
+    canvas.scrollTop = 0
+  }
+
+  /* ═════════════ 8. 提示与事件 ═════════════ */
+  let toastTimer = 0
+  function toast(message) {
+    toastEl.textContent = message
+    toastEl.classList.add('show')
+    lastActionEl.textContent = '最近操作：' + message
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3200)
+  }
+
+  $('refresh').addEventListener('click', () => {
+    render()
+    toast('已重新读取会话快照 · ' + clockTime())
+  })
+  $('onlyRunning').addEventListener('change', (event) => {
+    state.onlyRunning = event.target.checked
+    render()
+  })
+  $('showHistory').addEventListener('change', (event) => {
+    state.showHistory = event.target.checked
+    render()
+  })
+  $('demo').addEventListener('change', (event) => {
+    state.demo = event.target.value
+    state.selected = null
+    state.collapsed.clear()
+    render()
+  })
+  $('edgeStyle').addEventListener('click', (event) => {
+    const value = event.target.getAttribute && event.target.getAttribute('data-v')
+    if (!value || value === state.edgeStyle) return
+    state.edgeStyle = value
+    $('edgeStyle').querySelectorAll('button').forEach((btn) => btn.classList.toggle('on', btn.getAttribute('data-v') === value))
+    render()
+  })
+  $('zoomIn').addEventListener('click', () => zoomBy(0.1))
+  $('zoomOut').addEventListener('click', () => zoomBy(-0.1))
+  $('zoomFit').addEventListener('click', zoomFit)
+
+  const themeBtn = $('theme')
+  const syncThemeLabel = () => {
+    themeBtn.textContent = document.documentElement.getAttribute('data-theme') === 'dark' ? '切换亮色' : '切换深色'
+  }
+  themeBtn.addEventListener('click', () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'
+    document.documentElement.setAttribute('data-theme', next)
+    syncThemeLabel()
+  })
+  syncThemeLabel()
+
+  // 背景拖拽平移（等价于滚动条），点空白处取消选中。
+  let drag = null
+  let suppressClick = false
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || event.target.closest('.node')) return
+    suppressClick = false
+    drag = { x: event.clientX, y: event.clientY, left: canvas.scrollLeft, top: canvas.scrollTop, moved: false }
+    canvas.classList.add('is-dragging')
+  })
+  window.addEventListener('pointermove', (event) => {
+    if (!drag) return
+    const dx = event.clientX - drag.x
+    const dy = event.clientY - drag.y
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) drag.moved = true
+    if (drag.moved) {
+      canvas.scrollLeft = drag.left - dx
+      canvas.scrollTop = drag.top - dy
+    }
+  })
+  window.addEventListener('pointerup', () => {
+    if (!drag) return
+    suppressClick = drag.moved
+    drag = null
+    canvas.classList.remove('is-dragging')
+  })
+  canvas.addEventListener('click', (event) => {
+    if (event.target.closest('.node')) return
+    if (suppressClick) {
+      suppressClick = false
+      return
+    }
+    select(null)
+  })
+  canvas.addEventListener('wheel', (event) => {
+    if (!event.ctrlKey) return
+    event.preventDefault()
+    zoomBy(event.deltaY < 0 ? 0.1 : -0.1)
+  }, { passive: false })
+  window.addEventListener('resize', applyZoom)
+
+  render()
+})()
+</script>
+</body>
+</html>

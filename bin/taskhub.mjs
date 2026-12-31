@@ -27,10 +27,13 @@ import { pendingWorkerCandidate, appendWorkerCandidate, isDuplicateWorker } from
 import { OPERATORS_FILE, readOperators, isOperator, addOperator, removeOperator } from "../scripts/operators.mjs"
 
 const HOME = process.env.USERPROFILE || os.homedir()
-const TASKS_ROOT = path.join(HOME, ".task-hub", "tasks")
-const BOARD_TASKS_DIR = path.join(HOME, ".task-hub", "board", "tasks")
-const BOARD_BACKUP_DIR = path.join(HOME, ".task-hub", "board", "backup")
-const REPOS_FILE = path.join(HOME, ".task-hub", "repos.json")
+// 修复(2026-12-31)：支持 TASKHUB_HOME 覆盖数据根（DSH 用 ~/.dsh/taskhub-kanban 与 opencode 隔离）；未设置时行为不变。
+const TASKHUB_HOME = process.env.TASKHUB_HOME || path.join(HOME, ".task-hub")
+const DSH_MODE = Boolean(process.env.TASKHUB_HOME)
+const TASKS_ROOT = path.join(TASKHUB_HOME, "tasks")
+const BOARD_TASKS_DIR = path.join(TASKHUB_HOME, "board", "tasks")
+const BOARD_BACKUP_DIR = path.join(TASKHUB_HOME, "board", "backup")
+const REPOS_FILE = path.join(TASKHUB_HOME, "repos.json")
 const SETTINGS_FILE = path.join(HOME, ".config", "openchamber", "settings.json")
 
 const argv = process.argv.slice(2)
@@ -265,6 +268,12 @@ async function cmdTaskCreate() {
     if (!SESSION_ID_RE.test(reusedLeadSession)) fail("bad-session", reusedLeadSession)
     if (flags.agent !== undefined) fail("bad-arg", "复用已有会话（--lead-session）时不能同时指定 --agent")
   }
+  if (DSH_MODE && !reusedLeadSession) {
+    fail(
+      "dsh-mode-no-opencode-session",
+      "DSH 隔离模式（已设置 TASKHUB_HOME）下 task-create 不创建 opencode 会话：请加 --lead-session <DSH 会话 id，形如 session-...>，或改用 taskhub record-set --create --task task-xxx --session <DSH 会话 id>"
+    )
+  }
 
   let id = ""
   for (let n = 0; n < 1000; n++) {
@@ -414,6 +423,9 @@ function cmdWorktreeCreate() {
 }
 
 async function cmdSessionCreate() {
+  if (DSH_MODE) {
+    fail("dsh-mode-no-opencode-session", "DSH 隔离模式下 session-create 不创建 opencode 会话；DSH 会话请在 DSH 里创建后，用 taskhub record-set --create --task task-xxx --session session-<uuid> 登记")
+  }
   const dir = path.normalize(expandHome(String(flags.dir || "")))
   const title = String(flags.title || "").trim()
   const agent = String(flags.agent || "分档开发主代理").trim()
@@ -431,6 +443,9 @@ async function cmdSessionCreate() {
  * 参数与副作用边界见 help；任何前置校验失败都不建目录/不建会话/不写记录。
  */
 async function cmdWorkerAdd() {
+  if (DSH_MODE) {
+    fail("dsh-mode-no-opencode-session", "DSH 隔离模式下 worker-add 不创建 opencode 会话/worktree；请用 taskhub record-set --task <id> --session <DSH 会话 id> --workers-json '[...]' 直接登记 DSH 成员会话")
+  }
   const req = (name, desc) => {
     if (flags[name] === undefined) fail("missing-fields", `worker-add 需要 --${name} ${desc}`)
     if (flags[name] === true) fail("missing-fields", `--${name} 需要值`)
@@ -892,6 +907,7 @@ function help() {
     "",
     "worktree 落点：D:\\work\\<repo>--worktrees\\<名字>。",
     "薄记录真源：~/.task-hub/board/tasks/<id>.json（record-set 写，任何会话；--session 仅作审计）；旧 tasks.json 与 legacy 任务目录已删除。",
+    "隔离数据根：设置环境变量 TASKHUB_HOME 后，以上全部路径改以它为根（DSH 用 ~/.dsh/taskhub-kanban，与 opencode 的 ~/.task-hub 隔离）；DSH 模式下 task-create/session-create/worker-add 不创建 opencode 会话，请用 record-set / lead-set 配 DSH 会话 id（session-<uuid>）。",
     "提权命令（operator-add/remove）仅用户手动执行；agent 不得自行登记。看板管家白名单文件：" + OPERATORS_FILE,
     "长期 worktree（--long-lived）已取消（2026-12-16）：合 test/develop/release 请在仓库主检出临时 git switch --detach origin/<branch>，合完切回主分支。"
   ]

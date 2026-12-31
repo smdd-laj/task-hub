@@ -15,7 +15,10 @@ export const RECORD_VERSION = 1
 export const MAX_RECORD_BYTES = 16 * 1024
 export const RECORD_STATUSES = ["active", "blocked", "done", "dropped"]
 export const RECORD_ID_RE = /^task-[a-z0-9-]+$/
-export const SESSION_ID_RE = /^ses_[A-Za-z0-9]+$/
+// 修复(2026-12-31)：负责人/成员会话 id 同时接受 opencode（ses_xxx）与 DSH（session-<uuid>），
+// 让 DSH 独立看板数据（TASKHUB_HOME 指向 ~/.dsh/taskhub-kanban）能记录 DSH 协调会话并支持跳转。
+export const SESSION_ID_RE = /^(?:ses_[A-Za-z0-9]+|session-[A-Za-z0-9-]+)$/
+export const SESSION_ID_HINT = "must match ^ses_[A-Za-z0-9]+$ (opencode) or ^session-[A-Za-z0-9-]+$ (DSH)"
 export const DEFAULT_STATUS_LINE = "待负责人补写"
 export const BOARD_ORDER_VERSION = 1
 export const BOARD_ORDER_MAX = 500
@@ -43,8 +46,12 @@ function homeDir() {
   return process.env.USERPROFILE || os.homedir()
 }
 
-export const BOARD_TASKS_DIR = path.join(homeDir(), ".task-hub", "board", "tasks")
-export const BOARD_BACKUP_DIR = path.join(homeDir(), ".task-hub", "board", "backup")
+// 修复(2026-12-31)：数据根支持 TASKHUB_HOME 覆盖，DSH 侧指向 ~/.dsh/taskhub-kanban 与 opencode 的 ~/.task-hub 隔离。
+export function taskHubHomeDir() {
+  return process.env.TASKHUB_HOME || path.join(homeDir(), ".task-hub")
+}
+export const BOARD_TASKS_DIR = path.join(taskHubHomeDir(), "board", "tasks")
+export const BOARD_BACKUP_DIR = path.join(taskHubHomeDir(), "board", "backup")
 
 export class BoardStoreError extends Error {
   constructor(code, detail = "", extra = {}) {
@@ -105,7 +112,7 @@ export function validateRecord(obj) {
 
   if (!RECORD_STATUSES.includes(obj.status)) add("status", "must be one of " + RECORD_STATUSES.join("/"))
   if (typeof obj.leadSessionId !== "string" || !SESSION_ID_RE.test(obj.leadSessionId)) {
-    add("leadSessionId", "must match ^ses_[A-Za-z0-9]+$")
+    add("leadSessionId", SESSION_ID_HINT)
   }
 
   if (obj.constraints !== undefined) {
@@ -133,7 +140,7 @@ export function validateRecord(obj) {
         }
         for (const key of Object.keys(w)) if (!ALLOWED_WORKER_KEYS.has(key)) add(`${at}.${key}`, "unknown field")
         if (typeof w.sessionId !== "string" || !SESSION_ID_RE.test(w.sessionId)) {
-          add(`${at}.sessionId`, "must match ^ses_[A-Za-z0-9]+$")
+          add(`${at}.sessionId`, SESSION_ID_HINT)
         } else {
           if (w.sessionId === obj.leadSessionId) add(`${at}.sessionId`, "must differ from leadSessionId")
           if (seen.has(w.sessionId)) add(`${at}.sessionId`, "duplicate worker sessionId")

@@ -8,8 +8,10 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
+// 修复(2026-12-31)：白名单文件跟随 TASKHUB_HOME（DSH 侧隔离目录），未设置时仍是 ~/.task-hub/operators.json。
 const HOME = process.env.USERPROFILE || os.homedir()
-export const OPERATORS_FILE = path.join(HOME, ".task-hub", "operators.json")
+const TASKHUB_HOME = process.env.TASKHUB_HOME || path.join(HOME, ".task-hub")
+export const OPERATORS_FILE = path.join(TASKHUB_HOME, "operators.json")
 export const OPERATORS_MAX = 20
 export const OPERATOR_SESSION_ID_RE = /^ses_[A-Za-z0-9]+$/
 const DEFAULT_LABEL = "看板管家"

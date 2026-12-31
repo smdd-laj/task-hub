@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Task Hub 看板",
-    "description": "把 Task Hub 的本地薄记录（~/.task-hub/board）以看板接进 DSH：四列状态（进行中/阻塞/已完成/已丢弃）、任务详情、成员与链接，并支持切换状态与列内拖拽排序（两个受控写入口，带 expectRev 乐观锁）；并附带「看板管家」人设预设，用 taskhub CLI 走受控写入口。",
+    "description": "把 DSH 独立看板数据（默认 ~/.dsh/taskhub-kanban/board，与 opencode 的 ~/.task-hub 隔离）接进 DSH 右侧栏：按状态分组的看板标签页（窄栏纵向泳道 / 宽栏四列自适应）、任务详情、成员与链接编辑、执行图；双击任务/成员/节点跳到 DSH 会话，支持切换状态、任务与成员拖拽排序、改负责人、增改移除成员、编辑链接（九个受控写入口，带 expectRev 乐观锁），并在「设置 → 看板」提供专属配置页（数据目录、显示分组、布局、折叠、元信息、刷新间隔），配置存于 ~/.dsh/taskhub-kanban.json；并附带「看板管家」人设预设。",
     "detail": "docs/DETAIL.md"
   }
 }

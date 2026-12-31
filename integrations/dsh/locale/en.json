@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Task Hub Board",
-    "description": "Kanban for Task Hub's local thin records (~/.task-hub/board) inside DSH: four status columns, task details, workers and links, plus status switching and in-column drag reordering through two controlled write endpoints (expectRev optimistic lock); also ships a 'Task Hub butler' preset that drives the controlled taskhub CLI write entries.",
+    "description": "Kanban for DSH's own Task Hub data (default ~/.dsh/taskhub-kanban/board, isolated from opencode's ~/.task-hub) as a right-sidebar tab inside DSH: status-grouped lanes that adapt to narrow/wide panes (lanes or four columns), task details, worker/link editing, an execution graph, double-click a task/worker/node to jump to the DSH session, status switching, task and worker drag reordering, changing the lead, adding/editing/removing workers and editing links (nine controlled write endpoints with expectRev optimistic lock), plus a dedicated '看板' settings page (data directory, visible groups, layout, collapse, meta, refresh interval) stored in ~/.dsh/taskhub-kanban.json, and a 'Task Hub butler' preset.",
     "detail": "docs/DETAIL.md"
   }
 }
