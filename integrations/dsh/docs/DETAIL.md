@@ -253,4 +253,4 @@ node --test test/*.test.mjs               # 155 条左右（含既有 board-stor
 - 添加成员时快照候选填入的成员初始显示名为空，未填会回退用快照标题（实测成员行显示 `成员 helper`）。
 - 预设 persona 的极窄工具面需开一个 `taskhub-butler` 会话实际对话确认（本轮未实跑）。
 - `client.js` 中 `betterSidebar` 是可选注入：better-sidebar 被禁用时右侧栏标签与底部入口不挂载，设置页仍注册（`settings.section` 不依赖 better-sidebar）。
-- 改动未 git 提交（累计 12 个文件已修改/新增：`integrations/dsh/*`、`scripts/board-store.mjs`、`scripts/operators.mjs`、`bin/taskhub.mjs`、`test/dsh-plugin.test.mjs`；v0.6.0 这轮改了 `integrations/dsh/client.js`、`package.json`、`README.md`、`docs/DETAIL.md`，并新增 `docs/prototype/` 原型文件；v0.6.1 改了 `integrations/dsh/client.js`、`package.json`、`README.md`、`docs/DETAIL.md`、`test/dsh-plugin.test.mjs`）。
+- 改动已提交（commit ece1bf0，分支 feature/taskhub-lead-panel-refactor；累计 12 个文件已修改/新增：`integrations/dsh/*`、`scripts/board-store.mjs`、`scripts/operators.mjs`、`bin/taskhub.mjs`、`test/dsh-plugin.test.mjs`；v0.6.0 这轮改了 `integrations/dsh/client.js`、`package.json`、`README.md`、`docs/DETAIL.md`，并新增 `docs/prototype/` 原型文件；v0.6.1 改了 `integrations/dsh/client.js`、`package.json`、`README.md`、`docs/DETAIL.md`、`test/dsh-plugin.test.mjs`）。
